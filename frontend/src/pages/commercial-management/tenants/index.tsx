@@ -1,6 +1,7 @@
 import { ApartmentOutlined, GiftOutlined, InfoCircleOutlined, MoreOutlined, ReloadOutlined, SearchOutlined, SafetyOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { useAccess } from '@umijs/max';
+import { useExternalCapabilities } from '@/services/external-capabilities';
 import { Alert, App, Button, Dropdown, Empty, Input, Modal, Select, Table } from 'antd';
 import type { MenuProps, TableColumnsType } from 'antd';
 import { useEffect, useRef, useState } from 'react';
@@ -16,7 +17,10 @@ import { assignPlatformTenantTrial, queryPlatformTenants, updatePlatformTenantSt
 type Confirmation = { tenant: PlatformTenantSummary; kind: 'trial' | 'status' };
 
 export default function PlatformTenantManagementPage() {
-  const access = useAccess();
+  const baseAccess = useAccess();
+  const { payments } = useExternalCapabilities();
+  // Internal allocation uses the authenticator-protected grant entry, not legacy trial assignment.
+  const access = { ...baseAccess, canAssignPlatformTenantTrial: payments && baseAccess.canAssignPlatformTenantTrial };
   const { message } = App.useApp();
   const { styles } = useStyles();
   const [keyword, setKeyword] = useState('');

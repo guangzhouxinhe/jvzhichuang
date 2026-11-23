@@ -4,11 +4,13 @@ import SidebarAccount from './index';
 
 const mocks = vi.hoisted(() => ({
   getCurrentTenantId: vi.fn(),
+  payments: true,
   push: vi.fn(),
   queryTeamPointAccount: vi.fn(),
   messageSummary: vi.fn(async () => ({ unread: 0, categories: {}, canSend: false })),
 }));
 
+vi.mock('@/services/external-capabilities', () => ({ useExternalCapabilities: () => ({ payments: mocks.payments }) }));
 vi.mock('@umijs/max', () => ({
   history: { push: mocks.push },
 }));
@@ -36,6 +38,15 @@ vi.mock('../RightContent/AvatarDropdown', () => ({
 }));
 
 describe('SidebarAccount', () => {
+  it('keeps the balance but disables recharge in internal mode', async () => {
+    mocks.payments = false;
+    mocks.queryTeamPointAccount.mockResolvedValueOnce({ data: { balance: 50 } });
+    render(<SidebarAccount currentTenantId={7} currentUser={{ name: 'Test User' }} />);
+    const balance = await screen.findByRole('button', { name: '团队积分 50' });
+    expect(balance).toBeDisabled();
+    fireEvent.click(balance);
+    expect(mocks.push).not.toHaveBeenCalled();
+  });
   it('opens download center above the message center', () => {
     render(<SidebarAccount currentTenantId={7} currentUser={{ name: 'Test User' }} />);
     const entry = screen.getByRole('button', { name: '下载中心' });
@@ -59,6 +70,7 @@ describe('SidebarAccount', () => {
     expect(mocks.push).toHaveBeenCalledWith('/messages');
   });
   afterEach(() => {
+    mocks.payments = true;
     vi.clearAllMocks();
   });
 

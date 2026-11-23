@@ -4,10 +4,10 @@
 Implement phase one in verified batches, prioritizing new files and minimal existing-file integration.
 
 ## Next Step
-Build exact internal-mode commercial/WeChat endpoint shutdown matrix and implement restrictions.
+Investigate COS credentials expiry and shared delivery URL paths before storage implementation.
 
 ## Current Phase
-Phase 10 (administrator password recovery complete)
+Phase 11 (external operation restrictions complete)
 
 ## Phases
 
@@ -68,6 +68,12 @@ Phase 10 (administrator password recovery complete)
 - [x] Add administrator reset with existing session invalidation and audit
 - [x] Add account lookup reset form and security/session tests
 - [x] Run required checks and commit exact inventory
+- **Status:** complete
+
+### Phase 11: External Operation Restrictions
+- [x] Record exact endpoint/security/scheduler matrix
+- [x] Restrict external operations and expose shared frontend capabilities
+- [x] Verify retained grants/accounting and disabled-route side effects; commit
 - **Status:** complete
 
 ## Decisions Made

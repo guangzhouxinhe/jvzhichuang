@@ -124,6 +124,7 @@ export default [
     layout: false,
     access: 'canViewCommercial',
     component: './commercial',
+    wrappers: ['@/wrappers/OnlinePayments'],
   },
   {
     path: '/commercial-management',

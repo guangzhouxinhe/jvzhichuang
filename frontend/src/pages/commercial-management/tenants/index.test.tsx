@@ -3,6 +3,8 @@ import { ConfigProvider } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlatformTenantDetail, PlatformTenantSummary } from './service';
 
+vi.mock('@/services/external-capabilities', () => ({ useExternalCapabilities: () => ({ payments: true }) }));
+
 const mocks = vi.hoisted(() => ({
   access: { canViewPlatformTenants: true, canEditPlatformTenantStatus: true, canAssignPlatformTenantTrial: true, canGrantPlatformTenantPackage: true, canImpersonateTenantMember: true },
   queryTenants: vi.fn(), getTenant: vi.fn(), updateStatus: vi.fn(), assignTrial: vi.fn(), success: vi.fn(),

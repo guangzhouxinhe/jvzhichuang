@@ -62,9 +62,14 @@ import {
   unpublishDrama,
 } from './service';
 import TrialCode from './TrialCode';
+import { useExternalCapabilities } from '@/services/external-capabilities';
 
 function DramaLibraryContent() {
-  const access = useAccess();
+  const baseAccess = useAccess();
+  const { wechat } = useExternalCapabilities();
+  // Local library permissions survive disabling external distribution.
+  const access = { ...baseAccess, canManageMiniapps: wechat && baseAccess.canManageMiniapps,
+    canPublishDramas: wechat && baseAccess.canPublishDramas };
   const { styles } = useStyles();
   const { initialState } = useModel('@@initialState');
   const tenantId = initialState?.selectedTenant?.tenant.id;
@@ -120,7 +125,7 @@ function DramaLibraryContent() {
     try {
       const [library, miniapps] = await Promise.all([
         listDramas(),
-        listMiniapps(),
+        wechat ? listMiniapps() : Promise.resolve([]),
       ]);
       if (mounted.current && generation === reloadGeneration.current) {
         setDramas(library);
@@ -133,7 +138,7 @@ function DramaLibraryContent() {
       if (mounted.current && generation === reloadGeneration.current)
         setLoading(false);
     }
-  }, []);
+  }, [wechat]);
   useEffect(() => {
     void reload();
   }, [reload]);
@@ -712,7 +717,7 @@ function DramaLibraryContent() {
                   </div>
                 ),
               },
-            ]}
+            ].filter((item) => wechat || item.key !== 'miniapps')}
           />
         </Space>
       </div>

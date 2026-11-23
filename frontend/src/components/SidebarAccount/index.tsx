@@ -1,5 +1,6 @@
 import { WalletOutlined } from '@ant-design/icons';
 import { history } from '@umijs/max';
+import { useExternalCapabilities } from '@/services/external-capabilities';
 import { useEffect, useState } from 'react';
 import { queryTeamPointAccount } from '@/services/account-team/points';
 import type { LayoutCurrentUser } from '@/services/account-team/types';
@@ -14,6 +15,7 @@ type SidebarAccountProps = {
 };
 
 const SidebarAccount = ({ currentUser, currentTenantId }: SidebarAccountProps) => {
+  const { payments } = useExternalCapabilities();
   const [pointAccount, setPointAccount] = useState<{ tenantId: number; balance: number }>();
 
   useEffect(() => {
@@ -53,9 +55,11 @@ const SidebarAccount = ({ currentUser, currentTenantId }: SidebarAccountProps) =
       <DownloadCenterEntry />
       <MessageCenterEntry key={currentUser.userid} />
       {currentTenantId && <button
-        aria-label={`团队积分 ${formattedBalance}，前往充值中心`}
+        aria-label={`团队积分 ${formattedBalance}${payments ? '，前往充值中心' : ''}`}
+        disabled={!payments}
         className="ant-short-sidebar-points"
-        onClick={() => history.push('/recharge')}
+        // Keep the balance visible while the server capability disables the purchase action.
+        onClick={() => { if (payments) history.push('/recharge'); }}
         type="button"
       >
         <span className="ant-short-sidebar-points-icon">

@@ -13,6 +13,7 @@ expect.extend(matchers);
 vi.mock('antd/es/locale/zh_CN', () => ({ default: {} }));
 
 const mocks = vi.hoisted(() => ({
+  wechat: true,
   team: 1,
   canView: true,
   canManage: true,
@@ -25,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   episodes: vi.fn(),
   save: vi.fn(),
 }));
+vi.mock('@/services/external-capabilities', () => ({ useExternalCapabilities: () => ({ wechat: mocks.wechat }) }));
 vi.mock('@umijs/max', () => ({
   useAccess: () => ({
     canViewDramas: mocks.canView,
@@ -147,7 +149,17 @@ describe('团队小程序官方入口', () => {
     );
   });
 
+  it('keeps the local library available without loading disabled miniapps', async () => {
+    mocks.wechat = false;
+    render(<DramaLibraryPage />);
+    await waitFor(() => expect(mocks.list).toHaveBeenCalled());
+    expect(mocks.apps).not.toHaveBeenCalled();
+    expect(screen.queryByRole('tab', { name: '团队小程序分发' })).not.toBeInTheDocument();
+    expect(screen.queryByText('微信官方授权小程序')).not.toBeInTheDocument();
+  });
+
   beforeEach(() => {
+    mocks.wechat = true;
     vi.clearAllMocks();
     mocks.team = 1;
     mocks.canView = true;

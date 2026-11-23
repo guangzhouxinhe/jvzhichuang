@@ -16,8 +16,8 @@ public class RegistrationCapabilitiesController {
     @GetMapping("/api/public/capabilities")
     public ApiResponse<Capabilities> capabilities() {
         // Public login screens need only availability, never deployment credentials.
-        return ApiResponse.success(new Capabilities(!internalMode));
+        return ApiResponse.success(new Capabilities(!internalMode, !internalMode, !internalMode));
     }
 
-    public record Capabilities(boolean registrationEnabled) {}
+    public record Capabilities(boolean registrationEnabled, boolean onlinePaymentsEnabled, boolean wechatEnabled) {}
 }

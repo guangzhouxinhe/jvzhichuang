@@ -135,3 +135,33 @@ frontend/src/pages/commercial-management/tenants/AccountProvisioning.tsx — 必
 openspec/changes/enable-internal-operation-phase-one/tasks.md — 完成1.12
 openspec/changes/enable-internal-operation-phase-one/implementation-log.md — 本批实际清单
 删除 D：无
+
+## 第五小批：内部模式外部操作限制（前批7d97c44）
+目的：内部模式阻断支付创建/刷新/对账/回调、微信授权/分发/小程序及旧试用发放，保留历史查询、本地剧库、管理员认证器赠送、余额与结算。WECHAT_PAY_ENABLED=true与内部模式冲突时报错。
+新增职责：InternalExternalOperationsConfiguration为独立请求边界；测试验证双安全链零业务调用及赠送选项保留；external-capabilities共享可用性hook及测试；OnlinePayments直达保护及测试；endpoint-matrix列方法/路径/安全链/副作用。
+旧文件必要接入：能力Controller扩字段；routes挂载wrapper；SidebarAccount保留余额禁用充值；租户页禁用旧试用按钮；剧库拆开小程序请求、分发标签和发布权限；对应测试增加能力mock与关闭场景。规划文件记录证据与未验收项。
+注释：请求拦截说明双安全链与认证器赠送路径，hook/wrapper说明失败关闭，剧库说明本地权限保留，余额说明仅停购买。
+验证：内部请求4、AI积分结算28、视频8、管理员赠送/订阅/账户20项后端测试通过；前端43项通过；npm run lint/tsc通过（14旧警告/4提示）；antd lint通过（9旧警告）；diff检查通过。未做浏览器/真实支付迁移/真实云验收；2.2及2.4保留后续验收。
+回滚：依赖7d97c44及前序内部模式；git revert本批可恢复入口逻辑，但必须先恢复供应商配置并核对历史交易，不自动恢复支付/云凭据。保留所有原业务模块，不改schema或账本。
+新增 A：
+- backend/src/main/java/com/antshorttv/internal/InternalExternalOperationsConfiguration.java
+- backend/src/test/java/com/antshorttv/internal/InternalExternalOperationsTest.java
+- frontend/src/services/external-capabilities.test.tsx
+- frontend/src/services/external-capabilities.ts
+- frontend/src/wrappers/OnlinePayments.test.tsx
+- frontend/src/wrappers/OnlinePayments.tsx
+- openspec/changes/enable-internal-operation-phase-one/endpoint-matrix.md
+修改 M：
+- .planning/2026-11-23-phase-one-internal-operation/progress.md
+- .planning/2026-11-23-phase-one-internal-operation/task_plan.md
+- backend/src/main/java/com/antshorttv/internal/RegistrationCapabilitiesController.java
+- frontend/config/routes.ts
+- frontend/src/components/SidebarAccount/index.test.tsx
+- frontend/src/components/SidebarAccount/index.tsx
+- frontend/src/pages/commercial-management/tenants/index.test.tsx
+- frontend/src/pages/commercial-management/tenants/index.tsx
+- frontend/src/pages/drama-library/index.test.tsx
+- frontend/src/pages/drama-library/index.tsx
+- openspec/changes/enable-internal-operation-phase-one/tasks.md
+- openspec/changes/enable-internal-operation-phase-one/implementation-log.md
+删除 D：无
