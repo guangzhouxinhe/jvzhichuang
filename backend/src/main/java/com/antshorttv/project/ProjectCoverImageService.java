@@ -236,6 +236,12 @@ public class ProjectCoverImageService {
     }
 
     private String ownedKey(ProjectEntity project, String source) {
+        // Resolve known COS/CDN origins without weakening the project prefix check below.
+        if (properties.isCosDelivery()) {
+            String resolved = new com.antshorttv.storage.LegacyMediaUrlResolver(properties).resolve(source);
+            if (!resolved.equals(source)) source = URI.create(resolved).getPath();
+            else if (source.startsWith("http://") || source.startsWith("https://")) throw unavailable();
+        }
         String key = source;
         if (source.startsWith("http://") || source.startsWith("https://")) {
             URI uri = URI.create(source);
@@ -304,6 +310,11 @@ public class ProjectCoverImageService {
         if (url(project) == null) return;
         try {
             String value = project.coverUrl;
+            // Recognized historical origins follow the same validation as local media paths.
+            if (properties.isCosDelivery()) {
+                String resolved = new com.antshorttv.storage.LegacyMediaUrlResolver(properties).resolve(value);
+                if (!resolved.equals(value)) value = URI.create(resolved).getPath();
+            }
             if (value.startsWith("data:image/")) {
                 if (value.length() > MAX_BYTES * 4L / 3 + 128) throw unavailable();
             } else if (value.startsWith("/api/style-library/images/")

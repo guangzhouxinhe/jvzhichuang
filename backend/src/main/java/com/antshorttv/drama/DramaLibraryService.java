@@ -217,7 +217,9 @@ public class DramaLibraryService {
     public PlayResponse preview(Long tenantId, Long dramaId, Long episodeId) {
         get(tenantId, dramaId); Episode episode = requireEpisode(tenantId, dramaId, episodeId);
         Instant expires = Instant.now().plusSeconds(300);
-        return new PlayResponse(dramaId, episodeId, storage.cdnUrl(episode.storagePath, expires), expires);
+        // COS credentials may expire before the requested playback window.
+        var grant = storage.deliveryUrl(episode.storagePath, expires);
+        return new PlayResponse(dramaId, episodeId, grant.url(), grant.expiresAt());
     }
 
     private Episode requireEpisode(Long tenantId, Long dramaId, Long episodeId) {
@@ -354,7 +356,9 @@ public class DramaLibraryService {
             .eq("release_id", release.id).eq("episode_id", episodeId));
         if (item == null) throw missing();
         Instant expires = Instant.now().plusSeconds(300);
-        return new PlayResponse(dramaId, episodeId, storage.cdnUrl(item.storagePath, expires), expires);
+        // Report the same expiry used by the selected delivery signer.
+        var grant = storage.deliveryUrl(item.storagePath, expires);
+        return new PlayResponse(dramaId, episodeId, grant.url(), grant.expiresAt());
     }
 
     Release published(Miniapp app, Long dramaId) {

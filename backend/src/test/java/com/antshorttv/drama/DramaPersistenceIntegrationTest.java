@@ -66,7 +66,8 @@ class DramaPersistenceIntegrationTest {
         assertThrows(com.antshorttv.common.BusinessException.class, () -> library.get(tenant + 999, drama.id));
         when(identity.exchange(app.appid, "official-code")).thenReturn("openid-fixture");
         LoginResponse login = sessions.login(new LoginRequest(app.appid, "official-code"));
-        when(storage.cdnUrl(eq(episode.storagePath), any())).thenReturn("signed-video-url");
+        when(storage.deliveryUrl(eq(episode.storagePath), any())).thenAnswer(call ->
+            new com.antshorttv.storage.DeliveryGrant("signed-video-url", call.getArgument(1)));
         mvc.perform(get("/api/miniapp/dramas/{id}/episodes/{episodeId}/play", drama.id, episode.id)
             .header("Authorization", "Bearer " + login.accessToken()))
             .andExpect(status().isOk()).andExpect(jsonPath("$.data.url").value("signed-video-url"));

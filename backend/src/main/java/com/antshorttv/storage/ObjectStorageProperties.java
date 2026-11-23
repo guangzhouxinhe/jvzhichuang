@@ -6,6 +6,9 @@ import org.springframework.stereotype.Component;
 @Component
 @ConfigurationProperties(prefix = "object-storage")
 public class ObjectStorageProperties {
+    private String deliveryMode = "cdn";
+    private long cosAuthorizationSeconds = 3600;
+    private long cosVideoRenewalThresholdSeconds = 60;
     private String bucket = "antv-1418200553";
     private String region = "ap-guangzhou";
     private String storageClass = "INTELLIGENT_TIERING";
@@ -22,15 +25,37 @@ public class ObjectStorageProperties {
         require(bucket, "object-storage.bucket");
         require(region, "object-storage.region");
         require(storageClass, "object-storage.storage-class");
-        require(cdnDomain, "object-storage.cdn-domain");
-        require(cdnTypeDKey, "object-storage.cdn-type-d-key");
-        if (cdnTypeDExpirySeconds < 1 || cdnTypeDExpirySeconds > 630720000
+        if (!"cdn".equals(deliveryMode) && !"cos".equals(deliveryMode)) {
+            throw new IllegalStateException("object-storage.delivery-mode 必须为 cos 或 cdn。");
+        }
+        // Private COS delivery must not depend on CDN configuration; CI uses its own key.
+        if (isCosDelivery()) {
+            if (cosAuthorizationSeconds < 60 || cosVideoRenewalThresholdSeconds < 0
+                || cosVideoRenewalThresholdSeconds >= cosAuthorizationSeconds) {
+                throw new IllegalStateException("COS 授权有效期配置不合法。");
+            }
+            if (ciCallbackUrl != null && !ciCallbackUrl.isBlank()) {
+                require(ciCallbackSecret, "object-storage.ci-callback-secret");
+            }
+        } else {
+            require(cdnDomain, "object-storage.cdn-domain");
+            require(cdnTypeDKey, "object-storage.cdn-type-d-key");
+        }
+        if ((!isCosDelivery() && (cdnTypeDExpirySeconds < 1 || cdnTypeDExpirySeconds > 630720000
             || cdnAuthorizationSeconds < 1 || videoRenewalThresholdSeconds < 0
-            || videoRenewalThresholdSeconds >= cdnAuthorizationSeconds
+            || videoRenewalThresholdSeconds >= cdnAuthorizationSeconds))
             || uploadSignatureSeconds < 60 || uploadSignatureSeconds > 900) {
             throw new IllegalStateException("对象存储授权有效期配置不合法。");
         }
     }
+
+    public String getDeliveryMode() { return deliveryMode; }
+    public void setDeliveryMode(String value) { deliveryMode = value; }
+    public boolean isCosDelivery() { return "cos".equals(deliveryMode); }
+    public long getCosAuthorizationSeconds() { return cosAuthorizationSeconds; }
+    public void setCosAuthorizationSeconds(long value) { cosAuthorizationSeconds = value; }
+    public long getCosVideoRenewalThresholdSeconds() { return cosVideoRenewalThresholdSeconds; }
+    public void setCosVideoRenewalThresholdSeconds(long value) { cosVideoRenewalThresholdSeconds = value; }
 
     public String getBucket() {
         return bucket;

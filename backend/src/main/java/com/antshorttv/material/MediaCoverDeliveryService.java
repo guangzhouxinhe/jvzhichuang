@@ -142,6 +142,12 @@ public class MediaCoverDeliveryService {
 
     private String ownedKey(Long tenantId, Long projectId, String source) {
         try {
+            // COS origins reuse the controlled legacy resolver; ownership is still checked below.
+            if (properties.isCosDelivery()) {
+                String resolved = new com.antshorttv.storage.LegacyMediaUrlResolver(properties).resolve(source);
+                if (!resolved.equals(source)) source = URI.create(resolved).getPath();
+                else if (source.startsWith("http://") || source.startsWith("https://")) return null;
+            }
             String key = source;
             if (source.startsWith("https://") || source.startsWith("http://")) {
                 URI uri = URI.create(source), cdn = URI.create(properties.getCdnDomain());

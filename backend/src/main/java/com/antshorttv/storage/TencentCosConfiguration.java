@@ -38,8 +38,9 @@ public class TencentCosConfiguration {
     }
 
     @Bean
-    public COSCredentialsProvider cosCredentialsProvider() {
-        return new TencentCloudCredentialsAdapter();
+    public COSCredentialsProvider cosCredentialsProvider(ObjectStorageProperties properties) {
+        // COS delivery requires authoritative expiry; CDN deployments retain the existing credential chain.
+        return properties.isCosDelivery() ? new CvmCosCredentialsProvider() : new TencentCloudCredentialsAdapter();
     }
 
     static ClientConfig clientConfig(ObjectStorageProperties properties) {

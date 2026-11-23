@@ -21,18 +21,28 @@ public class MediaDeliveryGrantService {
     private final MediaDeliveryGrantStore store;
     private final ObjectStorageProperties properties;
     private final Clock clock;
-    private final CdnTypeDSigner signer;
+    private final MediaUrlSigner signer;
 
-    @Autowired
     public MediaDeliveryGrantService(MediaDeliveryGrantStore store, ObjectStorageProperties properties) {
         this(store, properties, Clock.systemUTC());
     }
 
+    @Autowired
+    public MediaDeliveryGrantService(MediaDeliveryGrantStore store, ObjectStorageProperties properties,
+        MediaUrlSigner signer) {
+        this(store, properties, Clock.systemUTC(), signer);
+    }
+
     MediaDeliveryGrantService(MediaDeliveryGrantStore store, ObjectStorageProperties properties, Clock clock) {
+        this(store, properties, clock, new MediaUrlSigner(properties, null, new ObjectStorageKeyFactory(), clock));
+    }
+
+    MediaDeliveryGrantService(MediaDeliveryGrantStore store, ObjectStorageProperties properties,
+        Clock clock, MediaUrlSigner signer) {
         this.store = store;
         this.properties = properties;
         this.clock = clock;
-        this.signer = new CdnTypeDSigner(properties.getCdnDomain(), properties.getCdnTypeDKey(), properties.getCdnTypeDExpirySeconds());
+        this.signer = signer;
     }
 
     @Transactional
@@ -46,7 +56,7 @@ public class MediaDeliveryGrantService {
             entity = MediaDeliveryGrantEntity.create(
                 request,
                 hash,
-                now.plusSeconds(properties.getCdnAuthorizationSeconds()),
+                now.plusSeconds(authorizationSeconds()),
                 1,
                 now
             );
@@ -61,13 +71,13 @@ public class MediaDeliveryGrantService {
         }
 
         Instant expiresAt = entity.expiryInstant();
-        long threshold = request.video() ? properties.getVideoRenewalThresholdSeconds() : 0;
+        long threshold = renewalThreshold(request);
         if (!expiresAt.isAfter(now.plusSeconds(threshold))) {
-            expiresAt = now.plusSeconds(properties.getCdnAuthorizationSeconds());
+            expiresAt = now.plusSeconds(authorizationSeconds());
             entity.renew(expiresAt, now);
             store.update(entity);
         }
-        return new DeliveryGrant(signer.sign(request.objectKey(), expiresAt), expiresAt);
+        return signer.sign(request.objectKey(), expiresAt);
     }
 
     /** One user/tenant per batch. No signed URLs or permissions are cached between requests. */
@@ -90,15 +100,26 @@ public class MediaDeliveryGrantService {
         Map<String, DeliveryGrant> result = new HashMap<>();
         for (var request : unique.values()) {
             var entity = existing.get(objectKeyHash(request.objectKey()));
-            long threshold = request.video() ? properties.getVideoRenewalThresholdSeconds() : 0;
+            long threshold = renewalThreshold(request);
             if (entity != null && entity.expiryInstant().isAfter(now.plusSeconds(threshold))) {
-                result.put(request.objectKey(), new DeliveryGrant(signer.sign(request.objectKey(), entity.expiryInstant()), entity.expiryInstant()));
+                result.put(request.objectKey(), signer.sign(request.objectKey(), entity.expiryInstant()));
             } else {
                 // Runs inside this transaction and rechecks under the existing row lock.
                 result.put(request.objectKey(), issue(request));
             }
         }
         return result;
+    }
+
+    private long authorizationSeconds() {
+        return properties.isCosDelivery() ? properties.getCosAuthorizationSeconds() : properties.getCdnAuthorizationSeconds();
+    }
+
+    private long renewalThreshold(DeliveryGrantRequest request) {
+        if (!request.video()) return 0;
+        // COS grants are short-lived; the CDN two-hour threshold would renew on every read.
+        return properties.isCosDelivery() ? properties.getCosVideoRenewalThresholdSeconds()
+            : properties.getVideoRenewalThresholdSeconds();
     }
 
     static String objectKeyHash(String objectKey) {

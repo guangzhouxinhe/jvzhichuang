@@ -15,7 +15,16 @@ public class MaterialFileAccessService {
         this.keys = keys;
     }
 
+    private com.antshorttv.storage.LegacyMediaUrlResolver legacyUrls;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setLegacyUrls(com.antshorttv.storage.LegacyMediaUrlResolver resolver) {
+        this.legacyUrls = resolver;
+    }
+
     public String publicUrl(String storagePath) {
+        // Known historical origins return through the same project permission check as stored keys.
+        if (legacyUrls != null) storagePath = legacyUrls.resolve(storagePath);
         if (storagePath == null || storagePath.isBlank()
             || storagePath.startsWith("http://") || storagePath.startsWith("https://")
             || storagePath.startsWith("/api/")) {

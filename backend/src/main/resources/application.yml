@@ -79,6 +79,10 @@ springdoc:
     path: /swagger-ui.html
 
 object-storage:
+  # Keep CDN as the default; COS mode uses expiring CAM instance-role credentials.
+  delivery-mode: ${OBJECT_STORAGE_DELIVERY_MODE:cdn}
+  cos-authorization-seconds: ${OBJECT_STORAGE_COS_AUTHORIZATION_SECONDS:3600}
+  cos-video-renewal-threshold-seconds: ${OBJECT_STORAGE_COS_VIDEO_RENEWAL_THRESHOLD_SECONDS:60}
   bucket: ${OBJECT_STORAGE_BUCKET:antv-1418200553}
   region: ${OBJECT_STORAGE_REGION:ap-guangzhou}
   storage-class: ${OBJECT_STORAGE_CLASS:INTELLIGENT_TIERING}

@@ -143,10 +143,13 @@ class DramaLibraryServiceTest {
         when(releases.selectOne(any(Wrapper.class))).thenReturn(release);
         ReleaseEpisode item = new ReleaseEpisode(); item.storagePath = "materials/1/fixed/original.mp4";
         when(items.selectOne(any(Wrapper.class))).thenReturn(item);
-        when(storage.cdnUrl(eq(item.storagePath), any())).thenReturn("signed");
+        java.time.Instant actualExpiry = java.time.Instant.now().plusSeconds(120);
+        when(storage.deliveryUrl(eq(item.storagePath), any())).thenReturn(
+            new com.antshorttv.storage.DeliveryGrant("signed", actualExpiry));
         PlayResponse result = service.play(app, 10L, 50L);
         assertEquals("signed", result.url());
         assertTrue(result.expiresAt().isBefore(java.time.Instant.now().plusSeconds(301)));
-        verify(storage).cdnUrl(eq(item.storagePath), eq(result.expiresAt()));
+        assertEquals(actualExpiry, result.expiresAt());
+        verify(storage).deliveryUrl(eq(item.storagePath), any());
     }
 }

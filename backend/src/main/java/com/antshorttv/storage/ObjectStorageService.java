@@ -60,10 +60,25 @@ public class ObjectStorageService {
         this.metrics = metrics;
     }
 
+    private MediaUrlSigner deliverySigner;
+
+    @Autowired
+    void setDeliverySigner(MediaUrlSigner signer) {
+        this.deliverySigner = signer;
+    }
+
+    public DeliveryGrant deliveryUrl(String storagePath, Instant expiresAt) {
+        // Return the signature's effective expiry, including the temporary credential limit.
+        return deliverySigner.sign(keys.objectKey(storagePath), expiresAt);
+    }
+
     @PostConstruct
     public void initialize() {
         properties.validate();
-        cdnSigner = new CdnTypeDSigner(properties.getCdnDomain(), properties.getCdnTypeDKey(), properties.getCdnTypeDExpirySeconds());
+        // COS deployments must start without constructing or validating a CDN signer.
+        if (!properties.isCosDelivery()) {
+            cdnSigner = new CdnTypeDSigner(properties.getCdnDomain(), properties.getCdnTypeDKey(), properties.getCdnTypeDExpirySeconds());
+        }
     }
 
     public void upload(String storagePath, byte[] bytes, String contentType) {
@@ -259,11 +274,14 @@ public class ObjectStorageService {
     }
 
     public String publicUrl(String storagePath) {
+        if (properties.isCosDelivery()) return deliveryUrl(storagePath,
+            Instant.now().plusSeconds(properties.getCosAuthorizationSeconds())).url();
         return cdnSigner().sign(keys.objectKey(storagePath),
             Instant.now().plusSeconds(properties.getCdnAuthorizationSeconds()));
     }
 
     public String cdnUrl(String storagePath, Instant expiresAt) {
+        if (properties.isCosDelivery()) return deliveryUrl(storagePath, expiresAt).url();
         return cdnSigner().sign(keys.objectKey(storagePath), expiresAt);
     }
 
@@ -276,6 +294,13 @@ public class ObjectStorageService {
 
     public String downloadUrl(String storagePath,String fileName,Instant expiresAt) {
         if(expiresAt==null || !expiresAt.isAfter(Instant.now()))throw new IllegalArgumentException("下载地址已过期");
+        if (properties.isCosDelivery()) {
+            var headers = new com.qcloud.cos.model.ResponseHeaderOverrides();
+            headers.setContentDisposition(org.springframework.http.ContentDisposition.attachment()
+                .filename(fileName, java.nio.charset.StandardCharsets.UTF_8).build().toString());
+            headers.setCacheControl("private, no-store");
+            return deliverySigner.signCos(keys.objectKey(storagePath), expiresAt, headers).url();
+        }
         try {
             GeneratePresignedUrlRequest request=new GeneratePresignedUrlRequest(properties.getBucket(),keys.objectKey(storagePath),HttpMethodName.GET);
             request.setExpiration(Date.from(expiresAt));request.setSignPrefixMode(false);
@@ -292,6 +317,10 @@ public class ObjectStorageService {
     public String modelAccessUrl(String storagePath, Duration validFor) {
         if (validFor == null || validFor.isZero() || validFor.isNegative()) {
             throw new IllegalArgumentException("模型访问链接有效期必须大于 0。");
+        }
+        if (properties.isCosDelivery()) {
+            // Model callers retain their requested queue/read window, bounded by actual credentials.
+            return deliverySigner.signCos(keys.objectKey(storagePath), Instant.now().plus(validFor), null).url();
         }
         try {
             GeneratePresignedUrlRequest request = new GeneratePresignedUrlRequest(

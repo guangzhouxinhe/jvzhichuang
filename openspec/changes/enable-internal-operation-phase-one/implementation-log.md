@@ -184,3 +184,39 @@ D none.
 Comments: CiCallbackTokens issue/forRetry; CloudInfiniteProcessingService submitImage; properties getter; YAML/env binding.
 Validation: Maven CiCallbackTokensTest,CloudInfiniteProcessingServiceTest: 26 passed; npm run lint (Biome/tsc) passed with existing 14 warnings/4 infos; npx antd lint ./src passed with existing 9 usage warnings; git diff --check passed.
 Rollback: drain jobs signed by the independent secret before reverting; retain original CDN key for legacy retries. Reverting code does not undo persisted jobs or cloud objects. Existing submitted callbacks use stored hashes. No real CI callback/cloud verification performed. Task 3.4 remains pending until COS mode requires the independent secret and live acceptance is recorded.
+
+## Private COS delivery batch
+Previous prerequisite commit: dcb3a6c.
+Purpose: optional COS delivery with authoritative CAM expiry; default CDN behavior remains. Public Host chosen before signing, fixed snapshot client avoids SDK ignoring request credentials, URLs bounded by credential expiry minus 30 seconds. Stored grant expiry is application authorization; returned expiry is actual signature expiry. Separate COS renewal threshold prevents repeated writes. Known historical project URLs return through project authorization; unknown URLs remain unchanged for migration inventory.
+Comments: CvmCosCredentialsProvider snapshot/metadata; CosDeliverySigner signature; MediaUrlSigner mode; MediaDeliveryGrantService renewalThreshold; ObjectStorageService initialize/deliveryUrl/modelAccessUrl; drama playback; legacy resolver and cover ownership parsers; YAML/env.
+Validation: storage expanded 51 passed; initialization/media authorization 25 passed; drama+CI 41 passed; full CosInternalStartupTest 1 passed; cover/parser 30 passed (overlapping suites, do not sum). npm run lint/tsc passed (existing 14 warnings/4 infos); antd lint passed (existing 9 usage warnings). No real cloud requests. Stale Java bytecode failures resolved by full recompilation and confirmed via javap.
+Rollback: restore delivery mode cdn with original domain/key and prior configuration, or revert this commit after downstream dependents. No schema changes; accounts, grants, jobs and cloud objects are not reverted. Preserve independent CI secret and legacy key for pending tasks. COS mode currently requires attached CVM CAM role metadata; no static/profile/OIDC fallback because authoritative temporary expiry is required. Asynchronous model URLs retain requested duration but actual availability is capped by credentials; validate provider queue/read windows before release.
+Remaining acceptance: real metadata/COS permissions, CORS, HEAD/Range, external-model read window, CI callbacks, unknown historical URL inventory and complete user browser workflow. No release-ready claim.
+新增 A：
+backend/src/main/java/com/antshorttv/storage/CosDeliverySigner.java
+backend/src/main/java/com/antshorttv/storage/CvmCosCredentialsProvider.java
+backend/src/main/java/com/antshorttv/storage/LegacyMediaUrlResolver.java
+backend/src/main/java/com/antshorttv/storage/MediaUrlSigner.java
+backend/src/test/java/com/antshorttv/storage/CosDeliverySignerTest.java
+backend/src/test/java/com/antshorttv/storage/CosInternalStartupTest.java
+backend/src/test/java/com/antshorttv/storage/CosMediaDeliveryTest.java
+backend/src/test/java/com/antshorttv/storage/CvmCosCredentialsProviderTest.java
+backend/src/test/java/com/antshorttv/storage/LegacyMediaUrlResolverTest.java
+修改 M：
+.planning/2026-11-23-phase-one-internal-operation/findings.md
+.planning/2026-11-23-phase-one-internal-operation/progress.md
+backend/src/main/java/com/antshorttv/drama/DramaLibraryService.java
+backend/src/main/java/com/antshorttv/material/MaterialFileAccessService.java
+backend/src/main/java/com/antshorttv/material/MediaCoverDeliveryService.java
+backend/src/main/java/com/antshorttv/project/ProjectCoverImageService.java
+backend/src/main/java/com/antshorttv/storage/MediaDeliveryGrantService.java
+backend/src/main/java/com/antshorttv/storage/ObjectStorageProperties.java
+backend/src/main/java/com/antshorttv/storage/ObjectStorageService.java
+backend/src/main/java/com/antshorttv/storage/TencentCosConfiguration.java
+backend/src/main/resources/application.yml
+backend/src/test/java/com/antshorttv/drama/DramaLibraryServiceTest.java
+backend/src/test/java/com/antshorttv/drama/DramaPersistenceIntegrationTest.java
+env.example
+openspec/changes/enable-internal-operation-phase-one/implementation-log.md
+删除 D：无
+File purposes: CvmCosCredentialsProvider(.Test) reads/caches/refreshes authoritative expiry; CosDeliverySigner(.Test) signs fixed snapshots and verifies SDK behavior; MediaUrlSigner chooses delivery mode; LegacyMediaUrlResolver(.Test) restricts historical origin conversion; CosMediaDeliveryTest covers renewal, refresh and URL entry points; CosInternalStartupTest validates real no-CDN Bean wiring. ObjectStorageProperties/TencentCosConfiguration/application.yml/env.example bind and validate mode/credentials. ObjectStorageService routes URL operations and initializes by mode. MediaDeliveryGrantService preserves grants while returning actual expiry. DramaLibraryService and its two tests propagate playback expiry. MaterialFileAccessService/MediaCoverDeliveryService/ProjectCoverImageService integrate historical origins while preserving ownership. Planning findings/progress and implementation-log record evidence and limitations. No generated services or governance files changed.
