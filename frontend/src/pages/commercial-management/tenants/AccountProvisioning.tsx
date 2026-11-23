@@ -3,6 +3,7 @@ import { Alert, Button, Checkbox, Form, Input, Modal, Select } from 'antd';
 import { useRef, useState } from 'react';
 import { findProvisionedAccount, provisionAccount, type ProvisionAccount, type ProvisionedAccount } from './accountService';
 import { grantErrorMessage } from './grantService';
+import AccountPasswordReset from './AccountPasswordReset';
 
 type Values = ProvisionAccount & { createTeam?: boolean };
 
@@ -77,6 +78,8 @@ export default function AccountProvisioning({ onCreated }: { onCreated: () => vo
         </>}
         <Button type="primary" htmlType="submit" loading={busy}>{mode === 'create' ? '确认创建' : '查询'}</Button>
       </Form>
+      {/* Key by account so switching lookup targets discards the previous reset form. */}
+      {mode === 'lookup' && account && <AccountPasswordReset key={account.id} account={account} />}
     </Modal>
   </>;
 }

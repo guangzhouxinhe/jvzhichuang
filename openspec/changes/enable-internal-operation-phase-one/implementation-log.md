@@ -115,3 +115,23 @@ Maven test -Dtest=InitialAdministratorBootstrapTest,InternalRegistrationTest,Pla
 - openspec/changes/enable-internal-operation-phase-one/implementation-log.md
 ### 删除 D
 无。
+
+## 第四小批：管理员密码重置（前批058629b）
+目的：平台管理员可重置无团队或已有团队账号密码，并撤销目标账号所有旧会话；不改变账号启用状态、不登录目标账号、不回显密码。
+注释：reset服务说明事务和凭据边界，前端说明不持久化密码；挂载处说明切换目标销毁旧表单。
+验证：AccountPasswordResetTest 3项通过；前端reset/provisioning 6项通过；npm run lint/tsc与antd lint通过（14旧warning/4info及9旧antd warning）；MockMvc审计异常从500断言改为root cause后回滚检查通过。未做浏览器/生产MySQL验收。
+回滚：依赖058629b开户批次；revert代码不能恢复旧密码或已撤销会话，需使用当前密码重新登录。重置自己的账号同样撤销自己会话。无schema修改。
+新增 A：
+backend/src/main/java/com/antshorttv/internal/AccountPasswordResetController.java — 受会话/CSRF保护的重置接口
+backend/src/main/java/com/antshorttv/internal/AccountPasswordResetService.java — 管理员权限、既有校验编码、事务撤销和审计
+backend/src/test/java/com/antshorttv/internal/AccountPasswordResetTest.java — 会话/登录/权限/重复请求及事务回滚
+frontend/src/pages/commercial-management/tenants/AccountPasswordReset.tsx — 目标账号重置表单及反馈
+frontend/src/pages/commercial-management/tenants/AccountPasswordReset.test.tsx — 校验、成功清空、失败反馈
+修改 M：
+frontend/src/pages/commercial-management/tenants/AccountProvisioning.tsx — 必要import和查询结果后的重置表单挂载
+.planning/2026-11-23-phase-one-internal-operation/task_plan.md — 第十阶段与下一步
+.planning/2026-11-23-phase-one-internal-operation/findings.md — 撤销复用与后续接口发现
+.planning/2026-11-23-phase-one-internal-operation/progress.md — 测试结果和修正记录
+openspec/changes/enable-internal-operation-phase-one/tasks.md — 完成1.12
+openspec/changes/enable-internal-operation-phase-one/implementation-log.md — 本批实际清单
+删除 D：无

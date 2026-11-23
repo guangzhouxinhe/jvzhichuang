@@ -4,10 +4,10 @@
 Implement phase one in verified batches, prioritizing new files and minimal existing-file integration.
 
 ## Next Step
-Implement task 1.12 audited administrator password reset and target-session revocation.
+Build exact internal-mode commercial/WeChat endpoint shutdown matrix and implement restrictions.
 
 ## Current Phase
-Phase 9 (administrator provisioning and invitations complete)
+Phase 10 (administrator password recovery complete)
 
 ## Phases
 
@@ -62,6 +62,12 @@ Phase 9 (administrator provisioning and invitations complete)
 - [x] Implement account-only provisioning and optional new-owner tenant with authorization and transaction
 - [x] Add provisioning/lookup UI and no-SMS invitation guidance
 - [x] Verify permissions, rollback, session preservation and invitations; commit exact inventory
+- **Status:** complete
+
+### Phase 10: Administrator Password Recovery
+- [x] Add administrator reset with existing session invalidation and audit
+- [x] Add account lookup reset form and security/session tests
+- [x] Run required checks and commit exact inventory
 - **Status:** complete
 
 ## Decisions Made

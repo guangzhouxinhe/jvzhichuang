@@ -52,3 +52,8 @@
 - Account-only lookup needs a platform administrator exact-mobile endpoint; existing tenant listing cannot expose users without membership.
 - Verified provisioning and invitation acceptance do not call automatic trial grants; trial assignment is a separate platformtenant endpoint, to be reviewed with commercial shutdown (task 1.11 remains pending).
 - Final UI tests so far: 4 provisioning + 12 tenant page + 9 delivery/member/invitation + 9 login/detail = 34 passed. Backend: 6 internal provisioning/invitation + 4 original tenant + 7 existing invitation passed; added cancellation rejection assertion awaiting final focused run.
+
+## Password reset batch
+- AuthSessionService.invalidateAll already increments tokenVersion and revokes active sessions; reuse without modifying existing session logic.
+- New reset service writes encoded password then invalidates sessions and audits inside one transaction; no account status change, no credential response/session issue.
+- Next commercial discovery: disable POST tenant commercial/orders, POST order/refresh, POST platform orders/reconcile (provider calls), WeChat notify and /api/team-miniapps, /api/wechat/component, /api/miniapp operations; retain order GET/history, subscription/grants, platform catalog administration and drama-library CRUD. Exact security chains and scheduler paths still need symbol inspection before implementing the matrix.

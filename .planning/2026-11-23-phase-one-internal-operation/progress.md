@@ -75,3 +75,13 @@
 - Internal provisioning/invitation retest: 6 passed. Added cancellation acceptance rejection assertion to existing invitation test; running .temp/invitation-cancel.log (session 66166).
 - Final npm run lint passed (14 existing warnings, 4 infos); antd lint passed (9 existing requestErrorConfig warnings). No schema or generated service changes. Commit inventory next after cancellation test.
 - Cancellation rejection test passed. Completed 1.5/1.6/1.7/1.9/1.10; keep 1.8 pending for broader isolation/concurrency coverage and 1.11 for commercial endpoint review. Next implementation is 1.12.
+
+## Password Reset Batch (Phase 10)
+- Previous provisioning commit: 058629b, clean baseline.
+- Added AccountPasswordResetService/Controller and two HTTP integration tests: repeat requests, old session/login invalidation, new password login, operator session preservation, audit, non-admin/CSRF/weak-password rejection.
+- Running Maven AccountPasswordResetTest (.temp/password-reset-test.log, session 74929). Frontend reset form, rollback test and required final checks remain pending. No commit yet.
+- First password backend run: 2 tests passed (session revocation/new password/repeated requests/operator preservation/audit and security rejection).
+- Added separate AccountPasswordReset.tsx and test; AccountProvisioning only imports/mounts keyed reset component after exact lookup. Password reset plus provisioning UI 6 tests passed. Uses previously queried antd Form/Input/Button/Alert APIs.
+- Added audit-failure rollback test through SpyBean; running full 3-test reset suite (.temp/password-reset-rollback.log, session 73665). Full lint/antd and commit pending.
+- Final reset frontend lint/tsc and antd passed with existing warnings. Rollback test initially expected a rendered 500 but MockMvc propagates unhandled ServletException; corrected to root-cause assertion before verifying hash/session rollback. Rerun active .temp/password-reset-final.log (session 36675).
+- Final reset backend 3 passed including audit rollback; frontend 6 passed, lint/tsc and antd passed. Task 1.12 complete; next commercial restrictions. No browser/production database validation.
