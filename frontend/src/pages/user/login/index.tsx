@@ -12,6 +12,7 @@ import type {
   AuthSession,
   TenantSummary,
 } from '@/services/account-team/types';
+import RegistrationEntry from '@/components/RegistrationEntry';
 import Settings from '../../../../config/defaultSettings';
 import AuthPageLayout from '../components/AuthPageLayout';
 
@@ -372,14 +373,12 @@ const Login: React.FC = () => {
             <Link to="/docs/privacy-policy" style={{ color: '#7a37ff' }}>
               《隐私政策》
             </Link>
-            ，未注册手机号将自动注册
           </span>
         </div>
 
         <div style={{ marginTop: 16, textAlign: 'right' }}>
-          <Link to="/user/register" style={{ color: '#202124', fontSize: 14 }}>
-            注册账号
-          </Link>
+          {/* Availability is supplied by the backend; password login remains independent. */}
+          <RegistrationEntry />
         </div>
       </Form>
     </AuthPageLayout>

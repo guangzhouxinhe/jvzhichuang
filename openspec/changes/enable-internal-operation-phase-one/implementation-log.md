@@ -1,0 +1,56 @@
+# 实施记录
+
+## 第一批：内部模式注册和短信解耦
+
+- 分支：feat/internal-operation-phase-one；起点：56152b5。
+- 优先新增文件，旧业务文件只做装配/路由/组件接入；不修改生成 API 文件，不删除业务文件。
+- 默认 APP_INTERNAL_MODE=false。当前只实现注册能力，管理员开户、初始化、密码重置、微信/支付停用和 COS 切换未实现，不能将本批作为完整内部运营版本开启。
+
+### A：新增业务和测试文件
+
+- backend/src/main/java/com/antshorttv/auth/RegistrationSmsConfiguration.java：按模式创建原短信发送器或明确拒绝发送的实现；仅外部模式绑定和校验短信凭据。
+- backend/src/main/java/com/antshorttv/internal/InternalRegistrationConfiguration.java：MVC 入口拦截公开注册和验证码，保留原 Controller/Service。
+- backend/src/main/java/com/antshorttv/internal/RegistrationCapabilitiesController.java：匿名只读能力接口 /api/public/capabilities，目前仅返回 registrationEnabled。
+- backend/src/test/java/com/antshorttv/auth/RegistrationSmsConfigurationTest.java：内部缺凭据、外部缺凭据和正常外部配置测试。
+- backend/src/test/java/com/antshorttv/internal/InternalRegistrationTest.java：所有短信配置为空时的完整 Spring 上下文及真实安全链，验证 403 与能力接口。
+- frontend/src/services/registration-capability.ts：局部能力查询 hook，未知状态关闭注册但不影响登录。
+- frontend/src/services/registration-capability.test.tsx：后端能力、网络失败、畸形响应测试。
+- frontend/src/components/RegistrationEntry/index.tsx：注册链接或管理员开户说明。
+- frontend/src/wrappers/PublicRegistration.tsx：注册和注册结果页面直达保护；查询失败可返回登录或刷新重试。
+- frontend/src/wrappers/PublicRegistration.test.tsx：路由保护、加载/失败状态及入口显示测试。
+
+### M：必要的旧文件接入
+
+- backend/src/main/java/com/antshorttv/AntShortTvApplication.java：移除无条件短信属性启用。若保留，新增配置不能阻止其非空校验。
+- backend/src/main/java/com/antshorttv/auth/TencentCloudSmsSender.java：取消自动组件装配，改由新增配置创建；发送实现保持不变，原 Bean 名称保留。
+- backend/src/main/resources/application.yml：映射 APP_INTERNAL_MODE，默认 false。
+- env.example：说明模式配置和阶段启用限制，不添加真实凭据。
+- frontend/config/routes.ts：挂载新增 wrapper，保护原注册与注册结果页面。
+- frontend/src/pages/user/login/index.tsx：挂载新增注册入口组件；删除与密码登录实际行为不符的“未注册手机号将自动注册”文案。
+
+### D：删除文件
+
+无。
+
+### 注释
+
+新增配置/拦截/能力返回/hook/wrapper 均在关键行为处解释原因；旧 Application、发送器、路由和登录接入处说明条件装配或可用性边界。配置模板说明何时启用。
+
+### 检查与环境
+
+- Java 17.0.12 可从 PATH 使用；Maven 3.9.9 下载至已忽略的 .temp/tools。frontend npm ci 完成，无锁文件改动。
+- 改动前 frontend lint/tsc 通过，14 个既有警告、4 个提示。后端最初测试缺旧 class，clean 后问题消失，无业务源码修复。
+- AuthControllerTest 6 项通过，RegistrationSmsConfigurationTest 3 项通过。
+- 新增前端 hook/wrapper 测试共 9 项通过；修改后 lint/tsc 通过。
+- antd lint 返回成功，9 个既有告警均在未修改的 requestErrorConfig.ts。
+- 内部集成测试首次运行 2 个接口正确 403、能力查询通过；断言误禁止安全链读取 Cookie，已移除该不恰当断言，最终结果见本次完成记录。
+- 最终 InternalRegistrationTest 2 项通过；本批后端合计 11 项、前端 9 项通过。
+- 未进行真实数据库/COS/短信联调、完整生产构建或浏览器验收；使用现有 H2 测试配置，不表示全部业务就绪。
+
+### 回滚与下一步
+
+本批没有数据库迁移、账号或额度写入。代码可单独 revert；保持默认外部模式时继续原注册行为。下一批新增管理员初始化和开户能力，真实部署前仍需数据库、加密密钥和对象存储配置。
+
+## Git 清单说明
+
+上述 A/M/D 针对业务和测试。本次同时首次纳入之前未提交的 .planning/ 与本 OpenSpec 目录文档，Git 中它们均为 A；提交正文按实际暂存路径逐一列明，不将文档的本轮修改误记成 Git 的 M。

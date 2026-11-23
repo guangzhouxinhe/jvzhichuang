@@ -42,12 +42,15 @@ export default [
         icon: 'checkCircle',
         path: '/user/register-result',
         component: './user/register-result',
+        wrappers: ['@/wrappers/PublicRegistration'],
       },
       {
         name: 'register',
         icon: 'userAdd',
         path: '/user/register',
         component: './user/register',
+        // Retain the page while preventing direct access when public registration is disabled.
+        wrappers: ['@/wrappers/PublicRegistration'],
       },
       {
         name: '404',

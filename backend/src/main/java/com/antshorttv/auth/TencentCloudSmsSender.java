@@ -9,9 +9,8 @@ import com.tencentcloudapi.common.profile.HttpProfile;
 import com.tencentcloudapi.sms.v20210111.SmsClient;
 import com.tencentcloudapi.sms.v20210111.models.SendSmsRequest;
 import com.tencentcloudapi.sms.v20210111.models.SendSmsResponse;
-import org.springframework.stereotype.Service;
 
-@Service
+// Created conditionally by RegistrationSmsConfiguration to avoid requiring SMS in internal mode.
 public class TencentCloudSmsSender extends SmsSender {
 
     private final TencentSmsProperties properties;

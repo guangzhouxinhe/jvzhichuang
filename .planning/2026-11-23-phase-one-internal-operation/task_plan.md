@@ -1,0 +1,66 @@
+# Task Plan: Phase One Internal Operation Proposal
+
+## Goal
+Implement phase one in verified batches, prioritizing new files and minimal existing-file integration.
+
+## Next Step
+Proceed to administrator initialization and provisioning after the completed registration batch.
+
+## Current Phase
+Phase 7 (first implementation batch complete; later batches pending)
+
+## Phases
+
+### Phase 1: Requirements & Discovery
+- [x] Understand user intent
+- [x] Identify constraints
+- [x] Document in findings.md
+- **Status:** complete
+
+### Phase 2: Planning & Structure
+- [x] Define approach
+- [x] Create project structure
+- **Status:** complete
+
+### Phase 3: Proposal Authoring
+- [x] Write proposal, design, scenarios and implementation tasks
+- [x] Record expected file changes, comments and commit rules
+- **Status:** complete
+
+### Phase 4: Plan Verification
+- [x] Verify referenced paths and requirement coverage
+- [x] Distinguish planned tests from executed checks
+- **Status:** complete
+
+### Phase 5: Delivery
+- [x] Review outputs
+- [x] Prepare linked delivery summary
+- **Status:** complete
+
+### Phase 6: Review Revisions and Phone Invitations
+- [x] Replace mandatory account-plus-team creation with optional tenant creation
+- [x] Add explicit no-SMS invitation flow and minimum password recovery
+- [x] Refine administrator initialization, COS expiry investigation and endpoint shutdown matrix
+- [x] Split commits and new-deployment versus migration acceptance
+- [x] Verify consistency across proposal, design, tasks and scenarios
+- **Status:** complete
+
+### Phase 7: Registration Implementation Batch
+- [x] Prepare branch and build tools
+- [x] Implement conditional SMS and registration capability with minimal existing-file wiring
+- [x] Pass focused backend/frontend tests and required lint checks
+- [x] Commit exact A/M/D inventory
+- **Status:** complete
+
+## Decisions Made
+| Decision | Rationale |
+|----------|-----------|
+| Planning only | User requested an implementation plan before code changes |
+| Implementation authorized | User subsequently requested step-by-step execution |
+| Prefer new files | Existing files only receive necessary wiring, routes and calls |
+| Reuse existing services | Avoid new billing, permissions or storage frameworks |
+
+## Errors Encountered
+| Error | Resolution |
+|-------|------------|
+| OpenSpec CLI not available | Author compatible artifacts manually; report CLI validation unavailable |

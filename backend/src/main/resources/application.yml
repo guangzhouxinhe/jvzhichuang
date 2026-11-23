@@ -32,6 +32,8 @@ spring:
     out-of-order: true
 
 app:
+  # Retain public registration by default; internal deployments provision accounts through administrators.
+  internal-mode: ${APP_INTERNAL_MODE:false}
   public-base-url: ${APP_PUBLIC_BASE_URL:}
 
 monitoring:
