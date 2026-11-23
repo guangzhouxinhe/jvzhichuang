@@ -1,0 +1,358 @@
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: var(--app-font-family);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+// Apply the regular-weight typography policy to custom pages and portaled components, including inline styles.
+body :where(*) {
+  font-weight: 400 !important;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+.colorWeak {
+  filter: invert(80%);
+}
+
+.ant-layout {
+  min-height: 100vh;
+}
+.ant-pro-sider.ant-layout-sider.ant-pro-sider-fixed {
+  left: unset;
+}
+
+:root {
+  --app-font-family: 'PingFang SC', 'PingFang TC', -apple-system, BlinkMacSystemFont, 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
+  --app-color-primary: #5252ff;
+  --app-color-primary-hover: #7070ff;
+  --app-color-primary-active: #3f3fd6;
+  --app-color-primary-bg: #edeffc;
+  --app-color-bg-layout: #f7f8fc;
+  --app-color-bg-container: #ffffff;
+  --app-color-bg-elevated: #ffffff;
+  --app-color-fill-secondary: #f0f2f6;
+  --app-color-text: #292b3d;
+  --app-color-text-secondary: #6e718c;
+  --app-color-text-tertiary: #9296aa;
+  --app-color-border: #e7e9f0;
+  --app-color-border-secondary: #edf0f5;
+}
+
+.ant-pro-sider,
+.ant-pro-sider .ant-menu {
+  background: #f8f9fa !important;
+}
+
+.ant-pro-sider .ant-pro-sider-logo {
+  justify-content: center;
+  transform: translateX(-6px);
+}
+
+.ant-pro-sider-collapsed .ant-pro-sider-link span:not([role='img']) {
+  display: none;
+}
+
+.ant-short-team-switcher-shell {
+  padding: 14px 8px 10px;
+}
+
+.ant-short-team-switcher-shell .ant-short-team-switcher {
+  width: 100%;
+}
+
+.ant-short-team-switcher-shell .ant-short-team-switcher.ant-select-single
+  .ant-select-selector {
+  height: 40px;
+  padding: 0 12px;
+  color: #0b0b0f;
+  background: #f8f9fa;
+  border-color: #dde2e9;
+  border-radius: 6px;
+  box-shadow: none;
+}
+
+.ant-short-team-switcher-shell .ant-short-team-switcher.ant-select-single:hover
+  .ant-select-selector,
+.ant-short-team-switcher-shell .ant-short-team-switcher.ant-select-single.ant-select-focused
+  .ant-select-selector {
+  border-color: #5252ff;
+}
+
+.ant-short-team-switcher-shell .ant-short-team-switcher .ant-select-selection-item {
+  display: flex;
+  align-items: center;
+  color: #1f1f1f;
+  font-weight: 500;
+}
+
+.ant-short-team-switcher-shell .ant-short-team-switcher .ant-select-prefix {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  margin-right: 8px;
+  place-items: center;
+  color: #5b2b82;
+  background: #e9deff;
+  border: 1px solid rgb(255 255 255 / 80%);
+  border-radius: 50%;
+}
+
+.ant-short-team-switcher-shell .ant-short-team-switcher .ant-select-prefix .anticon {
+  font-size: 12px;
+}
+
+.ant-short-team-switcher-shell .ant-short-team-switcher .ant-select-arrow {
+  color: #6e718c;
+}
+
+.ant-short-team-switcher-shell .ant-short-team-switcher .ant-select-selection-placeholder {
+  color: #8c8c8c;
+}
+
+.ant-pro-sider .ant-menu {
+  padding-top: 2px;
+  scrollbar-width: none;
+}
+
+.ant-pro-sider .ant-menu::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.ant-pro-sider .ant-pro-sider-extra + div {
+  scrollbar-width: none;
+}
+
+.ant-pro-sider .ant-pro-sider-extra + div::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.ant-pro-sider .ant-menu-item,
+.ant-pro-sider .ant-menu-submenu-title {
+  height: 40px;
+  margin: 3px 8px;
+  padding-inline: 10px;
+  border-radius: 6px;
+  line-height: 40px;
+}
+
+.ant-pro-sider .ant-menu-item-group-title {
+  display: flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 12px;
+  margin-top: 20px;
+  color: #6e718c;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.ant-pro-sider .ant-menu-item-group-title [class*='-item-icon'] {
+  display: none;
+}
+
+.ant-pro-sider .ant-menu-item-group-title [class*='-item-text'] {
+  margin-inline-start: 0;
+}
+
+.ant-pro-sider .ant-menu-item-group-list .ant-menu-item {
+  padding-inline-start: 10px !important;
+}
+
+.ant-pro-sider .ant-menu-item-group-list [class*='-item-icon'] {
+  font-size: 18px;
+}
+
+.ant-pro-sider .ant-menu-item-divider {
+  display: none;
+}
+
+.ant-pro-sider .ant-menu-item-selected {
+  background: #edeffc;
+}
+
+.ant-pro-sider .ant-menu-item:not(.ant-menu-item-selected):hover,
+.ant-pro-sider .ant-menu-submenu-title:hover {
+  background: #f0f2f6;
+}
+
+.ant-pro-sider .ant-menu-item-selected::after {
+  display: none;
+}
+
+.ant-pro-sider .ant-menu-item-selected .ant-menu-title-content,
+.ant-pro-sider .ant-menu-submenu-selected > .ant-menu-submenu-title {
+  color: #5252ff;
+  font-weight: 600;
+}
+
+.ant-pro-sider .ant-menu-item .ant-menu-title-content,
+.ant-pro-sider .ant-menu-submenu-title .ant-menu-title-content {
+  margin-inline-start: 8px;
+}
+
+.ant-pro-sider .ant-menu-submenu-title .ant-menu-submenu-arrow {
+  inset-inline-end: 12px;
+  color: #8c8c8c;
+}
+
+.ant-short-account-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.ant-short-account-name {
+  min-width: 0;
+  overflow: hidden;
+  color: #1f1f1f;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ant-pro-sider .ant-pro-sider-extra {
+  margin: 0 8px 10px;
+}
+
+.ant-short-sidebar-unread {
+  margin-left: auto;
+  padding: 0 6px;
+  min-width: 20px;
+  border-radius: 10px;
+  background: #6354ff;
+  color: #fff;
+  font-size: 11px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.ant-short-sidebar-account {
+  padding-top: 10px;
+  border-top: 1px solid #e7e9f0;
+  background: #f8f9fa;
+}
+
+.ant-short-sidebar-points,
+.ant-short-sidebar-profile {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 6px;
+}
+
+.ant-short-sidebar-points {
+  gap: 10px;
+  width: 100%;
+  height: 40px;
+  padding: 0 10px;
+  border: 0;
+  color: #3f3f51;
+  background: transparent;
+  cursor: pointer;
+  font-size: 14px;
+  text-align: left;
+}
+
+.ant-short-sidebar-points:hover,
+.ant-short-sidebar-points:focus-visible {
+  color: #4c36b5;
+  background: #f0edfc;
+  outline: 0;
+}
+
+.ant-short-sidebar-points-icon {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  color: #7c5cc4;
+  background: #eee9fc;
+  border-radius: 5px;
+}
+
+.ant-short-sidebar-points-icon .anticon {
+  font-size: 14px;
+}
+
+.ant-short-sidebar-points-separator {
+  margin-left: -5px;
+  color: #b1b4c2;
+}
+
+.ant-short-sidebar-points-value {
+  margin-left: -5px;
+  color: #34304d;
+  font-weight: 600;
+}
+
+.ant-short-sidebar-profile {
+  gap: 10px;
+  width: 100%;
+  height: 44px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+
+.ant-short-sidebar-profile-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: #292b3d;
+  font-size: 14px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ant-short-sidebar-profile-more {
+  color: #9296aa;
+  font-size: 18px;
+}
+
+.ant-short-sidebar-account-menu .ant-dropdown-menu {
+  min-width: 142px;
+  padding: 6px;
+  border-radius: 8px;
+  box-shadow: 0 8px 22px rgb(29 33 41 / 12%);
+}
+
+canvas {
+  display: block;
+}
+
+ul,
+ol {
+  list-style: none;
+}
+
+@media (max-width: 768px) {
+  .ant-table {
+    width: 100%;
+    overflow-x: auto;
+    &-thead > tr,
+    &-tbody > tr {
+      > th,
+      > td {
+        white-space: pre;
+        > span {
+          display: block;
+        }
+      }
+    }
+  }
+}

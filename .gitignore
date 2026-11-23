@@ -1,0 +1,97 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+**/node_modules
+# roadhog-api-doc ignore
+/src/utils/request-temp.js
+_roadhog-api-doc
+
+# production
+/dist
+**/dist
+/frontend-dist-*.tar.gz
+
+# misc
+.DS_Store
+npm-debug.log*
+yarn-error.log
+
+/coverage
+.idea
+yarn.lock
+*bak
+.vscode
+
+
+# visual studio code
+.history
+*.log
+*.pid
+env
+.env
+.env.*
+!.env.example
+!.env.*.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+functions/*
+**/.temp/
+.release/
+
+# claude code local settings
+.claude/settings.local.json
+
+# umi
+.umi
+.umi-production
+.umi-test
+.umi-undefined
+.turbopack
+
+# screenshot
+screenshot
+.firebase
+
+# local design previews
+/.superpowers/brainstorm/
+/docs/previews/
+/asset-review-drawer-preview.html
+/asset-review-queue-preview.html
+/asset-workbench-reference-preview.html
+/commercial-packages-optimized-preview.html
+/current-asset-workbench.png
+/preview-workbench.png
+/reference-asset-workbench.png
+/reference-workbench.png
+/review-workbench-prototype/
+/script-review-preview.html
+/script-workbench-layout-preview.html
+/script-analysis-details-mobile-preview.png
+/script-analysis-details-preview.png
+/script-analysis-progress-preview.html
+/script-analysis-progress-preview.png
+
+build
+**/target
+
+# worktrees
+.worktrees
+
+# superpowers docs
+docs/superpowers
+
+# cloudflare wrangler
+.wrangler
+requestRecord.mock.js
+
+# local verification outputs, screenshots, and generated credentials
+/outputs/
+
+# local collected reference materials
+/采集资料/当众受辱后，我收回我的一切_2026-10-19/
+
+# runtime storage
+backend/storage/
+/frontend/.legacy-rollback/
+frontend/run-frontend-dev.ps1

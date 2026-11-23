@@ -1,0 +1,64 @@
+.container {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  min-height: 220px;
+  padding: 44px 20px 24px;
+  box-sizing: border-box;
+  background: var(--app-color-bg-layout, #f7f8fc);
+  border-radius: 8px;
+}
+
+.container .close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  color: var(--app-color-text-secondary);
+  font-size: 22px;
+}
+
+.icon {
+  flex-shrink: 0;
+  color: #c26767;
+}
+
+.message {
+  width: 100%;
+  min-height: 0;
+  max-height: 65%;
+  overflow-y: auto;
+  padding-inline: 2px;
+}
+
+.title {
+  margin: 8px 0 0;
+  color: var(--app-color-text-secondary, #6e718c);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 24px;
+  text-align: center;
+}
+
+.details {
+  margin: 0;
+  color: var(--app-color-text);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.retry {
+  flex-shrink: 0;
+}
+
+.detailsButton {
+  color: var(--app-color-text-secondary, #6e718c);
+  font-size: 12px;
+}

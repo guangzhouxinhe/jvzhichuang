@@ -1,0 +1,717 @@
+.pageContainer :global(.ant-pro-page-container-children-container) {
+  padding: 0;
+}
+.pageContainer {
+  margin: 0;
+}
+.creationShell {
+  min-height: calc(100vh - 56px);
+  padding: 48px clamp(24px, 4vw, 72px) 64px;
+  background: var(--app-color-bg-layout);
+}
+.intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  max-width: 1320px;
+  margin: 0 auto 28px;
+  gap: 24px;
+}
+.eyebrow {
+  margin-bottom: 14px;
+  color: var(--app-color-text-secondary);
+  font-size: 11px;
+  letter-spacing: 2px;
+  font-weight: 600;
+}
+.intro .heroTitle {
+  margin: 0 0 12px;
+  color: var(--app-color-text);
+  font-size: clamp(24px, 2.5vw, 34px);
+  font-weight: 650;
+  letter-spacing: -1px;
+}
+.heroTitle span {
+  margin-left: 8px;
+  color: var(--app-color-primary);
+}
+.intro p {
+  margin: 0;
+  color: var(--app-color-text-secondary);
+  font-size: 14px;
+  line-height: 1.8;
+}
+.creationBadge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 9px 14px;
+  border: 1px solid var(--app-color-border);
+  border-radius: 24px;
+  color: var(--app-color-primary);
+  background: var(--app-color-bg-container);
+  font-size: 12px;
+}
+.scriptPanel {
+  width: min(100%, 1320px);
+  margin: 0 auto;
+  border: 1px solid var(--app-color-border);
+  border-radius: 20px;
+  background: var(--app-color-bg-container);
+  box-shadow: 0 10px 36px
+    color-mix(in srgb, var(--app-color-text) 5%, transparent);
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+.scriptPanel:focus-within {
+  border-color: color-mix(
+    in srgb,
+    var(--app-color-primary) 45%,
+    var(--app-color-border)
+  );
+  box-shadow: 0 10px 36px
+    color-mix(in srgb, var(--app-color-primary) 7%, transparent);
+}
+.composerHeading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 24px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--app-color-border-secondary);
+  color: var(--app-color-text-secondary);
+}
+.composerHeading > :where(.ant-input) {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 4px;
+  color: var(--app-color-text);
+  font-size: 16px;
+  font-weight: 600;
+}
+.uploadButton {
+  flex-shrink: 0;
+  height: 36px;
+  color: var(--app-color-text-secondary);
+  font-size: 13px;
+}
+.scriptPanel .scriptTextarea {
+  height: 228px;
+  padding: 24px 28px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  resize: vertical;
+  color: var(--app-color-text);
+  font-size: 15px;
+  line-height: 1.9;
+  box-shadow: none;
+  min-height: 160px;
+  max-height: 480px;
+}
+.scriptTextarea::placeholder {
+  color: var(--app-color-text-tertiary);
+}
+.writingMeta {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 28px 18px;
+  color: var(--app-color-text-secondary);
+  font-size: 12px;
+}
+.writingMeta > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.writingMeta > span:last-child {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.composerDock {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  margin: 0 16px;
+  padding: 14px 4px;
+  border-top: 1px solid var(--app-color-border-secondary);
+}
+.dockControl,
+.styleTrigger {
+  display: inline-flex;
+  align-items: center;
+  height: 42px;
+  gap: 8px;
+  padding: 0 12px;
+  border-color: transparent;
+  border-radius: 10px;
+  background: var(--app-color-fill-secondary);
+  color: var(--app-color-text);
+  font-size: 13px;
+  box-shadow: none;
+}
+.dockControl {
+  flex-shrink: 0;
+}
+.dockControl :where(.anticon-down),
+.styleTrigger :where(.anticon-down) {
+  color: var(--app-color-text-secondary);
+  font-size: 10px;
+}
+.styleTrigger {
+  min-width: 140px;
+  max-width: 240px;
+}
+.styleTrigger > span:not(:where(.anticon)) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.styleTrigger img {
+  border-radius: 5px;
+  object-fit: cover;
+}
+.ratioControl {
+  flex: 0 0 88px;
+  min-width: 88px;
+  height: 42px;
+  border-radius: 10px;
+  background: var(--app-color-fill-secondary);
+}
+.createAction {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  padding-left: 8px;
+  flex-shrink: 0;
+}
+.startButton {
+  min-width: 100px;
+  height: 42px;
+  border: 0;
+  border-radius: 10px;
+  padding: 0 22px;
+  background: var(--app-color-primary);
+  font-size: 16px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 4px 12px
+    color-mix(in srgb, var(--app-color-primary) 18%, transparent);
+}
+.uploadHint {
+  display: flex;
+  justify-content: center;
+  gap: 7px;
+  align-items: center;
+  margin: 14px auto 0;
+  color: var(--app-color-text-secondary);
+  font-size: 12px;
+}
+.settingsPopover {
+  width: min(320px, calc(100vw - 56px));
+  padding: 8px;
+}
+.settingsPopover h3 {
+  margin: 0 0 20px;
+  color: var(--app-color-text);
+  font-size: 16px;
+  font-weight: 600;
+}
+.popoverField {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 20px;
+  color: var(--app-color-text-secondary);
+  font-size: 12px;
+}
+.popoverField :where(.ant-radio-group) {
+  display: flex;
+}
+.popoverField :where(.ant-radio-button-wrapper) {
+  flex: 1;
+  text-align: center;
+  font-size: 13px;
+}
+.popoverRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+  margin: 6px 0;
+  color: var(--app-color-text);
+  font-size: 13px;
+}
+.popoverRow :where(.ant-select) {
+  width: 150px;
+}
+.settingHelp {
+  margin: 6px 0 12px;
+  color: var(--app-color-text-secondary);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.coverSetting {
+  margin-top: 16px;
+  padding-top: 18px;
+  border-top: 1px solid var(--app-color-border-secondary);
+  color: var(--app-color-text);
+  font-size: 13px;
+}
+.coverSettingContent {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-top: 12px;
+}
+.coverPreview {
+  display: grid;
+  place-items: center;
+  width: 112px;
+  height: 72px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--app-color-fill-secondary);
+  color: var(--app-color-text-tertiary);
+  font-size: 24px;
+}
+.coverPreview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.inspirationSection {
+  width: min(100%, 1320px);
+  margin: 40px auto 0;
+  padding: 0 0 18px;
+}
+.sectionTitle {
+  display: block;
+  margin-bottom: 16px;
+  color: var(--app-color-text);
+  font-size: 18px;
+  font-weight: 600;
+}
+.inspirationGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.inspirationLoadMore {
+  display: flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  color: var(--app-color-text-tertiary);
+  font-size: 13px;
+}
+
+.inspirationCard {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  height: auto;
+  overflow: hidden;
+  border: 1px solid var(--app-color-border);
+  border-radius: 10px;
+  padding: 0;
+  background: var(--app-color-fill-secondary);
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(26, 29, 40, 0.04);
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.inspirationCard img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.22s ease;
+}
+
+.inspirationCard video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.inspirationPlaceholder {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.68);
+  background: linear-gradient(135deg, #27334d, #111827);
+  font-size: 28px;
+}
+
+.inspirationCard:hover img {
+  transform: scale(1.06);
+}
+
+.inspirationCard:hover {
+  border-color: var(--app-color-primary);
+  box-shadow: 0 10px 24px rgba(31, 34, 46, 0.1);
+}
+
+.inspirationOverlay {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 34px 18px 16px;
+  background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.72));
+  color: #fff;
+  text-align: left;
+  opacity: 1;
+  transition: opacity 0.18s ease;
+}
+
+.inspirationOverlay strong {
+  font-size: 16px;
+}
+
+.inspirationOverlay small {
+  display: -webkit-box;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.inspirationCard:hover .inspirationOverlay,
+.inspirationCard:focus-visible .inspirationOverlay {
+  opacity: 1;
+}
+
+.selectedStyleText {
+  display: block;
+  margin: 0 0 16px;
+  font-size: 16px;
+}
+
+.selectedStyleCard,
+.styleCard,
+.styleCardActive {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  padding: 0;
+  background: var(--app-color-fill-secondary);
+  cursor: pointer;
+}
+
+.selectedStyleCard {
+  width: 196px;
+  height: 110px;
+  margin-bottom: 34px;
+}
+
+.styleTabs {
+  min-width: 0;
+}
+
+.styleLoadMore {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+  color: var(--app-color-text-secondary);
+}
+
+.styleStrip {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 16px;
+  padding-right: 24px;
+}
+
+.styleCard,
+.styleCardActive {
+  height: 96px;
+}
+
+.styleCardActive::after {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border: 3px solid var(--app-color-primary);
+  border-radius: inherit;
+  pointer-events: none;
+  content: "";
+}
+
+.selectedStyleCard img,
+.styleCard img,
+.styleCardActive img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.selectedStyleCard > span:last-child,
+.styleCard > span:last-child,
+.styleCardActive > span:last-child {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 20px 10px 8px;
+  background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.7));
+  color: #fff;
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+.detailMedia {
+  display: flex;
+  aspect-ratio: 16 / 9;
+  max-height: min(62vh, 520px);
+  align-items: center;
+  justify-content: center;
+  background: #050505;
+}
+
+.detailMedia img,
+.detailMedia video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.detailInfoPanel {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 18px;
+  padding: 18px 22px 22px;
+  background: var(--app-color-bg-container);
+}
+
+.detailThumb {
+  width: 96px;
+  height: 96px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--app-color-fill-secondary);
+}
+
+.detailThumb img,
+.detailThumb video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.detailCopy {
+  min-width: 0;
+}
+
+.detailTitle {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--app-color-text);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.detailLabel {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--app-color-primary);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.detailPrompt {
+  margin: 0 0 12px;
+  color: var(--app-color-text);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.detailMeta {
+  display: block;
+  font-size: 13px;
+}
+
+.inspirationOverlay small {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.managementFilters {
+  margin-bottom: 16px;
+}
+.managementFilters :where(.ant-input-search) {
+  flex: 1 1 240px;
+}
+.managementFilters :where(.ant-select) {
+  width: 130px;
+}
+.managementForm {
+  margin-bottom: 24px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--app-color-border-secondary);
+}
+.compressionInfo {
+  margin-top: 8px;
+  color: var(--app-color-success);
+  font-size: 13px;
+}
+.managementList {
+  display: grid;
+  gap: 10px;
+}
+.managementItem {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 20px 72px minmax(0, 1fr) auto 32px 32px;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--app-color-border-secondary);
+}
+.managementItem img {
+  width: 72px;
+  height: 54px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+.managementItemCopy {
+  min-width: 0;
+}
+.managementItemCopy strong,
+.managementItemCopy span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.managementItemCopy span {
+  margin: 4px 0;
+  color: var(--app-color-text-secondary);
+  font-size: 12px;
+}
+.dragHandle {
+  color: var(--app-color-text-tertiary);
+  cursor: grab;
+}
+
+@media (max-width: 1200px) {
+  .composerDock {
+    gap: 4px;
+    margin-inline: 12px;
+  }
+  .dockControl,
+  .styleTrigger {
+    gap: 6px;
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+  .styleTrigger {
+    min-width: 100px;
+    max-width: 180px;
+  }
+  .startButton {
+    min-width: 80px;
+    padding-inline: 16px;
+  }
+  .inspirationGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 960px) {
+  .creationShell {
+    padding: 32px 24px 48px;
+  }
+  .creationBadge {
+    display: none;
+  }
+  .composerDock {
+    flex-wrap: wrap;
+  }
+  .createAction {
+    margin-left: auto;
+  }
+}
+@media (max-width: 600px) {
+  .creationShell {
+    padding: 28px 16px 40px;
+  }
+  .intro .heroTitle {
+    line-height: 1.5;
+    letter-spacing: 0;
+  }
+  .heroTitle span {
+    display: block;
+    margin-left: 0;
+  }
+  .composerHeading {
+    margin-inline: 16px;
+    padding-block: 12px;
+  }
+  .scriptPanel .scriptTextarea {
+    padding-inline: 16px;
+    font-size: 16px;
+  }
+  .writingMeta {
+    padding-inline: 16px;
+    gap: 8px;
+  }
+  .styleTrigger {
+    max-width: 165px;
+  }
+  .inspirationGrid {
+    grid-template-columns: 1fr;
+  }
+  .styleStrip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-right: 0;
+  }
+  .detailInfoPanel {
+    grid-template-columns: 72px minmax(0, 1fr);
+    padding: 14px 16px 18px;
+  }
+  .detailThumb {
+    width: 72px;
+    height: 72px;
+  }
+  .managementItem {
+    grid-template-columns: 20px 56px minmax(0, 1fr) 32px;
+  }
+  .managementItem img {
+    width: 56px;
+    height: 48px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .scriptPanel,
+  .inspirationCard,
+  .inspirationCard img,
+  .inspirationOverlay {
+    transition: none;
+  }
+}

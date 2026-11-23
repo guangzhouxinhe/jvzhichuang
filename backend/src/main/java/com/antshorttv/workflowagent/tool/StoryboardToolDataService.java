@@ -1,0 +1,1079 @@
+package com.antshorttv.workflowagent.tool;
+
+import com.antshorttv.common.BusinessException;
+import com.antshorttv.common.ErrorCode;
+import com.antshorttv.project.StoryboardSkillVersion;
+import com.antshorttv.script.StoryboardAssetReferenceEntity;
+import com.antshorttv.script.StoryboardAssetReferenceRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.antshorttv.workflowagent.tool.EpisodeSourceSegmenter.EpisodeSourceSegment;
+import com.antshorttv.workflowagent.tool.EpisodeSourceSegmenter.SourceSegmentType;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class StoryboardToolDataService {
+    public static final String FIXED_MEDIA_CONSTRAINT =
+        "视频中不得出现任何字幕、文字叠加、纯画面，不要bgm，不要配乐。";
+    public static final String FIXED_CONSISTENCY_CONSTRAINT =
+        "保持<人物身份、数量、服装、道具归属、空间方向和声音关系>稳定。";
+    private static final Pattern ACTION_DENSITY_PATTERN = Pattern.compile(
+        ".*(随后|然后|接着|继而|并且|同时又|after that|then).*", Pattern.CASE_INSENSITIVE);
+    private static final Pattern QUOTED_TEXT = Pattern.compile(
+        "\\\"[^\\\"]*\\\"|'[^']*'|“[^”]*”|‘[^’]*’");
+
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
+    private final StoryboardAssetReferenceRepository referenceRepository;
+
+    public StoryboardToolDataService(
+        JdbcTemplate jdbc,
+        ObjectMapper json,
+        StoryboardAssetReferenceRepository referenceRepository
+    ) {
+        this.jdbc = jdbc;
+        this.json = json;
+        this.referenceRepository = referenceRepository;
+    }
+
+    @Transactional
+    public JsonNode saveEpisodeStoryboards(ToolExecutionContext context, JsonNode payload) {
+        requireTrustedScope(context);
+        String source = context.runState().require("currentEpisodeContent", String.class);
+        String trustedFingerprint = context.runState().require("currentEpisodeFingerprint", String.class);
+        String suppliedFingerprint = requiredText(payload, "episodeFingerprint");
+        if (!trustedFingerprint.equals(suppliedFingerprint)) {
+            throw validation("STALE_FINGERPRINT", "$.episodeFingerprint", null,
+                "分镜来源指纹与本次读取的当前剧集不一致。");
+        }
+        int schemaVersion = payload.path("schemaVersion").asInt();
+        if (schemaVersion != 3) {
+            throw invalid("不支持的分镜 Schema 版本。");
+        }
+        JsonNode submitted = payload.path("storyboards");
+        if (!submitted.isArray() || submitted.isEmpty()) {
+            throw invalid("必须提交当前集完整且非空的分镜集合。");
+        }
+
+        Episode episode = lockEpisode(context);
+        if (!trustedFingerprint.equals(episode.fingerprint())) {
+            throw validation("STALE_FINGERPRINT", "$.episodeFingerprint", null,
+                "当前剧集内容已变化，请重新生成分镜。");
+        }
+        if (context.executionId() != null) {
+            Integer automatic = jdbc.queryForObject("""
+                select count(*) from storyboard_generation_admission
+                 where tenant_id=? and project_id=? and episode_id=?
+                   and source_fingerprint=? and execution_id=? and origin='AUTO'
+                """, Integer.class, context.tenantId(), context.projectId(), context.episodeId(),
+                trustedFingerprint, context.executionId());
+            if (automatic != null && automatic > 0) {
+                Integer existing = jdbc.queryForObject("""
+                    select count(*) from storyboard
+                     where tenant_id=? and project_id=? and deleted_at is null
+                       and (episode_id=? or (episode_id is null and script_id=? and episode_no=?))
+                    """, Integer.class, context.tenantId(), context.projectId(), context.episodeId(),
+                    context.scriptId(), episode.episodeNo());
+                if (existing != null && existing > 0) {
+                    throw invalid("当前剧集已有分镜，自动任务不能覆盖人工或既有成果。");
+                }
+            }
+        }
+        String visualStyle = projectVisualStyle(context);
+        List<EpisodeSourceSegment> segments = trustedSegments(context);
+        LockedMaterialSnapshot lockedMaterials = loadLockedMaterials(context);
+        boolean materialOverwrite = Boolean.TRUE.equals(
+            context.runState().get("materialOverwrite", Boolean.class));
+        StoryboardSkillVersion skillVersion = StoryboardSkillVersion.resolve(jdbc.queryForObject(
+            "select storyboard_skill_version from project where id=? and tenant_id=? and deleted_at is null",
+            String.class, context.projectId(), context.tenantId()));
+        StoryboardNormalizer.Result normalization = new StoryboardNormalizer(json).normalize(submitted, segments, skillVersion);
+        submitted = normalization.storyboards();
+        List<ValidatedStoryboard> validated;
+        try {
+            validated = validateAll(context, source, segments, submitted, visualStyle,
+                lockedMaterials, materialOverwrite, skillVersion);
+        } catch (BusinessException error) {
+            if (error instanceof WorkflowToolValidationException
+                || error.getErrorCode() != ErrorCode.WORKFLOW_AGENT_TOOL_INVALID) throw error;
+            throw new WorkflowToolValidationException(error.getMessage(),
+                Map.of("validationCode", "STORYBOARD_CONTENT_INVALID"));
+        }
+        ArrayNode classificationWarnings = classificationWarnings(segments);
+        ArrayNode lockCarryWarnings = lockCarryWarnings(lockedMaterials, materialOverwrite);
+        int fallbackItemCount = payload.path("_fallbackItemCount").asInt(0);
+        int correctedItemCount = payload.path("_correctedItemCount").asInt(0);
+        int unresolvedAssetCount = validated.stream()
+            .mapToInt(board -> board.materials.unresolvedCount()).sum();
+        int assetPendingCount = validated.stream()
+            .mapToInt(board -> board.materials.assetPendingCount()).sum();
+        for (ValidatedStoryboard board : validated) {
+            ObjectNode diagnostics = ((ObjectNode) board.plan).putObject("diagnostics");
+            diagnostics.put("normalizationCount", normalization.normalizedFieldCount());
+            diagnostics.put("derivedSoundCount", normalization.derivedSoundCount());
+            diagnostics.set("normalizationFindings", findings(normalization.findings()));
+            diagnostics.set("actionWarnings", board.plan.path("warnings").deepCopy());
+            diagnostics.set("classificationWarnings", classificationWarnings.deepCopy());
+            diagnostics.set("lockCarryWarnings", lockCarryWarnings.deepCopy());
+            diagnostics.put("correctedItemCount", correctedItemCount);
+            diagnostics.put("fallbackItemCount", fallbackItemCount);
+            diagnostics.put("unresolvedAssetCount", board.materials.unresolvedCount());
+            diagnostics.put("assetPendingCount", board.materials.assetPendingCount());
+            diagnostics.put("businessCallCount", 0);
+            diagnostics.put("technicalRetryCount", 0);
+        }
+
+        LocalDateTime publishedAt = LocalDateTime.now();
+        referenceRepository.retireForStoryboards(context.tenantId(), context.projectId(),
+            lockedMaterials.storyboardIds(), publishedAt);
+        jdbc.update("""
+            update storyboard set deleted_at = now(), updated_at = now()
+             where tenant_id = ? and project_id = ? and episode_id = ? and deleted_at is null
+            """, context.tenantId(), context.projectId(), context.episodeId());
+        ArrayNode ids = json.createArrayNode();
+        for (ValidatedStoryboard board : validated) {
+            long storyboardId = insert(context, episode, board);
+            insertReferences(context, storyboardId, board.materials, publishedAt);
+            ids.add(storyboardId);
+        }
+        ObjectNode result = json.createObjectNode();
+        result.put("saved", true);
+        result.put("episodeId", context.episodeId());
+        result.put("storyboardCount", validated.size());
+        result.set("storyboardIds", ids);
+        result.put("normalizationCount", normalization.normalizedFieldCount());
+        result.put("derivedSoundCount", normalization.derivedSoundCount());
+        result.set("normalizationFindings", findings(normalization.findings()));
+        result.put("correctedItemCount", correctedItemCount);
+        result.put("fallbackItemCount", fallbackItemCount);
+        result.put("unresolvedAssetCount", unresolvedAssetCount);
+        result.put("assetPendingCount", assetPendingCount);
+        result.put("businessCallCount", 0);
+        result.put("technicalRetryCount", 0);
+        ArrayNode actionWarnings = result.putArray("actionWarnings");
+        validated.forEach(board -> board.plan.path("warnings").forEach(actionWarnings::add));
+        result.set("classificationWarnings", classificationWarnings);
+        result.set("lockCarryWarnings", lockCarryWarnings);
+        return result;
+    }
+
+    private ArrayNode findings(List<StoryboardValidationResult.Finding> findings) {
+        ArrayNode values = json.createArrayNode();
+        for (StoryboardValidationResult.Finding finding : findings) {
+            ObjectNode value = values.addObject();
+            value.put("code", finding.code());
+            value.put("severity", finding.severity().name());
+            if (finding.jsonPath() != null) value.put("jsonPath", finding.jsonPath());
+            value.put("message", finding.message());
+            if (finding.normalizedValue() != null) {
+                value.set("normalizedValue", json.valueToTree(finding.normalizedValue()));
+            }
+        }
+        return values;
+    }
+
+    @Transactional
+    public void annotateRunDiagnostics(
+        Long tenantId,
+        Long projectId,
+        Long episodeId,
+        Long runId,
+        int businessCallCount,
+        int technicalRetryCount
+    ) {
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+            select id, shot_plan_json from storyboard
+             where tenant_id = ? and project_id = ? and episode_id = ? and generated_by_run_id = ?
+               and deleted_at is null
+             order by storyboard_no
+            """, tenantId, projectId, episodeId, runId);
+        if (rows.isEmpty()) {
+            throw new IllegalStateException("本次运行没有可写入诊断信息的正式分镜。");
+        }
+        for (Map<String, Object> row : rows) {
+            try {
+                ObjectNode plan = (ObjectNode) json.readTree(String.valueOf(row.get("shot_plan_json")));
+                ObjectNode diagnostics = plan.withObject("diagnostics");
+                diagnostics.put("businessCallCount", Math.max(0, businessCallCount));
+                diagnostics.put("technicalRetryCount", Math.max(0, technicalRetryCount));
+                jdbc.update("update storyboard set shot_plan_json = ?, updated_at = now() where id = ?",
+                    write(plan), row.get("id"));
+            } catch (JsonProcessingException exception) {
+                throw new IllegalStateException("无法更新分镜诊断信息。", exception);
+            }
+        }
+    }
+
+    private ArrayNode classificationWarnings(List<EpisodeSourceSegment> segments) {
+        ArrayNode warnings = json.createArrayNode();
+        segments.stream().filter(segment -> segment.classificationWarning() != null).forEach(segment -> {
+            ObjectNode warning = warnings.addObject();
+            warning.put("code", segment.classificationWarning());
+            warning.put("segmentId", segment.id());
+        });
+        return warnings;
+    }
+
+    public boolean hasCompleteRunSet(Long tenantId, Long projectId, Long episodeId, Long runId) {
+        Integer total = jdbc.queryForObject("""
+            select count(*) from storyboard
+             where tenant_id = ? and project_id = ? and episode_id = ? and deleted_at is null
+            """, Integer.class, tenantId, projectId, episodeId);
+        Integer owned = jdbc.queryForObject("""
+            select count(*) from storyboard
+             where tenant_id = ? and project_id = ? and episode_id = ? and deleted_at is null
+               and generated_by_run_id = ? and shot_plan_json is not null and prompt_document_json is not null
+            """, Integer.class, tenantId, projectId, episodeId, runId);
+        return total != null && total > 0 && total.equals(owned);
+    }
+
+    private List<ValidatedStoryboard> validateAll(
+        ToolExecutionContext context,
+        String source,
+        List<EpisodeSourceSegment> segments,
+        JsonNode submitted,
+        String visualStyle,
+        LockedMaterialSnapshot lockedMaterials,
+        boolean materialOverwrite,
+        StoryboardSkillVersion skillVersion
+    ) {
+        List<ValidatedStoryboard> values = new ArrayList<>();
+        Map<String, IndexedSegment> byId = new LinkedHashMap<>();
+        List<IndexedSegment> required = new ArrayList<>();
+        List<IndexedSegment> sounds = new ArrayList<>();
+        for (int ordinal = 0; ordinal < segments.size(); ordinal++) {
+            IndexedSegment indexed = new IndexedSegment(ordinal, segments.get(ordinal));
+            byId.put(indexed.segment.id(), indexed);
+            if (indexed.segment.requiredCoverage()) required.add(indexed);
+            if (isSound(indexed.segment.type())) sounds.add(indexed);
+        }
+        int expectedRequired = 0;
+        Set<String> submittedSounds = new HashSet<>();
+        for (int index = 0; index < submitted.size(); index++) {
+            JsonNode board = submitted.get(index);
+            int storyboardNo = board.path("storyboardNo").asInt();
+            if (storyboardNo != index + 1) throw invalid("分镜编号必须从 1 连续递增。");
+            String fromId = requiredText(board, "sourceFrom");
+            String toId = requiredText(board, "sourceTo");
+            IndexedSegment from = requireSegment(byId, fromId, storyboardNo);
+            IndexedSegment to = requireSegment(byId, toId, storyboardNo);
+            if (from.ordinal > to.ordinal) {
+                throw validation("SOURCE_SEGMENT_REVERSED", storyboardNo,
+                    expectedRequired < required.size() ? required.get(expectedRequired).segment.id() : null,
+                    fromId, "分镜来源片段范围顺序颠倒。");
+            }
+            List<IndexedSegment> covered = required.stream()
+                .filter(value -> value.ordinal >= from.ordinal && value.ordinal <= to.ordinal).toList();
+            if (covered.isEmpty()) {
+                throw validation("SOURCE_SEGMENT_GAP", storyboardNo,
+                    expectedRequired < required.size() ? required.get(expectedRequired).segment.id() : null,
+                    fromId, "分镜来源范围没有覆盖正文片段。");
+            }
+            IndexedSegment first = covered.get(0);
+            if (expectedRequired >= required.size() || first.ordinal < required.get(expectedRequired).ordinal) {
+                throw validation("SOURCE_SEGMENT_OVERLAP", storyboardNo,
+                    expectedRequired < required.size() ? required.get(expectedRequired).segment.id() : null,
+                    first.segment.id(), "分镜来源片段发生重叠。");
+            }
+            if (first.ordinal > required.get(expectedRequired).ordinal) {
+                throw validation("SOURCE_SEGMENT_GAP", storyboardNo,
+                    required.get(expectedRequired).segment.id(), first.segment.id(), "分镜来源片段存在遗漏。");
+            }
+            expectedRequired += covered.size();
+
+            JsonNode shots = board.path("shots");
+            if (!shots.isArray() || shots.size() < skillVersion.minimumShots()) {
+                throw invalid("每个正式分镜必须包含至少 " + skillVersion.minimumShots() + " 个内部镜头。");
+            }
+            BigDecimal total = BigDecimal.ZERO;
+            ObjectNode validatedBoard = board.deepCopy();
+            validatedBoard.put("sourceText", source.substring(from.segment.startOffset(), to.segment.endOffset()));
+            ArrayNode warnings = validatedBoard.putArray("warnings");
+            ArrayNode validatedShots = (ArrayNode) validatedBoard.path("shots");
+            for (int shotIndex = 0; shotIndex < shots.size(); shotIndex++) {
+                JsonNode shot = shots.get(shotIndex);
+                ObjectNode validatedShot = (ObjectNode) validatedShots.get(shotIndex);
+                if (shot.path("shotNo").asInt() != shotIndex + 1) {
+                    throw invalid("每个分镜内的镜头编号必须从 1 连续递增。");
+                }
+                BigDecimal duration = shot.path("durationSeconds").decimalValue();
+                if (duration.compareTo(new BigDecimal("1.5")) < 0
+                    || duration.compareTo(skillVersion.maximumShotDuration()) > 0) {
+                    throw invalid("内部镜头时长必须为 1.5 至 " + skillVersion.maximumShotDuration() + " 秒。");
+                }
+                total = total.add(duration);
+                String action = requiredText(shot, "action");
+                requiredText(shot, "positioning");
+                if (action.length() > 1000) {
+                    throw invalid("单个镜头只能承载一个主要动作或一个明确情绪变化。");
+                }
+                String unquotedAction = QUOTED_TEXT.matcher(action).replaceAll("");
+                if (ACTION_DENSITY_PATTERN.matcher(unquotedAction).matches()) {
+                    ObjectNode warning = warnings.addObject();
+                    warning.put("code", "ACTION_DENSITY");
+                    warning.put("storyboardNo", storyboardNo);
+                    warning.put("shotNo", shotIndex + 1);
+                    warning.put("message", "动作描述可能包含多个连续节拍，请按需人工检查。");
+                }
+                injectSounds(shot, validatedShot, byId, submittedSounds, storyboardNo,
+                    from.ordinal, to.ordinal);
+            }
+            if (total.compareTo(skillVersion.minimumBoardDuration()) < 0 || total.compareTo(new BigDecimal("15")) > 0) {
+                throw validation("STORYBOARD_DURATION_OUT_OF_RANGE", storyboardNo, null, null,
+                    "每个正式分镜总时长必须为 " + skillVersion.minimumBoardDuration() + " 至 15 秒。");
+            }
+            MaterialSet materials = resolveMaterials(context, board, index);
+            if (!materialOverwrite) {
+                List<Material> locked = lockedMaterials.consume(fromId + "|" + toId);
+                if (!locked.isEmpty()) materials = mergeLockedMaterials(materials, locked);
+            }
+            RenderedPrompt prompt = render(visualStyle, validatedBoard, total, materials);
+            values.add(new ValidatedStoryboard(storyboardNo, total, validatedBoard, prompt,
+                materials.pending() ? "ASSET_PENDING" : "BOUND", materials));
+        }
+        if (expectedRequired < required.size()) {
+            throw validation("SOURCE_SEGMENT_GAP", submitted.size() + 1,
+                required.get(expectedRequired).segment.id(), null, "分镜未完整覆盖当前剧集正文。");
+        }
+        for (IndexedSegment sound : sounds) {
+            if (!submittedSounds.contains(sound.segment.id())) {
+                throw validation("SOUND_SEGMENT_MISSING", null, sound.segment.id(), null,
+                    "对白、旁白或内心 OS 声音片段必须各归属一个镜头。");
+            }
+        }
+        return values;
+    }
+
+    private MaterialSet resolveMaterials(ToolExecutionContext context, JsonNode board, int boardIndex) {
+        List<Material> materials = new ArrayList<>();
+        JsonNode used = board.path("usedAssetKeys");
+        for (AssetKind kind : AssetKind.values()) {
+            Set<String> seen = new HashSet<>();
+            JsonNode keys = used.path(kind.jsonField);
+            if (keys.isArray()) {
+                for (int referenceIndex = 0; referenceIndex < keys.size(); referenceIndex++) {
+                    JsonNode keyNode = keys.get(referenceIndex);
+                    String path = "$.storyboards[" + boardIndex + "].usedAssetKeys."
+                        + kind.jsonField + "[" + referenceIndex + "]";
+                    String key = keyNode.isTextual() ? keyNode.asText()
+                        : keyNode.path("assetKey").asText();
+                    if (!seen.add(key)) throw validation("ASSET_REFERENCE_DUPLICATE", path + ".assetKey",
+                        boardIndex + 1, "同一分镜不得重复引用素材 key。");
+                    String variantKey = keyNode.isObject() && keyNode.path("variantKey").isTextual()
+                        ? keyNode.path("variantKey").asText() : null;
+                    String role = keyNode.isObject() ? keyNode.path("role").asText() : defaultRole(kind);
+                    String sourceName = keyNode.isObject() ? keyNode.path("sourceName").asText() : null;
+                    materials.add(resolveKey(context, kind, key, variantKey, role, sourceName,
+                        path, boardIndex + 1, referenceIndex));
+                }
+            }
+            JsonNode unmatched = board.path("unmatchedMaterials").path(kind.jsonField);
+            if (unmatched.isArray()) {
+                for (int unmatchedIndex = 0; unmatchedIndex < unmatched.size(); unmatchedIndex++) {
+                    JsonNode name = unmatched.get(unmatchedIndex);
+                    String value = name.asText().trim();
+                    if (value.isEmpty()) continue;
+                    Material resolved = resolveExactName(context, kind, value);
+                    materials.add(resolved.withSortOrder(keys.size() + unmatchedIndex));
+                }
+            }
+        }
+        return new MaterialSet(List.copyOf(materials));
+    }
+
+    private MaterialSet mergeLockedMaterials(MaterialSet proposed, List<Material> locked) {
+        List<Material> merged = new ArrayList<>();
+        for (AssetKind kind : AssetKind.values()) {
+            List<Material> values = new ArrayList<>(proposed.materials.stream()
+                .filter(material -> material.kind == kind).toList());
+            for (Material lockedMaterial : locked.stream()
+                .filter(material -> material.kind == kind)
+                .sorted(Comparator.comparingInt(Material::sortOrder)).toList()) {
+                values.removeIf(material -> material.assetId != null
+                    && material.assetId.equals(lockedMaterial.assetId));
+                values.add(Math.min(lockedMaterial.sortOrder, values.size()), lockedMaterial);
+            }
+            for (int index = 0; index < values.size(); index++) {
+                merged.add(values.get(index).withSortOrder(index));
+            }
+        }
+        return new MaterialSet(List.copyOf(merged));
+    }
+
+    private Material resolveExactName(ToolExecutionContext context, AssetKind kind, String name) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+            "select id, name, content_json from " + kind.table
+                + " where tenant_id = ? and project_id = ? and script_id = ? and deleted_at is null order by id",
+            context.tenantId(), context.projectId(), context.scriptId());
+        List<Long> matches = new ArrayList<>();
+        for (Map<String, Object> row : rows) {
+            if (name.equals(String.valueOf(row.get("name"))) || aliases(row.get("content_json")).contains(name)) {
+                matches.add(((Number) row.get("id")).longValue());
+            }
+        }
+        return matches.size() != 1
+            ? Material.unmatched(kind, name)
+            : resolveKey(context, kind, kind.prefix + matches.get(0));
+    }
+
+    private Set<String> aliases(Object contentJson) {
+        if (contentJson == null) return Set.of();
+        try {
+            Set<String> values = new HashSet<>();
+            for (JsonNode alias : json.readTree(String.valueOf(contentJson)).path("aliases")) {
+                String value = alias.isTextual() ? alias.asText() : alias.path("name").asText();
+                if (!value.isBlank()) values.add(value);
+            }
+            return values;
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("资产别名数据损坏。", exception);
+        }
+    }
+
+    private Material resolveKey(ToolExecutionContext context, AssetKind kind, String key) {
+        return resolveKey(context, kind, key, null, defaultRole(kind), null, null, null, 0);
+    }
+
+    private Material resolveKey(
+        ToolExecutionContext context,
+        AssetKind kind,
+        String key,
+        String variantKey,
+        String role,
+        String sourceName,
+        String path,
+        Integer storyboardNo,
+        int sortOrder
+    ) {
+        if (key == null || !key.matches(Pattern.quote(kind.prefix) + "\\d+")) {
+            throw validation("ASSET_KEY_INVALID", childPath(path, "assetKey"), storyboardNo,
+                "素材 key 类型错误或无效：" + key);
+        }
+        long assetId = Long.parseLong(key.substring(kind.prefix.length()));
+        List<Map<String, Object>> rows = jdbc.queryForList(
+            "select id, name, content_json from " + kind.table
+                + " where id = ? and tenant_id = ? and project_id = ? and script_id = ? and deleted_at is null",
+            assetId, context.tenantId(), context.projectId(), context.scriptId());
+        if (rows.size() != 1) throw validation("ASSET_OWNERSHIP_INVALID",
+            childPath(path, "assetKey"), storyboardNo, "素材 key 不属于当前剧本：" + key);
+        Map<String, Object> row = rows.get(0);
+        Long variantId = null;
+        if ("PROP".equals(kind.assetType)) {
+            var production = new com.antshorttv.script.PropProductionService(jdbc,json);
+            if (!production.policy(context.tenantId(),context.projectId(),assetId).isEmpty()) {
+                Long requested = variantKey != null && variantKey.matches("v_\\d+") ? Long.parseLong(variantKey.substring(2)) : null;
+                if(variantKey!=null && !variantKey.isBlank() && requested==null)
+                    throw validation("VARIANT_KEY_INVALID",childPath(path,"variantKey"),storyboardNo,"视觉形象 key 无效。");
+                var target=production.target(context.tenantId(),context.projectId(),assetId,requested,context.episodeId());
+                Long mapped=target.unresolved()||target.scene()?null:target.variantId();
+                String name=String.valueOf(row.get("name"));
+                String version=mapped==null?null:jdbc.queryForObject("select name from asset_visual_variant where tenant_id=? and project_id=? and asset_id=? and id=? and deleted_at is null",String.class,context.tenantId(),context.projectId(),target.assetId(),mapped);
+                return new Material(kind,key,assetId,mapped,name,version,role==null||role.isBlank()?defaultRole(kind):role,
+                    sourceName==null||sourceName.isBlank()?name:sourceName,target.scene()?"SCENE_INCLUDED":variantUsable(mapped)?"RESOLVED":"ASSET_PENDING","AI",false,sortOrder,context.userId());
+            }
+        }
+        if (variantKey != null && !variantKey.isBlank()) {
+            if (!variantKey.matches("v_\\d+")) throw validation("VARIANT_KEY_INVALID",
+                childPath(path, "variantKey"), storyboardNo, "视觉形象 key 无效：" + variantKey);
+            long requestedVariantId = Long.parseLong(variantKey.substring(2));
+            variantId = firstLong("""
+                select id from asset_visual_variant
+                 where id=? and tenant_id=? and project_id=? and asset_type=? and asset_id=?
+                   and deleted_at is null
+                """, requestedVariantId, context.tenantId(), context.projectId(), kind.assetType, assetId);
+            if (variantId == null) throw validation("VARIANT_OWNERSHIP_INVALID",
+                childPath(path, "variantKey"), storyboardNo,
+                "视觉形象 key 不属于所选素材：" + variantKey);
+        }
+        if (variantId == null) variantId = firstLong("""
+            select variant.id
+              from asset_visual_variant_episode binding
+              join asset_visual_variant variant on variant.id = binding.variant_id
+             where binding.tenant_id = ? and binding.project_id = ? and binding.script_id = ?
+               and binding.episode_id = ? and binding.asset_type = ? and binding.asset_id = ?
+               and binding.retired_at is null and variant.deleted_at is null
+             order by binding.is_preferred desc, binding.id desc limit 1
+            """, context.tenantId(), context.projectId(), context.scriptId(), context.episodeId(), kind.assetType, assetId);
+        if (variantId == null) {
+            variantId = firstLong("""
+                select id from asset_visual_variant
+                 where tenant_id = ? and project_id = ? and asset_type = ? and asset_id = ?
+                   and deleted_at is null and is_primary = true
+                 order by id desc limit 1
+                """, context.tenantId(), context.projectId(), kind.assetType, assetId);
+        }
+        String variantName = variantId == null ? null : jdbc.queryForObject(
+            "select name from asset_visual_variant where id = ?", String.class, variantId);
+        String name = String.valueOf(row.get("name"));
+        return new Material(kind, key, assetId, variantId, name, variantName,
+            role == null || role.isBlank() ? defaultRole(kind) : role,
+            sourceName == null || sourceName.isBlank() ? name : sourceName,
+            variantUsable(variantId) ? "RESOLVED" : "ASSET_PENDING",
+            "AI", false, sortOrder, context.userId());
+    }
+
+    private boolean variantUsable(Long variantId) {
+        if (variantId == null) return false;
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+            select generation_status,current_image_result_id,current_image_url
+              from asset_visual_variant where id=? and deleted_at is null
+            """, variantId);
+        if (rows.size() != 1) return false;
+        Map<String, Object> row = rows.get(0);
+        String url = row.get("current_image_url") == null ? null
+            : String.valueOf(row.get("current_image_url"));
+        return "COMPLETED".equals(row.get("generation_status"))
+            && (row.get("current_image_result_id") != null || url != null && !url.isBlank());
+    }
+
+    private String defaultRole(AssetKind kind) {
+        return kind == AssetKind.SCENE ? "MAIN" : "VISIBLE";
+    }
+
+    private RenderedPrompt render(String visualStyle, JsonNode board, BigDecimal total, MaterialSet materialSet) {
+        StringBuilder text = new StringBuilder();
+        text.append("画风: ").append(visualStyle).append('\n');
+        text.append(FIXED_MEDIA_CONSTRAINT).append("\n\n### 素材引用\n\n");
+        appendReferences(text, materialSet.materials, AssetKind.CHARACTER, "【人物】\n");
+        appendReferences(text, materialSet.materials, AssetKind.SCENE, "【场景】\n");
+        appendReferences(text, materialSet.materials, AssetKind.PROP, "【道具】\n");
+        text.append("\n### 画面描写\n\n分镜场景设定在： ");
+        materialSet.materials.stream().filter(m -> m.kind == AssetKind.SCENE)
+            .forEach(m -> text.append(m.name).append(' '));
+        text.append("\n\n时间： ").append(optionalText(board, "time"));
+        text.append("\n灯光： ").append(optionalText(board, "lighting"));
+        text.append("\n分镜具体动作描述：\n");
+        for (JsonNode shot : board.path("shots")) {
+            text.append("镜头").append(shot.path("shotNo").asInt()).append(' ')
+                .append(formatDuration(shot.path("durationSeconds").decimalValue())).append("s\n")
+                .append("[站位] ").append(requiredText(shot, "positioning")).append("\n")
+                .append("[动作] ").append(requiredText(shot, "action"));
+            for (String field : List.of("performance", "emotion", "camera")) {
+                String value = optionalText(shot, field);
+                if (!value.isBlank()) text.append("\n[").append(switch (field) {
+                    case "performance" -> "表演";
+                    case "emotion" -> "情绪";
+                    default -> "运镜";
+                }).append("] ").append(value);
+            }
+            for (String field : List.of("dialogue", "narration", "innerOs")) {
+                String sound = optionalText(shot, field);
+                if (!sound.isBlank()) text.append("\n[声音] ").append(switch (field) {
+                    case "dialogue" -> "对白：";
+                    case "narration" -> "旁白 VO：";
+                    default -> "内心 OS：";
+                }).append(sound);
+            }
+            text.append("\n\n");
+        }
+        text.append("### 约束词\n【保持一致】\n").append(FIXED_CONSISTENCY_CONSTRAINT);
+        ObjectNode document = json.createObjectNode();
+        document.put("version", 2);
+        ArrayNode nodes = document.putArray("nodes");
+        addMentionNodes(nodes, text.toString(), materialSet.materials);
+        return new RenderedPrompt(text.toString(), document);
+    }
+
+    private void appendReferences(StringBuilder text, List<Material> materials, AssetKind kind, String heading) {
+        List<Material> filtered = materials.stream().filter(m -> m.kind == kind).toList();
+        if (filtered.isEmpty()) return;
+        text.append(heading);
+        for (Material material : filtered) {
+            String target = material.variantName == null || material.variantName.isBlank()
+                ? material.name : material.variantName;
+            text.append('<').append(material.name).append('>');
+            switch (kind) {
+                case CHARACTER -> text.append("对应").append(material.name).append("，只采用外貌、发型和服装。\n");
+                case SCENE -> text.append("参考").append(material.name).append("，只采用空间布局、建筑和光线，不采用图中人物。\n");
+                case PROP -> text.append("对应").append(target).append("，只采用结构、材质和颜色。\n");
+            }
+        }
+    }
+
+    private void addMentionNodes(ArrayNode nodes, String text, List<Material> materials) {
+        List<Material> bound = materials.stream().filter(m -> m.variantId != null)
+            .sorted(Comparator.comparingInt((Material m) -> m.name.length()).reversed()).toList();
+        int cursor = 0;
+        while (cursor < text.length()) {
+            int next = text.length();
+            Material match = null;
+            for (Material candidate : bound) {
+                int at = text.indexOf(candidate.name, cursor);
+                if (at >= 0 && at < next) {
+                    next = at;
+                    match = candidate;
+                }
+            }
+            if (match == null) {
+                addText(nodes, text.substring(cursor));
+                break;
+            }
+            addText(nodes, text.substring(cursor, next));
+            ObjectNode mention = nodes.addObject();
+            mention.put("type", "mention");
+            mention.put("mediaType", "IMAGE");
+            mention.put("sourceType", "ASSET_VISUAL_VARIANT");
+            mention.put("sourceId", match.variantId);
+            mention.put("assetType", match.kind.assetType);
+            mention.put("assetId", match.assetId);
+            mention.put("variantId", match.variantId);
+            mention.put("displayName", match.name);
+            mention.put("bindingSource", "FORMAL");
+            cursor = next + match.name.length();
+        }
+    }
+
+    private void addText(ArrayNode nodes, String value) {
+        if (!value.isEmpty()) nodes.addObject().put("type", "text").put("text", value);
+    }
+
+    private LockedMaterialSnapshot loadLockedMaterials(ToolExecutionContext context) {
+        List<Map<String, Object>> boards = jdbc.queryForList("""
+            select id,shot_plan_json from storyboard
+             where tenant_id=? and project_id=? and episode_id=? and deleted_at is null
+             order by storyboard_no,id
+            """, context.tenantId(), context.projectId(), context.episodeId());
+        List<Long> storyboardIds = boards.stream()
+            .map(row -> ((Number) row.get("id")).longValue()).toList();
+        if (storyboardIds.isEmpty()) return new LockedMaterialSnapshot(Map.of(), List.of());
+        Map<Long, String> ranges = new HashMap<>();
+        for (Map<String, Object> board : boards) {
+            try {
+                JsonNode plan = board.get("shot_plan_json") == null ? null
+                    : json.readTree(String.valueOf(board.get("shot_plan_json")));
+                if (plan != null && plan.path("sourceFrom").isTextual()
+                    && plan.path("sourceTo").isTextual()) {
+                    ranges.put(((Number) board.get("id")).longValue(),
+                        plan.path("sourceFrom").asText() + "|" + plan.path("sourceTo").asText());
+                }
+            } catch (JsonProcessingException ignored) {
+                // Historical malformed plans cannot be matched safely and are intentionally skipped.
+            }
+        }
+        String placeholders = String.join(",", java.util.Collections.nCopies(storyboardIds.size(), "?"));
+        List<Object> arguments = new ArrayList<>(List.of(context.tenantId(), context.projectId()));
+        arguments.addAll(storyboardIds);
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+            select reference.storyboard_id,reference.asset_type,reference.asset_id,reference.variant_id,
+                   reference.reference_role,reference.sort_order,reference.resolution_status,
+                   reference.source_name,reference.created_by,
+                   coalesce(character_asset_row.name,scene.name,prop.name,reference.source_name) asset_name,
+                   variant.name variant_name
+              from storyboard_asset_reference reference
+              left join character_asset character_asset_row on reference.asset_type='CHARACTER'
+                and character_asset_row.id=reference.asset_id
+              left join scene_asset scene on reference.asset_type='SCENE' and scene.id=reference.asset_id
+              left join prop_asset prop on reference.asset_type='PROP' and prop.id=reference.asset_id
+              left join asset_visual_variant variant on variant.id=reference.variant_id
+             where reference.tenant_id=? and reference.project_id=? and reference.retired_at is null
+               and reference.locked_by_user=true and reference.storyboard_id in (%s)
+             order by reference.storyboard_id,reference.asset_type,reference.sort_order,reference.id
+            """.formatted(placeholders), arguments.toArray());
+        Map<String, List<Material>> byRange = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            String range = ranges.get(((Number) row.get("storyboard_id")).longValue());
+            if (range == null) continue;
+            AssetKind kind = AssetKind.valueOf(String.valueOf(row.get("asset_type")));
+            Long assetId = row.get("asset_id") instanceof Number number ? number.longValue() : null;
+            Long variantId = row.get("variant_id") instanceof Number number ? number.longValue() : null;
+            String key = assetId == null ? null : kind.prefix + assetId;
+            Material material = new Material(kind, key, assetId, variantId,
+                String.valueOf(row.get("asset_name")),
+                row.get("variant_name") == null ? null : String.valueOf(row.get("variant_name")),
+                String.valueOf(row.get("reference_role")),
+                row.get("source_name") == null ? null : String.valueOf(row.get("source_name")),
+                String.valueOf(row.get("resolution_status")), "MANUAL", true,
+                ((Number) row.get("sort_order")).intValue(),
+                ((Number) row.get("created_by")).longValue());
+            byRange.computeIfAbsent(range, ignored -> new ArrayList<>()).add(material);
+        }
+        return new LockedMaterialSnapshot(byRange, storyboardIds);
+    }
+
+    private ArrayNode lockCarryWarnings(LockedMaterialSnapshot snapshot, boolean materialOverwrite) {
+        ArrayNode warnings = json.createArrayNode();
+        if (materialOverwrite) return warnings;
+        for (String range : snapshot.unmatchedRanges()) {
+            ObjectNode warning = warnings.addObject();
+            warning.put("code", "MANUAL_LOCK_NOT_CARRIED");
+            warning.put("sourceRange", range);
+            warning.put("message", "旧分镜的手工锁定素材无法与新分镜安全匹配，未自动附加。");
+        }
+        return warnings;
+    }
+
+    private void insertReferences(
+        ToolExecutionContext context,
+        long storyboardId,
+        MaterialSet materials,
+        LocalDateTime now
+    ) {
+        List<StoryboardAssetReferenceEntity> entities = new ArrayList<>();
+        for (Material material : materials.materials) {
+            StoryboardAssetReferenceEntity entity = new StoryboardAssetReferenceEntity();
+            entity.assetType = material.kind.assetType;
+            entity.assetId = material.assetId;
+            entity.variantId = material.variantId;
+            entity.referenceRole = material.role;
+            entity.sortOrder = material.sortOrder;
+            entity.resolutionStatus = material.resolutionStatus;
+            entity.sourceType = material.sourceType;
+            entity.sourceName = material.sourceName;
+            entity.lockedByUser = material.lockedByUser;
+            entity.generatedByRunId = "AI".equals(material.sourceType) ? context.agentRunId() : null;
+            entity.createdBy = material.createdBy == null ? context.userId() : material.createdBy;
+            entities.add(entity);
+        }
+        referenceRepository.insertNew(context.tenantId(), context.projectId(), storyboardId, entities, now);
+    }
+
+    private long insert(ToolExecutionContext context, Episode episode, ValidatedStoryboard board) {
+        JsonNode firstShot = board.plan.path("shots").get(0);
+        String characters = joinedNames(board.materials.materials, AssetKind.CHARACTER);
+        String scenes = joinedNames(board.materials.materials, AssetKind.SCENE);
+        String props = joinedNames(board.materials.materials, AssetKind.PROP);
+        String actions = joinField(board.plan.path("shots"), "action");
+        String dialogue = joinSounds(board.plan.path("shots"));
+        GeneratedKeyHolder keys = new GeneratedKeyHolder();
+        jdbc.update(connection -> {
+            PreparedStatement statement = connection.prepareStatement("""
+                insert into storyboard
+                  (tenant_id, project_id, script_id, episode_id, episode_no, shot_no, storyboard_no,
+                   shot_type, visual_description, characters, actions, dialogue, scene, props,
+                   duration_seconds, video_prompt, shot_plan_json, prompt_document_json,
+                   source_fingerprint, generated_by_run_id, material_binding_status, status,
+                   created_by, created_at, updated_at)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, now(), now())
+                """, Statement.RETURN_GENERATED_KEYS);
+            int i = 1;
+            statement.setLong(i++, context.tenantId());
+            statement.setLong(i++, context.projectId());
+            statement.setLong(i++, context.scriptId());
+            statement.setLong(i++, context.episodeId());
+            statement.setInt(i++, episode.episodeNo);
+            statement.setInt(i++, board.storyboardNo);
+            statement.setInt(i++, board.storyboardNo);
+            statement.setString(i++, actionPrefix(firstShot.path("action").asText()));
+            statement.setString(i++, actions);
+            statement.setString(i++, blankToNull(characters));
+            statement.setString(i++, actions);
+            statement.setString(i++, blankToNull(dialogue));
+            statement.setString(i++, blankToNull(scenes));
+            statement.setString(i++, blankToNull(props));
+            statement.setInt(i++, board.total.setScale(0, RoundingMode.HALF_UP).intValueExact());
+            statement.setString(i++, board.prompt.plainText);
+            statement.setString(i++, write(board.plan));
+            statement.setString(i++, write(board.prompt.document));
+            statement.setString(i++, episode.fingerprint);
+            statement.setLong(i++, context.agentRunId());
+            statement.setString(i++, board.materialStatus);
+            statement.setLong(i, context.userId());
+            return statement;
+        }, keys);
+        Number key = keys.getKey();
+        if (key == null) throw new IllegalStateException("未生成分镜 ID。");
+        return key.longValue();
+    }
+
+    private Episode lockEpisode(ToolExecutionContext context) {
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+            select id, episode_no, content_fingerprint from script_episode
+             where id = ? and tenant_id = ? and project_id = ? and script_id = ?
+               and status = 'ACTIVE' and retired_at is null for update
+            """, context.episodeId(), context.tenantId(), context.projectId(), context.scriptId());
+        if (rows.size() != 1) throw invalid("当前正式剧集不存在或已退役。");
+        return new Episode(((Number) rows.get(0).get("episode_no")).intValue(),
+            String.valueOf(rows.get(0).get("content_fingerprint")));
+    }
+
+    private String projectVisualStyle(ToolExecutionContext context) {
+        List<String> values = jdbc.queryForList("""
+            select visual_style from project where id = ? and tenant_id = ? and deleted_at is null
+            """, String.class, context.projectId(), context.tenantId());
+        if (values.isEmpty() || values.get(0) == null || values.get(0).isBlank()) {
+            throw invalid("项目未设置画风，无法生成正式分镜提示词。");
+        }
+        return values.get(0).trim();
+    }
+
+    private void requireTrustedScope(ToolExecutionContext context) {
+        if (context == null || context.tenantId() == null || context.userId() == null
+            || context.projectId() == null || context.scriptId() == null || context.episodeId() == null
+            || context.agentRunId() == null || context.executionId() == null || context.attemptId() == null
+            || context.executionVersion() == null) {
+            throw invalid("保存分镜缺少可信执行作用域。");
+        }
+        Long episodeId = context.runState().require("currentEpisodeId", Long.class);
+        Long scriptId = context.runState().require("currentEpisodeScriptId", Long.class);
+        if (!episodeId.equals(context.episodeId()) || !scriptId.equals(context.scriptId())) {
+            throw invalid("分镜保存作用域与本次读取的剧集不一致。");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<EpisodeSourceSegment> trustedSegments(ToolExecutionContext context) {
+        List<?> values = context.runState().require("currentEpisodeSourceSegments", List.class);
+        if (values.isEmpty() || values.stream().anyMatch(value -> !(value instanceof EpisodeSourceSegment))) {
+            throw validation("SOURCE_SEGMENTS_UNAVAILABLE", null, null, null,
+                "当前剧集缺少可信来源片段，请重新读取后生成。");
+        }
+        return (List<EpisodeSourceSegment>) values;
+    }
+
+    private IndexedSegment requireSegment(
+        Map<String, IndexedSegment> byId, String id, Integer storyboardNo
+    ) {
+        IndexedSegment segment = byId.get(id);
+        if (segment == null) {
+            throw validation("SOURCE_SEGMENT_UNKNOWN", storyboardNo, null, id,
+                "分镜引用了未知的来源片段：" + id);
+        }
+        return segment;
+    }
+
+    private void injectSounds(
+        JsonNode submittedShot,
+        ObjectNode validatedShot,
+        Map<String, IndexedSegment> byId,
+        Set<String> submittedSounds,
+        int storyboardNo,
+        int rangeFrom,
+        int rangeTo
+    ) {
+        Map<String, List<String>> values = new LinkedHashMap<>();
+        JsonNode ids = submittedShot.path("soundSegmentIds");
+        if (ids.isArray()) {
+            for (JsonNode idNode : ids) {
+                String id = idNode.asText();
+                IndexedSegment indexed = requireSegment(byId, id, storyboardNo);
+                if (!isSound(indexed.segment.type())) {
+                    throw validation("SOUND_SEGMENT_TYPE_INVALID", storyboardNo, null, id,
+                        "镜头声音引用必须是对白、旁白或内心 OS 片段。");
+                }
+                if (indexed.ordinal < rangeFrom || indexed.ordinal > rangeTo) {
+                    throw validation("SOUND_SEGMENT_OUT_OF_RANGE", storyboardNo, null, id,
+                        "镜头声音引用不属于当前分镜来源范围。");
+                }
+                if (!submittedSounds.add(id)) {
+                    throw validation("SOUND_SEGMENT_DUPLICATE", storyboardNo, null, id,
+                        "同一声音片段不得重复归属多个镜头。");
+                }
+                values.computeIfAbsent(soundField(indexed.segment.type()), ignored -> new ArrayList<>())
+                    .add(indexed.segment.text());
+            }
+        }
+        values.forEach((field, lines) -> validatedShot.put(field, String.join("\n", lines)));
+    }
+
+    private boolean isSound(SourceSegmentType type) {
+        return type == SourceSegmentType.DIALOGUE
+            || type == SourceSegmentType.NARRATION
+            || type == SourceSegmentType.INNER_OS;
+    }
+
+    private String soundField(SourceSegmentType type) {
+        return switch (type) {
+            case DIALOGUE -> "dialogue";
+            case NARRATION -> "narration";
+            case INNER_OS -> "innerOs";
+            default -> throw new IllegalArgumentException("非声音来源片段：" + type);
+        };
+    }
+
+    private WorkflowToolValidationException validation(
+        String code,
+        Integer storyboardNo,
+        String expectedSegmentId,
+        String actualSegmentId,
+        String message
+    ) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("validationCode", code);
+        details.put("severity", StoryboardValidationResult.classify(code).name());
+        if (storyboardNo != null) details.put("storyboardNo", storyboardNo);
+        if (expectedSegmentId != null) details.put("expectedSegmentId", expectedSegmentId);
+        if (actualSegmentId != null) details.put("actualSegmentId", actualSegmentId);
+        return new WorkflowToolValidationException(message, details);
+    }
+
+    private WorkflowToolValidationException validation(
+        String code, String jsonPath, Integer storyboardNo, String message
+    ) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("validationCode", code);
+        details.put("severity", StoryboardValidationResult.classify(code).name());
+        if (jsonPath != null) details.put("jsonPath", jsonPath);
+        if (storyboardNo != null) details.put("storyboardNo", storyboardNo);
+        return new WorkflowToolValidationException(message, details);
+    }
+
+    private String childPath(String path, String field) {
+        return path == null ? null : path + "." + field;
+    }
+
+    private String requiredText(JsonNode node, String field) {
+        String value = optionalText(node, field);
+        if (value.isBlank()) throw invalid("缺少必填字段：" + field);
+        return value;
+    }
+
+    private String optionalText(JsonNode node, String field) {
+        JsonNode value = node.path(field);
+        return value.isTextual() ? value.asText().trim() : "";
+    }
+
+    private String joinedNames(List<Material> values, AssetKind kind) {
+        return String.join("、", values.stream().filter(value -> value.kind == kind).map(value -> value.name).toList());
+    }
+
+    private String joinField(JsonNode values, String field) {
+        List<String> texts = new ArrayList<>();
+        values.forEach(value -> texts.add(value.path(field).asText()));
+        return String.join("\n", texts);
+    }
+
+    private String joinSounds(JsonNode shots) {
+        List<String> texts = new ArrayList<>();
+        shots.forEach(shot -> List.of("dialogue", "narration", "innerOs").forEach(field -> {
+            String value = optionalText(shot, field);
+            if (!value.isBlank()) texts.add(value);
+        }));
+        return String.join("\n", texts);
+    }
+
+    private String actionPrefix(String action) {
+        int separator = action.indexOf('|');
+        return separator > 0 ? action.substring(0, separator) : null;
+    }
+
+    private String formatDuration(BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString();
+    }
+
+    private Long firstLong(String sql, Object... args) {
+        List<Long> values = jdbc.queryForList(sql, Long.class, args);
+        return values.isEmpty() ? null : values.get(0);
+    }
+
+    private String write(JsonNode value) {
+        try {
+            return json.writeValueAsString(value);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalArgumentException("无法序列化正式分镜。", exception);
+        }
+    }
+
+    private String blankToNull(String value) { return value == null || value.isBlank() ? null : value; }
+    private BusinessException invalid(String message) {
+        return new BusinessException(ErrorCode.WORKFLOW_AGENT_TOOL_INVALID, message);
+    }
+
+    private enum AssetKind {
+        CHARACTER("characters", "c_", "CHARACTER", "character_asset"),
+        SCENE("scenes", "s_", "SCENE", "scene_asset"),
+        PROP("props", "p_", "PROP", "prop_asset");
+
+        private final String jsonField;
+        private final String prefix;
+        private final String assetType;
+        private final String table;
+
+        AssetKind(String jsonField, String prefix, String assetType, String table) {
+            this.jsonField = jsonField;
+            this.prefix = prefix;
+            this.assetType = assetType;
+            this.table = table;
+        }
+    }
+
+    private record Episode(int episodeNo, String fingerprint) {}
+    private record IndexedSegment(int ordinal, EpisodeSourceSegment segment) {}
+    private record Material(
+        AssetKind kind, String key, Long assetId, Long variantId, String name, String variantName,
+        String role, String sourceName, String resolutionStatus, String sourceType,
+        boolean lockedByUser, int sortOrder, Long createdBy
+    ) {
+        static Material unmatched(AssetKind kind, String name) {
+            return new Material(kind, null, null, null, name, null,
+                kind == AssetKind.SCENE ? "MAIN" : "VISIBLE", name, "UNRESOLVED",
+                "AI", false, 0, null);
+        }
+
+        Material withSortOrder(int order) {
+            return new Material(kind, key, assetId, variantId, name, variantName, role, sourceName,
+                resolutionStatus, sourceType, lockedByUser, order, createdBy);
+        }
+    }
+    private record MaterialSet(List<Material> materials) {
+        boolean pending() {
+            return materials.stream().anyMatch(material -> !"RESOLVED".equals(material.resolutionStatus));
+        }
+
+        int unresolvedCount() {
+            return (int) materials.stream()
+                .filter(material -> "UNRESOLVED".equals(material.resolutionStatus)).count();
+        }
+
+        int assetPendingCount() {
+            return (int) materials.stream()
+                .filter(material -> "ASSET_PENDING".equals(material.resolutionStatus)).count();
+        }
+    }
+    private record RenderedPrompt(String plainText, ObjectNode document) {}
+
+    private static final class LockedMaterialSnapshot {
+        private final Map<String, List<Material>> byRange;
+        private final List<Long> storyboardIds;
+        private final Set<String> matched = new HashSet<>();
+
+        private LockedMaterialSnapshot(Map<String, List<Material>> byRange, List<Long> storyboardIds) {
+            Map<String, List<Material>> copy = new LinkedHashMap<>();
+            byRange.forEach((key, value) -> copy.put(key, List.copyOf(value)));
+            this.byRange = Map.copyOf(copy);
+            this.storyboardIds = List.copyOf(storyboardIds);
+        }
+
+        List<Material> consume(String range) {
+            List<Material> values = byRange.getOrDefault(range, List.of());
+            if (!values.isEmpty()) matched.add(range);
+            return values;
+        }
+
+        List<Long> storyboardIds() {
+            return storyboardIds;
+        }
+
+        List<String> unmatchedRanges() {
+            return byRange.keySet().stream().filter(range -> !matched.contains(range)).sorted().toList();
+        }
+    }
+
+    private record ValidatedStoryboard(
+        int storyboardNo,
+        BigDecimal total,
+        JsonNode plan,
+        RenderedPrompt prompt,
+        String materialStatus,
+        MaterialSet materials
+    ) {}
+}

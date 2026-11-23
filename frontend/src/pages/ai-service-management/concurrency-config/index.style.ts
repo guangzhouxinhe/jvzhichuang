@@ -1,0 +1,97 @@
+import { createStyles } from 'antd-style';
+
+export const useStyles = createStyles(({ token }) => ({
+  page: {
+    display: 'grid',
+    gap: 20,
+    padding: '24px 0',
+    background: token.colorBgLayout,
+  },
+  heading: {
+    '& h2': {
+      margin: 0,
+      fontSize: 22,
+      fontWeight: 600,
+      color: token.colorText,
+    },
+    '& p': { margin: '8px 0 0', fontSize: 13, color: token.colorTextSecondary },
+  },
+  form: {
+    display: 'grid',
+    gap: 16,
+  },
+  groups: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+    alignItems: 'stretch',
+    gap: 20,
+    '@media (max-width: 1050px)': {
+      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+    },
+    '@media (max-width: 700px)': { gridTemplateColumns: '1fr' },
+  },
+  group: {
+    borderColor: token.colorBorderSecondary,
+    borderRadius: 10,
+    boxShadow: 'none',
+    '& .ant-card-head': { minHeight: 64, borderBottom: 0, padding: '0 24px' },
+    '& .ant-card-body': { padding: '0 24px 24px' },
+  },
+  groupTitle: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 10,
+    fontSize: 14,
+    fontWeight: 500,
+    '& .anticon': { color: token.colorPrimary, fontSize: 18 },
+  },
+  description: {
+    margin: '0 0 24px',
+    color: token.colorTextSecondary,
+    lineHeight: 1.8,
+    fontSize: 12,
+    minHeight: 108,
+    '@media (max-width: 700px)': { minHeight: 0 },
+  },
+  fields: {
+    display: 'grid',
+    gridTemplateColumns: '1fr',
+    gap: '0 24px',
+    '& .ant-input-number': { width: '100%' },
+    '& .ant-form-item': { marginBottom: 20 },
+    '& .ant-form-item-label > label': {
+      fontSize: 12,
+      color: token.colorTextSecondary,
+    },
+    '& .ant-form-item-extra': { fontSize: 11, marginTop: 4 },
+  },
+  database: {
+    margin: 0,
+    padding: '14px 0 0',
+    borderTop: `1px solid ${token.colorBorderSecondary}`,
+    fontSize: 12,
+    color: token.colorTextSecondary,
+    '& output': { color: token.colorText, fontWeight: 600, marginLeft: 8 },
+  },
+  actions: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 16,
+    position: 'sticky',
+    bottom: 20,
+    zIndex: 5,
+    padding: '16px 22px',
+    background: token.colorBgContainer,
+    border: `1px solid ${token.colorBorderSecondary}`,
+    borderRadius: 10,
+    boxShadow: '0 6px 24px rgba(28, 32, 56, 0.05)',
+    fontSize: 12,
+    color: token.colorTextSecondary,
+    '& p': { margin: 0, flex: '1 1 300px', lineHeight: 1.8 },
+  },
+  saved: {
+    color: token.colorSuccess,
+    fontWeight: 500,
+  },
+}));

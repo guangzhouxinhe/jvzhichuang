@@ -1,0 +1,166 @@
+server:
+  port: 8080
+  compression:
+    enabled: true
+    min-response-size: 1KB
+    mime-types: application/json,text/plain,text/html,text/css,application/javascript
+
+spring:
+  config:
+    import: optional:file:./env[.properties]
+  application:
+    name: ant-short-tv-backend
+  servlet:
+    multipart:
+      max-file-size: 1GB
+      max-request-size: 1GB
+  datasource:
+    url: ${MYSQL_URL}
+    username: ${MYSQL_USERNAME}
+    password: ${MYSQL_PASSWORD}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      connection-test-query: SELECT 1
+      validation-timeout: 5000
+      keepalive-time: 300000
+      max-lifetime: 1740000
+      minimum-idle: 2
+      maximum-pool-size: 10
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    out-of-order: true
+
+app:
+  public-base-url: ${APP_PUBLIC_BASE_URL:}
+
+monitoring:
+  enabled: ${MONITORING_ENABLED:false}
+  feishu-webhook-url: ${MONITORING_FEISHU_WEBHOOK_URL:}
+  feishu-secret: ${MONITORING_FEISHU_SECRET:}
+  environment: ${MONITORING_ENVIRONMENT:unknown}
+  instance-id: ${MONITORING_INSTANCE_ID:${HOSTNAME:${COMPUTERNAME:local}}}
+  max-events: ${MONITORING_MAX_EVENTS:10000}
+  include-ai-tasks: ${MONITORING_INCLUDE_AI_TASKS:true}
+
+auth:
+  session:
+    token-pepper: ${AUTH_TOKEN_PEPPER}
+    ttl: ${AUTH_SESSION_TTL:7d}
+    activity-update-interval: ${AUTH_SESSION_ACTIVITY_INTERVAL:5m}
+    cleanup-interval: ${AUTH_SESSION_CLEANUP_INTERVAL:PT1H}
+    cleanup-retention: ${AUTH_SESSION_CLEANUP_RETENTION:30d}
+    cookie-name: ${AUTH_SESSION_COOKIE_NAME:ANT_SHORT_SESSION}
+    cookie-secure: ${AUTH_SESSION_COOKIE_SECURE:true}
+    cookie-same-site: ${AUTH_SESSION_COOKIE_SAME_SITE:Lax}
+  platform:
+    initial-admin-mobile: ${PLATFORM_INITIAL_ADMIN_MOBILE:}
+
+sms:
+  tencent:
+    secret-id: ${TENCENT_SMS_SECRET_ID:}
+    secret-key: ${TENCENT_SMS_SECRET_KEY:}
+    sdk-app-id: ${TENCENT_SMS_SDK_APP_ID:}
+    sign-name: ${TENCENT_SMS_SIGN_NAME:}
+    register-template-id: ${TENCENT_SMS_REGISTER_TEMPLATE_ID:}
+    region: ${TENCENT_SMS_REGION:ap-guangzhou}
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+object-storage:
+  bucket: ${OBJECT_STORAGE_BUCKET:antv-1418200553}
+  region: ${OBJECT_STORAGE_REGION:ap-guangzhou}
+  storage-class: ${OBJECT_STORAGE_CLASS:INTELLIGENT_TIERING}
+  cdn-domain: ${OBJECT_STORAGE_CDN_DOMAIN:https://antvcdn.aixmax.cn}
+  cdn-type-d-key: ${OBJECT_STORAGE_CDN_TYPE_D_KEY:}
+  cdn-type-d-expiry-seconds: ${OBJECT_STORAGE_CDN_TYPE_D_EXPIRY_SECONDS:604800}
+  cdn-authorization-seconds: ${OBJECT_STORAGE_CDN_AUTHORIZATION_SECONDS:604800}
+  video-renewal-threshold-seconds: ${OBJECT_STORAGE_VIDEO_RENEWAL_THRESHOLD_SECONDS:7200}
+  upload-signature-seconds: ${OBJECT_STORAGE_UPLOAD_SIGNATURE_SECONDS:300}
+  ci-callback-url: ${OBJECT_STORAGE_CI_CALLBACK_URL:}
+
+commercial:
+  wechat:
+    enabled: ${WECHAT_PAY_ENABLED:false}
+    base-url: ${WECHAT_PAY_BASE_URL:https://api.mch.weixin.qq.com}
+    app-id: ${WECHAT_PAY_APP_ID:}
+    merchant-id: ${WECHAT_PAY_MERCHANT_ID:}
+    merchant-serial-number: ${WECHAT_PAY_MERCHANT_SERIAL_NUMBER:}
+    merchant-private-key-path: ${WECHAT_PAY_MERCHANT_PRIVATE_KEY_PATH:}
+    api-v3-key: ${WECHAT_PAY_API_V3_KEY:}
+    notify-url: ${WECHAT_PAY_NOTIFY_URL:}
+
+ai:
+  secret-key: ${AI_SECRET_KEY:}
+  character-similarity:
+    timeout-seconds: ${AI_CHARACTER_SIMILARITY_TIMEOUT_SECONDS:600}
+  provider:
+    max-concurrency: ${AI_PROVIDER_MAX_CONCURRENCY:4}
+  workflow-agent:
+    skill-root: ${AI_WORKFLOW_SKILL_ROOT:skills}
+    max-skill-file-bytes: ${AI_WORKFLOW_MAX_SKILL_FILE_BYTES:1048576}
+    max-steps: ${AI_WORKFLOW_MAX_STEPS:20}
+    run-timeout-seconds: ${AI_WORKFLOW_RUN_TIMEOUT_SECONDS:300}
+    episode-summary-run-timeout-seconds: ${AI_WORKFLOW_EPISODE_SUMMARY_RUN_TIMEOUT_SECONDS:300}
+    episode-summary-request-timeout-seconds: ${AI_WORKFLOW_EPISODE_SUMMARY_REQUEST_TIMEOUT_SECONDS:300}
+    asset-recognition-run-timeout-seconds: ${AI_WORKFLOW_ASSET_RECOGNITION_RUN_TIMEOUT_SECONDS:600}
+    asset-recognition-request-timeout-seconds: ${AI_WORKFLOW_ASSET_RECOGNITION_REQUEST_TIMEOUT_SECONDS:300}
+    asset-normalization-run-timeout-seconds: ${AI_WORKFLOW_ASSET_NORMALIZATION_RUN_TIMEOUT_SECONDS:1800}
+    asset-normalization-request-timeout-seconds: ${AI_WORKFLOW_ASSET_NORMALIZATION_REQUEST_TIMEOUT_SECONDS:600}
+    storyboard-run-timeout-seconds: ${AI_WORKFLOW_STORYBOARD_RUN_TIMEOUT_SECONDS:300}
+    storyboard-request-timeout-seconds: ${AI_WORKFLOW_STORYBOARD_REQUEST_TIMEOUT_SECONDS:300}
+    review-deep-max-steps: ${AI_WORKFLOW_REVIEW_DEEP_MAX_STEPS:96}
+    review-deep-run-timeout-seconds: ${AI_WORKFLOW_REVIEW_DEEP_RUN_TIMEOUT_SECONDS:1800}
+    max-log-payload-bytes: ${AI_WORKFLOW_MAX_LOG_PAYLOAD_BYTES:262144}
+    split-chunk-target-min: ${AI_WORKFLOW_SPLIT_CHUNK_TARGET_MIN:15000}
+    split-chunk-target-max: ${AI_WORKFLOW_SPLIT_CHUNK_TARGET_MAX:20000}
+    split-chunk-hard-max: ${AI_WORKFLOW_SPLIT_CHUNK_HARD_MAX:24000}
+    split-chunk-overlap: ${AI_WORKFLOW_SPLIT_CHUNK_OVERLAP:1500}
+    split-chunk-concurrency: ${AI_WORKFLOW_SPLIT_CHUNK_CONCURRENCY:3}
+    split-safe-context-tokens: ${AI_WORKFLOW_SPLIT_SAFE_CONTEXT_TOKENS:800000}
+    split-prompt-reserve-tokens: ${AI_WORKFLOW_SPLIT_PROMPT_RESERVE_TOKENS:12000}
+    split-tool-reserve-tokens: ${AI_WORKFLOW_SPLIT_TOOL_RESERVE_TOKENS:24000}
+    auto-storyboard-dispatch-delay-ms: ${AI_WORKFLOW_AUTO_STORYBOARD_DISPATCH_DELAY_MS:3000}
+    auto-storyboard-stale-dispatch-seconds: ${AI_WORKFLOW_AUTO_STORYBOARD_STALE_DISPATCH_SECONDS:120}
+    fanout-concurrency: ${AI_WORKFLOW_FANOUT_CONCURRENCY:2}
+  testing:
+    mock-provider-enabled: ${AI_TESTING_MOCK_PROVIDER_ENABLED:false}
+  execution:
+    dispatcher:
+      batch-size: ${AI_EXECUTION_DISPATCHER_BATCH_SIZE:20}
+      fixed-delay-ms: ${AI_EXECUTION_DISPATCHER_FIXED_DELAY_MS:5000}
+    claim-timeout: ${AI_EXECUTION_CLAIM_TIMEOUT:PT10M}
+    heartbeat-interval: ${AI_EXECUTION_HEARTBEAT_INTERVAL:PT1M}
+    max-concurrent-per-tenant: ${AI_EXECUTION_MAX_CONCURRENT_PER_TENANT:5}
+    max-concurrent-per-model: ${AI_EXECUTION_MAX_CONCURRENT_PER_MODEL:4}
+    worker-threads: ${AI_EXECUTION_WORKER_THREADS:4}
+    queue-capacity: ${AI_EXECUTION_QUEUE_CAPACITY:100}
+    image-publication:
+      worker-threads: ${AI_IMAGE_PUBLICATION_WORKER_THREADS:2}
+      queue-capacity: ${AI_IMAGE_PUBLICATION_QUEUE_CAPACITY:32}
+  video:
+    max-concurrent-per-tenant: ${AI_VIDEO_MAX_CONCURRENT_PER_TENANT:3}
+    task-timeout-minutes: ${AI_VIDEO_TASK_TIMEOUT_MINUTES:20}
+    poll-retry-limit: ${AI_VIDEO_POLL_RETRY_LIMIT:3}
+    due-task-batch-size: ${AI_VIDEO_DUE_TASK_BATCH_SIZE:20}
+    poll-fixed-delay-ms: ${AI_VIDEO_POLL_FIXED_DELAY_MS:15000}
+
+review:
+  workflow:
+    quick-safe-characters: ${REVIEW_WORKFLOW_QUICK_SAFE_CHARACTERS:50000}
+    deep-unit-characters: ${REVIEW_WORKFLOW_DEEP_UNIT_CHARACTERS:24000}
+    deep-unit-overlap: ${REVIEW_WORKFLOW_DEEP_UNIT_OVERLAP:1200}
+    deep-max-concurrency: ${REVIEW_WORKFLOW_DEEP_MAX_CONCURRENCY:3}
+
+# Optional disposable query caches. Production credentials live outside the release.
+query-cache:
+  enabled: ${QUERY_CACHE_ENABLED:false}
