@@ -107,3 +107,9 @@
 - Final lint/tsc and antd lint passed with unchanged existing warnings; diff check passed. One log read used frontend cwd incorrectly; corrected to project root. No business failure.
 - Final internal gate suite 4 passed including retained grant-options route. External-operation batch ready for inventory/commit; next storage investigation must establish credential expiry and real cloud prerequisites before claiming COS acceptance.
 - External batch complete for 1.11/2.1/2.3/2.5/2.6; 2.2 retains pending old-environment transaction acceptance and 2.4 retains UI/authenticator workflow verification. Next COS expiry investigation; do not infer real cloud readiness from unit tests.
+
+## COS Investigation (Phase 12)
+- Read actual SDK 3.1.1180 classes and cached source: private CVM expiry verified, no public expiry method. No cloud credential values read or metadata endpoint called.
+- Began grant-service dependency inspection; no implementation yet. Need provider design, caller inventory and CI legacy-token compatibility before edits.
+- One elevated git status lacked per-command safe.directory and was rejected; no Git mutation occurred. Missing guessed SDK provider class corrected by reading actual sources.
+- CI prerequisite implemented: independent secret, legacy retry token selection, preserved output/correlation validation. Final Maven 26 passed; lint/tsc and antd passed with existing warnings. No live cloud acceptance; 3.4 not yet checked. Next implement verified-expiry COS signing and conditional mode validation.

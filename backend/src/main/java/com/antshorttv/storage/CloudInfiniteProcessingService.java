@@ -13,11 +13,8 @@ import com.qcloud.cos.model.ciModel.job.MediaJobsRequest;
 import com.qcloud.cos.model.ciModel.job.MediaPicProcessTemplateObject;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
-import javax.crypto.Mac;
-import javax.crypto.spec.SecretKeySpec;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -71,6 +68,9 @@ public class CloudInfiniteProcessingService {
         if (!prepared.shouldSubmit()) return prepared.current();
 
         try {
+            // A retried legacy job must use the token matching its persisted hash.
+            token = new CiCallbackTokens(properties).forRetry(
+                plan.objectKey(), renditionType, prepared.callbackTokenHash());
             MediaJobObject detail = submitToTencent(prepared.command(), token);
             return coordinator.finalizeSubmission(prepared, detail);
         } catch (RuntimeException exception) {
@@ -166,19 +166,7 @@ public class CloudInfiniteProcessingService {
     }
 
     private String token(String outputKey, String operation) {
-        String secret = properties.getCdnTypeDKey();
-        if (blank(secret)) throw new IllegalStateException("object-storage.cdn-type-d-key 未配置。");
-        try {
-            Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-            byte[] value = mac.doFinal(
-                ("tencent-ci-callback\n" + operation + "\n" + outputKey)
-                    .getBytes(StandardCharsets.UTF_8)
-            );
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(value);
-        } catch (Exception exception) {
-            throw new IllegalStateException("无法生成万象回调令牌。", exception);
-        }
+        return new CiCallbackTokens(properties).issue(outputKey, operation);
     }
 
     static String hash(String value) {

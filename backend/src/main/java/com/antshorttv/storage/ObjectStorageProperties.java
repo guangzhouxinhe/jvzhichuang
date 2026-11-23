@@ -16,6 +16,7 @@ public class ObjectStorageProperties {
     private long videoRenewalThresholdSeconds = 7200;
     private long uploadSignatureSeconds = 300;
     private String ciCallbackUrl;
+    private String ciCallbackSecret;
 
     public void validate() {
         require(bucket, "object-storage.bucket");
@@ -63,6 +64,10 @@ public class ObjectStorageProperties {
     public void setUploadSignatureSeconds(long value) { this.uploadSignatureSeconds = value; }
     public String getCiCallbackUrl() { return ciCallbackUrl; }
     public void setCiCallbackUrl(String value) { this.ciCallbackUrl = value; }
+
+    // Independent callback signing allows CI processing without a CDN signing key.
+    public String getCiCallbackSecret() { return ciCallbackSecret; }
+    public void setCiCallbackSecret(String value) { this.ciCallbackSecret = value; }
 
     private void require(String value, String name) {
         if (value == null || value.isBlank()) {

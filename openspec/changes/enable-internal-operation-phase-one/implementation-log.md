@@ -165,3 +165,22 @@ openspec/changes/enable-internal-operation-phase-one/implementation-log.md — �
 - openspec/changes/enable-internal-operation-phase-one/tasks.md
 - openspec/changes/enable-internal-operation-phase-one/implementation-log.md
 删除 D：无
+
+## CI callback secret prerequisite batch
+Previous external operations commit: 3457fa7.
+Purpose: independent CI callback secret for new jobs; legacy persisted tokens remain verifiable and retries select the matching legacy key. Missing historical key fails before provider submission. No schema or callback authorization changes.
+A backend/src/main/java/com/antshorttv/storage/CiCallbackTokens.java — signing and legacy retry selection.
+A backend/src/test/java/com/antshorttv/storage/CiCallbackTokensTest.java — independent secret, operation separation, retry and missing-key checks.
+M backend/src/main/java/com/antshorttv/storage/CloudInfiniteProcessingService.java — delegates token signing and selects persisted retry token; necessary shared submission integration.
+M backend/src/main/java/com/antshorttv/storage/ObjectStorageProperties.java — binds independent callback secret through existing properties.
+M backend/src/main/resources/application.yml — environment binding and compatibility comment.
+M backend/src/test/java/com/antshorttv/storage/CloudInfiniteProcessingServiceTest.java — old callback and retry migration regression.
+M env.example — optional independent secret and legacy-key retention guidance.
+M .planning/2026-11-23-phase-one-internal-operation/findings.md — SDK expiry and callback retry discoveries.
+M .planning/2026-11-23-phase-one-internal-operation/progress.md — actual verification and remaining work.
+M .planning/2026-11-23-phase-one-internal-operation/task_plan.md — storage investigation and next action.
+M openspec/changes/enable-internal-operation-phase-one/implementation-log.md — this inventory.
+D none.
+Comments: CiCallbackTokens issue/forRetry; CloudInfiniteProcessingService submitImage; properties getter; YAML/env binding.
+Validation: Maven CiCallbackTokensTest,CloudInfiniteProcessingServiceTest: 26 passed; npm run lint (Biome/tsc) passed with existing 14 warnings/4 infos; npx antd lint ./src passed with existing 9 usage warnings; git diff --check passed.
+Rollback: drain jobs signed by the independent secret before reverting; retain original CDN key for legacy retries. Reverting code does not undo persisted jobs or cloud objects. Existing submitted callbacks use stored hashes. No real CI callback/cloud verification performed. Task 3.4 remains pending until COS mode requires the independent secret and live acceptance is recorded.

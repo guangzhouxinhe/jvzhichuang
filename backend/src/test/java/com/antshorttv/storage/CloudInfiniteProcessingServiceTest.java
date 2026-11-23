@@ -268,6 +268,28 @@ class CloudInfiniteProcessingServiceTest {
         verify(cos, times(2)).createPicProcessJob(any());
     }
 
+    @Test
+    void acceptsAndRetriesLegacyCallbackAfterSwitchingToIndependentSecret() {
+        service.submitImageDisplay(command("image/png"));
+        String legacyToken = callbackToken();
+        ObjectStorageProperties migrated = new ObjectStorageProperties();
+        migrated.setCdnTypeDKey("test-key");
+        migrated.setCiCallbackSecret("independent-test-secret");
+        migrated.setCiCallbackUrl("https://app.example/api/media-processing/callbacks/tencent-ci");
+        service = new CloudInfiniteProcessingService(cos, migrated, keys, coordinator,
+            new ImageDisplayRenditionPlanner(keys));
+
+        // Already submitted callbacks and subsequent retries share the original persisted token.
+        service.handleCallback(legacyToken, failedCallback("ImageSlimFailed", "retry"));
+        service.submitImageDisplay(command("image/png"));
+        ArgumentCaptor<MediaJobsRequest> requests = ArgumentCaptor.forClass(MediaJobsRequest.class);
+        verify(cos, times(2)).createPicProcessJob(requests.capture());
+        assertThat(requests.getAllValues().get(1).getCallBack()).endsWith("/" + legacyToken);
+        assertThat(jobs.current.status).isEqualTo("SUBMITTED");
+        service.handleCallback(legacyToken, failedCallback("ImageSlimFailed", "retry failed"));
+        assertThat(jobs.current.status).isEqualTo("FAILED");
+    }
+
     @ParameterizedTest
     @MethodSource("invalidSuccessMetadata")
     void persistsMalformedSuccessCallbackAsRetryableFailure(

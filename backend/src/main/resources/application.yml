@@ -89,6 +89,8 @@ object-storage:
   video-renewal-threshold-seconds: ${OBJECT_STORAGE_VIDEO_RENEWAL_THRESHOLD_SECONDS:7200}
   upload-signature-seconds: ${OBJECT_STORAGE_UPLOAD_SIGNATURE_SECONDS:300}
   ci-callback-url: ${OBJECT_STORAGE_CI_CALLBACK_URL:}
+  # Independent CI signing; empty keeps legacy CDN-key behavior during migration.
+  ci-callback-secret: ${OBJECT_STORAGE_CI_CALLBACK_SECRET:}
 
 commercial:
   wechat:

@@ -4,10 +4,10 @@
 Implement phase one in verified batches, prioritizing new files and minimal existing-file integration.
 
 ## Next Step
-Investigate COS credentials expiry and shared delivery URL paths before storage implementation.
+Implement verified-expiry COS signing and mode validation; CI secret prerequisite is locally verified.
 
 ## Current Phase
-Phase 11 (external operation restrictions complete)
+Phase 12 (COS credentials and delivery investigation)
 
 ## Phases
 
@@ -75,6 +75,12 @@ Phase 11 (external operation restrictions complete)
 - [x] Restrict external operations and expose shared frontend capabilities
 - [x] Verify retained grants/accounting and disabled-route side effects; commit
 - **Status:** complete
+
+### Phase 12: COS Delivery
+- [ ] Verify credential expiry source and inventory delivery callers
+- [ ] Implement shared COS signing, mode validation and CI callback key separation
+- [ ] Verify expiry/renewal/CDN compatibility and document live-cloud acceptance gaps
+- **Status:** in_progress
 
 ## Decisions Made
 | Decision | Rationale |
