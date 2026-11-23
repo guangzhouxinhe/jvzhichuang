@@ -220,3 +220,20 @@ env.example
 openspec/changes/enable-internal-operation-phase-one/implementation-log.md
 删除 D：无
 File purposes: CvmCosCredentialsProvider(.Test) reads/caches/refreshes authoritative expiry; CosDeliverySigner(.Test) signs fixed snapshots and verifies SDK behavior; MediaUrlSigner chooses delivery mode; LegacyMediaUrlResolver(.Test) restricts historical origin conversion; CosMediaDeliveryTest covers renewal, refresh and URL entry points; CosInternalStartupTest validates real no-CDN Bean wiring. ObjectStorageProperties/TencentCosConfiguration/application.yml/env.example bind and validate mode/credentials. ObjectStorageService routes URL operations and initializes by mode. MediaDeliveryGrantService preserves grants while returning actual expiry. DramaLibraryService and its two tests propagate playback expiry. MaterialFileAccessService/MediaCoverDeliveryService/ProjectCoverImageService integrate historical origins while preserving ownership. Planning findings/progress and implementation-log record evidence and limitations. No generated services or governance files changed.
+
+## Runbook and build evidence
+Storage commit: fd83e12.
+docs(operations): add internal deployment and acceptance runbook
+
+目的：记录内部模式配置、账号交付、云服务条件、生产构建证据及未验收边界。
+新增 A：
+- docs/internal-operation-runbook.md：首次管理员三态、人工手机号邀请、重置、认证器赠送、COS/CI、旧环境切换及回滚步骤。
+修改 M：
+- .planning/2026-11-23-phase-one-internal-operation/progress.md：fd83e12、前后端构建和赠送 UI 测试记录。
+- .planning/2026-11-23-phase-one-internal-operation/task_plan.md：新增综合验收阶段及下一步。
+- openspec/changes/enable-internal-operation-phase-one/tasks.md：按已验证证据完成 3.2/3.4/3.7/4.1/4.4，保留云端验收。
+- openspec/changes/enable-internal-operation-phase-one/implementation-log.md：本批实际清单及存储提交标识。
+删除 D：无。
+注释：本批仅文档，无业务行为修改；手册区分步骤和已执行证据。
+验证：npm run build 成功（首次沙箱目录拒绝后获准重跑）；Maven package -DskipTests 成功且 BOOT-INF/classes 应用类存在；GrantPackageModal 4 测试通过；本轮此前 npm run lint/tsc、antd lint 通过，既存告警保留；计划格式 13 阶段通过；git diff --check 通过。
+回滚：可独立 revert 文档提交，不改变运行配置及业务数据。未执行真实云端/浏览器/AI 流程和回滚演练，不声称已可发布。

@@ -4,10 +4,10 @@
 Implement phase one in verified batches, prioritizing new files and minimal existing-file integration.
 
 ## Next Step
-Implement verified-expiry COS signing and mode validation; CI secret prerequisite is locally verified.
+Complete remaining account/grant acceptance coverage and rollback rehearsal; obtain real-environment acceptance prerequisites.
 
 ## Current Phase
-Phase 12 (COS credentials and delivery investigation)
+Phase 13 (Integrated verification and runbook)
 
 ## Phases
 
@@ -78,8 +78,14 @@ Phase 12 (COS credentials and delivery investigation)
 
 ### Phase 12: COS Delivery
 - [ ] Verify credential expiry source and inventory delivery callers
-- [ ] Implement shared COS signing, mode validation and CI callback key separation
+- [x] Implement shared COS signing, mode validation and CI callback key separation
 - [ ] Verify expiry/renewal/CDN compatibility and document live-cloud acceptance gaps
+- **Status:** in_progress
+
+### Phase 13: Integrated verification and runbook
+- [x] Build production frontend and executable backend JAR
+- [x] Write internal operation runbook with actual limits and recovery conditions
+- [ ] Complete remaining local tests, rollback rehearsal and real-environment acceptance
 - **Status:** in_progress
 
 ## Decisions Made
