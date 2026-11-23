@@ -3,6 +3,7 @@ import { PageContainer, ProTable } from '@ant-design/pro-components';
 import { App, Button, Space, Tag } from 'antd';
 import { useModel } from '@umijs/max';
 import { useRef } from 'react';
+import { InvitationLink } from '@/components/InvitationDelivery';
 import { getCurrentTenantId } from '@/services/account-team/auth';
 import { statusText } from '@/utils/fieldDictionary';
 import type { TenantInvitation } from '@/services/account-team/types';
@@ -74,6 +75,7 @@ export const InvitationTabContent = () => {
   ];
 
   const sentColumns: ProColumns<TenantInvitation>[] = [
+    { title: '邀请链接', key: 'link', render: (_, record) => record.status === 'PENDING' ? <InvitationLink token={record.token} /> : null },
     { title: '邀请手机号', dataIndex: 'inviteMobile' },
     {
       title: '状态',

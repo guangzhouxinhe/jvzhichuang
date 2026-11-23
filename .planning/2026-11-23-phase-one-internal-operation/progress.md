@@ -50,3 +50,28 @@
 - Sandbox Maven dependency access failed; reran with approved cache/network access. Frontend lint/tsc passed (14 existing warnings, 4 infos); antd lint passed (9 existing warnings).
 - Final: 11 backend tests passed (7 bootstrap, 2 internal registration, 2 external authorization). No production database/cloud calls. CLAUDE.md and CODE_OF_CONDUCT.md remain unchanged from baseline.
 - Documentation diff check caught trailing blank lines introduced by PowerShell; normalized those file endings before staging.
+
+## Provisioning batch in progress
+- Added AccountProvisioningService and Controller: administrator-only account creation, optional atomic team creation, exact phone lookup with sanitized account response. Reuses registration field validation and existing password encoder, never calls session issuance.
+- TenantService minimally extracts shared owner-specific creation; administrator guard protects the new entry and audit uses actual operator.
+- Existing TenantControllerTest running through Maven (output .temp/provisioning-baseline.log). New API security/transaction tests, frontend forms and invitation guidance still pending; no commit or task completion claimed.
+- Last completed commit: 9cc3af8 (first administrator initialization).
+- TenantControllerTest completed: 4 passed, original tenant creation preserved.
+- Added AccountProvisioningControllerTest (five HTTP integration scenarios); running Maven session with output .temp/provisioning-test.log. Covers account-only/no new sessions, operator-only lookup, new OWNER/no ledger, invalid team rollback, duplicate and CSRF/non-admin rejection.
+- Discovery command assumed a nonexistent UserController and PowerShell wildcard path; corrected to directory rg search. No source change needed.
+- AccountProvisioningControllerTest completed: all 5 HTTP integration tests passed. Provisioning batch remains uncommitted pending UI and invitation coverage.
+- Added frontend AccountProvisioning.tsx and accountService.ts, mounted with one import and toolbar entry in tenant page. Explicit administrator role/impersonation gating, default account-only, conditional team fields, exact phone lookup, request feedback and password clearing after success.
+- Queried antd Form/Modal/Input/Checkbox/Select/Alert/Button metadata before writing. ui-ux focused search confirmed submission feedback and associated labels. Python not on PATH; used installed Codex bundled Python without installation. Serena has Java only, so TS discovery used filesystem fallback.
+- Initial tsc found ApiResponse has no errorMessage property; removed unsupported access (request exceptions still use existing error helper). Final tsc and focused Biome lint passed. Component and page tests, invitation work and full lint gates pending.
+- Added four AccountProvisioning component tests. Initial frontend run found missing useModel in existing page mock, async checkbox rendering and antd two-character spacing; adjusted mock and queries, rerun in progress (.temp/provisioning-ui.log).
+- Invitation discovery: sent-invitation table currently offers cancel only, no copy link. Existing login preserves invitation redirects; disabled-registration entry says administrator opens accounts. Need add reusable no-SMS guidance plus copy link to existing sent list, preserving token/auth matching.
+- Frontend final: tenant page regression 12 passed; AccountProvisioning 4 passed after anchoring query-button regex to avoid matching 查询账号. No implementation regression found in these tests.
+- Added reusable InvitationDelivery hint/link components. Sent list gets a copy link column; member invite form explains no SMS and administrator provisioning when registration disabled; disabled registration login entry now explains unprovisioned invitees.
+- InvitationDelivery copy/hint tests + member/invitation page regression: 9 passed. Existing test mocks extended only for new capability/typography dependencies.
+- One Serena import insertion pattern matched multiple imports and was rejected; anchored to file start and completed. Earlier edits in that call succeeded as expected.
+- Backend invitation integration and login redirect tests still need inspection/run before task 1.7/1.10 completion; full lint/antd and commit inventory pending.
+- Added internal HTTP invitation-before-provisioning flow; matching login accepts as MEMBER, wrong phone forbidden, repeat rejected, team/ledger counts unchanged. First run: existing invitation suite 7 passed, provisioning 5 passed/1 assertion failure because repeat returns existing 400 VALIDATION_ERROR not assumed 404. Corrected assertion to actual contract; rerun active (.temp/invitation-retest.log, session 91344).
+- Login and invitation detail tests 9 passed after adding missing registration-capability mock to legacy login tests (previous first-batch test gap). Full frontend lint/tsc passed with 14 existing warnings/4 infos before this test-only mock adjustment.
+- Internal provisioning/invitation retest: 6 passed. Added cancellation acceptance rejection assertion to existing invitation test; running .temp/invitation-cancel.log (session 66166).
+- Final npm run lint passed (14 existing warnings, 4 infos); antd lint passed (9 existing requestErrorConfig warnings). No schema or generated service changes. Commit inventory next after cancellation test.
+- Cancellation rejection test passed. Completed 1.5/1.6/1.7/1.9/1.10; keep 1.8 pending for broader isolation/concurrency coverage and 1.11 for commercial endpoint review. Next implementation is 1.12.

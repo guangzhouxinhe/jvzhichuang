@@ -2,6 +2,8 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import TeamMembers from './index';
 
+vi.mock('@/services/registration-capability', () => ({ useRegistrationCapability: () => 'disabled' }));
+
 const mocks = vi.hoisted(() => ({
   createInvitation: vi.fn(),
   getCurrentTenantId: vi.fn(),

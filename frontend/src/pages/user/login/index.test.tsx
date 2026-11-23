@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuthSession } from '@/services/account-team/types';
 import Login from './index';
 
+vi.mock('@/services/registration-capability', () => ({ useRegistrationCapability: () => 'enabled' }));
+
 const mocks = vi.hoisted(() => ({
   fetchUserInfo: vi.fn(),
   loginByMobile: vi.fn(),

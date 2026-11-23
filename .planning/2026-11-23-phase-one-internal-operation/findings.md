@@ -45,3 +45,10 @@
 - Reuses RegisterRequest validation metadata via Validator.validateValue, existing PasswordEncoder and mappers; no SMS placeholder or registration call.
 - Existing role assignment (even for a disabled account) stops first initialization; disabled selected accounts are rejected instead of silently reactivated.
 - Task 1.4 is split into its own verifiable commit before provisioning; no frontend contract changes.
+
+## Provisioning discovery
+- TenantService.create performs no automatic trial grant and ties ownership to current principal. Extract its shared body behind an owner-explicit administrator-guarded entry, preserving original public behavior and attributing audit to the operator.
+- Provisioning must not call AuthService.register (SMS and session creation). Reuse RegisterRequest field constraints through Validator.validateValue and the existing encoder.
+- Account-only lookup needs a platform administrator exact-mobile endpoint; existing tenant listing cannot expose users without membership.
+- Verified provisioning and invitation acceptance do not call automatic trial grants; trial assignment is a separate platformtenant endpoint, to be reviewed with commercial shutdown (task 1.11 remains pending).
+- Final UI tests so far: 4 provisioning + 12 tenant page + 9 delivery/member/invitation + 9 login/detail = 34 passed. Backend: 6 internal provisioning/invitation + 4 original tenant + 7 existing invitation passed; added cancellation rejection assertion awaiting final focused run.

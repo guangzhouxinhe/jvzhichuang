@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   access: { canViewPlatformTenants: true, canEditPlatformTenantStatus: true, canAssignPlatformTenantTrial: true, canGrantPlatformTenantPackage: true, canImpersonateTenantMember: true },
   queryTenants: vi.fn(), getTenant: vi.fn(), updateStatus: vi.fn(), assignTrial: vi.fn(), success: vi.fn(),
 }));
-vi.mock('@umijs/max', async () => ({ ...await vi.importActual<typeof import('@umijs/max')>('@umijs/max'), useAccess: () => mocks.access }));
+vi.mock('@umijs/max', async () => ({ ...await vi.importActual<typeof import('@umijs/max')>('@umijs/max'), useAccess: () => mocks.access, useModel: () => ({ initialState: undefined }) }));
 vi.mock('@ant-design/pro-components', () => ({ PageContainer: ({ children }: any) => <ConfigProvider theme={{ token: { motion: false } }}><main>{children}</main></ConfigProvider> }));
 vi.mock('./service', () => ({ queryPlatformTenants: mocks.queryTenants, getPlatformTenant: mocks.getTenant, updatePlatformTenantStatus: mocks.updateStatus, assignPlatformTenantTrial: mocks.assignTrial }));
 vi.mock('./GrantPackageModal', () => ({ default: ({ tenant, onGranted }: any) => <div><span>发放至：{tenant.name}</span><button type="button" onClick={onGranted}>完成发放</button></div> }));

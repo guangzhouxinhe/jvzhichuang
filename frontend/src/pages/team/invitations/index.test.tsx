@@ -27,6 +27,7 @@ vi.mock('antd', () => ({
   ),
   Space: ({ children }: any) => <div>{children}</div>,
   Tag: ({ children }: any) => <span>{children}</span>,
+  Typography: { Text: ({ children }: any) => <span>{children}</span> },
 }));
 
 vi.mock('@ant-design/pro-components', () => ({

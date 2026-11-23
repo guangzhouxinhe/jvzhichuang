@@ -25,6 +25,7 @@ public class TenantService {
     private static final char[] CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".toCharArray();
     private final SecureRandom secureRandom = new SecureRandom();
 
+    private final com.antshorttv.platform.PlatformPermissionGuard platformGuard;
     private final TenantMapper tenantMapper;
     private final TenantMemberMapper tenantMemberMapper;
     private final TenantContextResolver tenantContextResolver;
@@ -32,12 +33,14 @@ public class TenantService {
     private final OperationLogService operationLogService;
 
     public TenantService(
+        com.antshorttv.platform.PlatformPermissionGuard platformGuard,
         TenantMapper tenantMapper,
         TenantMemberMapper tenantMemberMapper,
         TenantContextResolver tenantContextResolver,
         CurrentPrincipal currentPrincipal,
         OperationLogService operationLogService
     ) {
+        this.platformGuard = platformGuard;
         this.tenantMapper = tenantMapper;
         this.tenantMemberMapper = tenantMemberMapper;
         this.tenantContextResolver = tenantContextResolver;
@@ -47,7 +50,19 @@ public class TenantService {
 
     @Transactional
     public TenantSummaryResponse create(CreateTenantRequest request, HttpServletRequest servletRequest) {
-        Long userId = currentPrincipal.require().userId();
+        return createForOwner(request, currentPrincipal.require().userId(), servletRequest);
+    }
+
+    @Transactional
+    public TenantSummaryResponse createForProvisionedOwner(CreateTenantRequest request, Long ownerId,
+        HttpServletRequest servletRequest) {
+        // Only provisioning may choose another owner; never impersonate the newly created account.
+        platformGuard.requireAdministrator();
+        return createForOwner(request, ownerId, servletRequest);
+    }
+
+    private TenantSummaryResponse createForOwner(CreateTenantRequest request, Long userId,
+        HttpServletRequest servletRequest) {
         LocalDateTime now = LocalDateTime.now();
 
         TenantEntity tenant = new TenantEntity();
@@ -74,7 +89,7 @@ public class TenantService {
         tenant.setOwnerMemberId(member.getId());
         tenantMapper.updateById(tenant);
 
-        operationLogService.record(userId, tenant.getId(), "CREATE_TENANT", tenant.getId(), OperationResult.SUCCESS, servletRequest);
+        operationLogService.record(currentPrincipal.require().userId(), tenant.getId(), "CREATE_TENANT", tenant.getId(), OperationResult.SUCCESS, servletRequest);
         return TenantSummaryResponse.from(tenant, member.getMemberType(), member.getId());
     }
 

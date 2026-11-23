@@ -110,7 +110,7 @@ class TenantInvitationControllerTest extends com.antshorttv.support.Registration
         String ownerToken = registerUser("13800000308", "Owner");
         Long tenantId = createTenant(ownerToken, "邀请测试团队D");
         String rejectToken = registerUser("13800000309", "Reject");
-        registerUser("13800000310", "Cancel");
+        String cancelledUserToken = registerUser("13800000310", "Cancel");
 
         String rejectedToken = readToken(invite(ownerToken, tenantId, "13800000309"));
         mockMvc.perform(post("/api/invitations/%s/reject".formatted(rejectedToken))
@@ -124,6 +124,11 @@ class TenantInvitationControllerTest extends com.antshorttv.support.Registration
                 .with(com.antshorttv.support.SessionTestSupport.authenticated(ownerToken)))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data.status", is("CANCELLED")));
+        // Cancellation must invalidate even a correctly authenticated invitee's link.
+        mockMvc.perform(post("/api/invitations/%s/accept".formatted(readToken(cancelInvite)))
+                .with(com.antshorttv.support.SessionTestSupport.authenticated(cancelledUserToken)))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.errorCode", is("VALIDATION_ERROR")));
     }
 
     @Test

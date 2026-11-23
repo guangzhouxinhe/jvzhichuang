@@ -80,3 +80,38 @@ Maven test -Dtest=InitialAdministratorBootstrapTest,InternalRegistrationTest,Pla
 ### 初始化与回滚边界
 设置 APP_INTERNAL_MODE=true 和 PLATFORM_INITIAL_ADMIN_MOBILE；仅新账号需要 PLATFORM_INITIAL_ADMIN_PASSWORD（沿用 8–64 字符约束）。未指定手机号时跳过；指定无效手机号/新账号缺密码或已有账号非 ACTIVE 时启动失败。已有任何 PLATFORM_ADMIN 角色关联时跳过，包括禁用账号，避免通过初始化变相恢复权限。首次仅启动一个实例，完成后移除密码再启动其他实例；不承诺不同配置多实例同时初始化安全。
 代码可 git revert 本批提交，依赖前批内部模式支持；回滚不会删除已创建账号/角色/审计。内部模式回退后不得依赖旧自动授予路径作为安全的首次初始化。下一项为 1.5 开户和可选团队，不在本批声明完成。
+
+## 第三小批：管理员开户与无短信邀请
+
+前批提交：9cc3af8。新增独立开户服务/接口、前端表单与邀请交付组件；默认仅开户，可选新用户 OWNER 团队；复用编码器、注册字段校验、团队服务、会话安全链和审计。按手机号精确查询覆盖无团队账号。没有数据库迁移和生成 API 修改。
+旧文件必要接入：TenantService 共享 owner 创建逻辑并守卫管理员入口；租户页仅挂载新组件；邀请/成员页挂载复制链接和说明；登录注册入口补充未开户说明；原测试补足组件依赖模拟与取消拒绝断言。
+注释：AccountProvisioningService.create/findByMobile、TenantService.createForProvisionedOwner、AccountProvisioning.submit、InvitationDelivery 说明身份/事务/手工交付/密码不落存储的原因。
+验证：后端6项开户邀请、4项原团队、7项既有邀请通过，取消拒绝扩展后单项重跑通过；前端34项通过；npm run lint通过（14旧警告/4提示），antd lint通过（9旧警告）。未运行浏览器、生产构建、真实MySQL和云服务；并发开户压力验收仍待补齐，任务1.8保持未完成。任务1.11随商业功能停用审查。
+回滚：依赖前两批；git revert本批不会删除已创建账号/团队/邀请/审计。回滚后内部模式无管理员开户UI，需恢复该批后继续开户；不恢复公开短信注册作为临时绕过。未触及CLAUDE.md/CODE_OF_CONDUCT.md。
+### 新增 A
+- backend/src/main/java/com/antshorttv/internal/AccountProvisioningController.java
+- backend/src/main/java/com/antshorttv/internal/AccountProvisioningService.java
+- backend/src/test/java/com/antshorttv/internal/AccountProvisioningControllerTest.java
+- frontend/src/components/InvitationDelivery/index.test.tsx
+- frontend/src/components/InvitationDelivery/index.tsx
+- frontend/src/pages/commercial-management/tenants/AccountProvisioning.test.tsx
+- frontend/src/pages/commercial-management/tenants/AccountProvisioning.tsx
+- frontend/src/pages/commercial-management/tenants/accountService.ts
+### 修改 M
+- .planning/2026-11-23-phase-one-internal-operation/findings.md
+- .planning/2026-11-23-phase-one-internal-operation/progress.md
+- .planning/2026-11-23-phase-one-internal-operation/task_plan.md
+- backend/src/main/java/com/antshorttv/tenant/TenantService.java
+- backend/src/test/java/com/antshorttv/invitation/TenantInvitationControllerTest.java
+- frontend/src/components/RegistrationEntry/index.tsx
+- frontend/src/pages/commercial-management/tenants/index.test.tsx
+- frontend/src/pages/commercial-management/tenants/index.tsx
+- frontend/src/pages/team/invitations/index.test.tsx
+- frontend/src/pages/team/invitations/index.tsx
+- frontend/src/pages/team/members/index.test.tsx
+- frontend/src/pages/team/members/index.tsx
+- frontend/src/pages/user/login/index.test.tsx
+- openspec/changes/enable-internal-operation-phase-one/tasks.md
+- openspec/changes/enable-internal-operation-phase-one/implementation-log.md
+### 删除 D
+无。

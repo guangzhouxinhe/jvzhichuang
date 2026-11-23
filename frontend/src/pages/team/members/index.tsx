@@ -1,3 +1,4 @@
+import { InvitationDeliveryHint } from '@/components/InvitationDelivery';
 import { PlusOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import {
@@ -179,6 +180,7 @@ export const MemberTabContent = () => {
                     return true;
                   }}
                 >
+                  <InvitationDeliveryHint />
                   <ProFormText
                     name="mobile"
                     label="手机号"
