@@ -237,3 +237,20 @@ docs(operations): add internal deployment and acceptance runbook
 注释：本批仅文档，无业务行为修改；手册区分步骤和已执行证据。
 验证：npm run build 成功（首次沙箱目录拒绝后获准重跑）；Maven package -DskipTests 成功且 BOOT-INF/classes 应用类存在；GrantPackageModal 4 测试通过；本轮此前 npm run lint/tsc、antd lint 通过，既存告警保留；计划格式 13 阶段通过；git diff --check 通过。
 回滚：可独立 revert 文档提交，不改变运行配置及业务数据。未执行真实云端/浏览器/AI 流程和回滚演练，不声称已可发布。
+
+## Account acceptance and isolated rollback
+Runbook commit: 61a1265.
+test(auth): verify concurrent provisioning and tenant isolation
+
+目的：补齐并发开户和租户隔离证据，并记录隔离代码回滚演练。
+新增 A：无。
+修改 M：
+- backend/src/test/java/com/antshorttv/internal/AccountProvisioningControllerTest.java：两个安全 HTTP 请求同时开户只生成一个账号/团队；新 OWNER 不能读取其他团队成员或平台账号。
+- docs/internal-operation-runbook.md：记录隔离 revert 精确恢复基线及真实配置恢复仍待验收。
+- openspec/changes/enable-internal-operation-phase-one/tasks.md：完成本地开户集成验收 1.8。
+- .planning/2026-11-23-phase-one-internal-operation/progress.md：测试、回滚与现存限制。
+- openspec/changes/enable-internal-operation-phase-one/implementation-log.md：本批 A/M/D 与验证。
+删除 D：无。
+注释：隔离测试旁说明新 OWNER 权限仅属于自身团队；无生产行为变更。
+验证：AccountProvisioningControllerTest 8 passed；npm run lint/tsc、npx antd lint ./src 通过（既存告警）；隔离副本逆序 revert 八个提交，无冲突，git diff 56152b5 HEAD 为空，状态干净；git diff --check 通过。
+回滚：本提交可独立 revert，仅撤销测试和文档。隔离演练不撤销数据库/额度/云对象，真实配置恢复仍未执行。H2 测试不能替代真实 MySQL 并发验收。

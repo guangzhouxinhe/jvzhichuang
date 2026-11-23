@@ -134,6 +134,64 @@ class AccountProvisioningControllerTest {
         assertThat(count("point_ledger")).isEqualTo(ledger);
     }
 
+    @Test
+    void concurrentProvisioningCreatesOneAccountAndOneOwnedTeam() throws Exception {
+        var admin = operator(true);
+        String mobile = nextMobile();
+        long teams = count("tenant");
+        long ledger = count("point_ledger");
+        var ready = new java.util.concurrent.CountDownLatch(2);
+        var start = new java.util.concurrent.CountDownLatch(1);
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<String> create = () -> {
+                ready.countDown();
+                if (!start.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("Start timeout");
+                return provision(admin, mobile, ",\"tenant\":{\"name\":\"Concurrent studio\",\"type\":\"STUDIO\"}")
+                    .andReturn().getResponse().getContentAsString();
+            };
+            var first = executor.submit(create);
+            var second = executor.submit(create);
+            assertThat(ready.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            var bodies = java.util.List.of(first.get(30, java.util.concurrent.TimeUnit.SECONDS),
+                second.get(30, java.util.concurrent.TimeUnit.SECONDS));
+            assertThat(bodies.stream().filter(body -> body.contains("DUPLICATE_MOBILE")).count()).isEqualTo(1);
+            assertThat(jdbc.queryForObject("select count(*) from app_user where mobile=?", Long.class, mobile)).isEqualTo(1);
+            var target = users.selectByMobile(mobile);
+            assertThat(jdbc.queryForObject("select count(*) from tenant t join tenant_member m on t.owner_member_id=m.id where m.user_id=? and m.member_type='OWNER'",
+                Long.class, target.getId())).isEqualTo(1);
+            assertThat(count("tenant")).isEqualTo(teams + 1);
+            assertThat(count("point_ledger")).isEqualTo(ledger);
+            mvc.perform(get("/api/platform/accounts").param("mobile", mobile).cookie(admin.session()))
+                .andExpect(status().isOk());
+        } finally {
+            start.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void provisionedTeamOwnerCannotReadAnotherTeamsMembers() throws Exception {
+        var admin = operator(true);
+        String first = nextMobile(), second = nextMobile();
+        String team = ",\"tenant\":{\"name\":\"Isolated studio\",\"type\":\"STUDIO\"}";
+        provision(admin, first, team).andExpect(status().isOk());
+        provision(admin, second, team).andExpect(status().isOk());
+        Long firstTeam = jdbc.queryForObject("select tenant_id from tenant_member where user_id=?",
+            Long.class, users.selectByMobile(first).getId());
+        Long otherTeam = jdbc.queryForObject("select tenant_id from tenant_member where user_id=?",
+            Long.class, users.selectByMobile(second).getId());
+        var login = mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+            .content("{\"mobile\":\"" + first + "\",\"password\":\"Password123\"}"))
+            .andExpect(status().isOk()).andReturn();
+        Cookie session = login.getResponse().getCookie("ANT_SHORT_SESSION");
+        // Newly provisioned ownership grants access only to that account's own team.
+        mvc.perform(get("/api/tenants/" + firstTeam + "/members").cookie(session)).andExpect(status().isOk());
+        mvc.perform(get("/api/tenants/" + otherTeam + "/members").cookie(session)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/platform/accounts").param("mobile", second).cookie(session)).andExpect(status().isForbidden());
+    }
+
     private org.springframework.test.web.servlet.ResultActions provision(Operator operator, String mobile,
         String extra) throws Exception {
         return mvc.perform(post("/api/platform/accounts").cookie(operator.session(), operator.csrf())
