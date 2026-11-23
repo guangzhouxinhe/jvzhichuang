@@ -14,7 +14,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.test.web.servlet.MockMvc;
 
-@SpringBootTest(properties = {"app.internal-mode=true", "sms.tencent.secret-id=",
+@SpringBootTest(properties = {"app.internal-mode=true", "auth.platform.initial-admin-mobile=", "sms.tencent.secret-id=",
     "sms.tencent.secret-key=", "sms.tencent.sdk-app-id=", "sms.tencent.sign-name=",
     "sms.tencent.register-template-id=", "sms.tencent.region="})
 @AutoConfigureMockMvc

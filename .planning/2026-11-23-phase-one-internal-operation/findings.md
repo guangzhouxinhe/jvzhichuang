@@ -38,3 +38,10 @@
 
 ## Resources
 - openspec/changes/enable-internal-operation-phase-one/design.md
+
+## First administrator implementation
+- Legacy PlatformAdminBootstrap runs at startup and from authentication; both public grant methods now skip internal mode.
+- New conditional ApplicationRunner has @Transactional on the externally invoked run method; account, role and audit participate in one transaction.
+- Reuses RegisterRequest validation metadata via Validator.validateValue, existing PasswordEncoder and mappers; no SMS placeholder or registration call.
+- Existing role assignment (even for a disabled account) stops first initialization; disabled selected accounts are rejected instead of silently reactivated.
+- Task 1.4 is split into its own verifiable commit before provisioning; no frontend contract changes.

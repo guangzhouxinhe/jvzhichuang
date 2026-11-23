@@ -4,10 +4,10 @@
 Implement phase one in verified batches, prioritizing new files and minimal existing-file integration.
 
 ## Next Step
-Proceed to administrator initialization and provisioning after the completed registration batch.
+Continue task 1.5 administrator account provisioning and optional team creation.
 
 ## Current Phase
-Phase 7 (first implementation batch complete; later batches pending)
+Phase 8 (first administrator initialization complete)
 
 ## Phases
 
@@ -50,6 +50,12 @@ Phase 7 (first implementation batch complete; later batches pending)
 - [x] Implement conditional SMS and registration capability with minimal existing-file wiring
 - [x] Pass focused backend/frontend tests and required lint checks
 - [x] Commit exact A/M/D inventory
+- **Status:** complete
+
+### Phase 8: First Administrator Initialization
+- [x] Implement transactional three-state bootstrap and guard legacy grants
+- [x] Verify bootstrap, rollback and external-mode compatibility
+- [x] Record exact A/M/D and commit
 - **Status:** complete
 
 ## Decisions Made

@@ -43,3 +43,10 @@
 - Backend: AuthControllerTest 6, RegistrationSmsConfigurationTest 3, InternalRegistrationTest 2 passed. Frontend: 9 focused tests passed; lint/tsc and antd lint passed with existing warnings.
 - Initial backend stale-class failure resolved by Maven clean. One integration assertion incorrectly disallowed security-filter cookie reads; fixed assertion and reran successfully.
 - No real credentials, external service calls or schema changes. New provisioning, password reset, payments and COS work remain pending.
+
+## First Administrator Batch
+- Implemented task 1.4 using a new bootstrap file, minimal guards in legacy bootstrap and env example documentation.
+- Added seven H2 integration tests, including transactional rollback on audit failure and legacy grant bypass prevention.
+- Sandbox Maven dependency access failed; reran with approved cache/network access. Frontend lint/tsc passed (14 existing warnings, 4 infos); antd lint passed (9 existing warnings).
+- Final: 11 backend tests passed (7 bootstrap, 2 internal registration, 2 external authorization). No production database/cloud calls. CLAUDE.md and CODE_OF_CONDUCT.md remain unchanged from baseline.
+- Documentation diff check caught trailing blank lines introduced by PowerShell; normalized those file endings before staging.

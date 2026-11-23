@@ -54,3 +54,29 @@
 ## Git 清单说明
 
 上述 A/M/D 针对业务和测试。本次同时首次纳入之前未提交的 .planning/ 与本 OpenSpec 目录文档，Git 中它们均为 A；提交正文按实际暂存路径逐一列明，不将文档的本轮修改误记成 Git 的 M。
+
+## 第二小批：首次管理员初始化（任务 1.4）
+
+前批提交：7aeab8c。本批从开户/邀请批次拆出初始化，不涉及前端接口契约；整体内部部署仍待后续功能和验收。
+
+### 实际 A/M/D
+- A backend/src/main/java/com/antshorttv/internal/InitialAdministratorBootstrap.java：内部模式三态初始化；复用注册校验、密码编码、Mapper、审计；run 事务覆盖账号和角色。
+- A backend/src/test/java/com/antshorttv/internal/InitialAdministratorBootstrapTest.java：七项真实 H2 集成测试。
+- M backend/src/main/java/com/antshorttv/platform/PlatformAdminBootstrap.java：六行内部模式守卫；必须在旧入口阻止启动/登录绕过，新增文件无法拦住原方法调用。
+- M backend/src/test/java/com/antshorttv/internal/InternalRegistrationTest.java：清空初始化手机号，隔离注册测试与首次管理员初始化。
+- M env.example：新增空白首次管理员手机号/密码及单实例、移除密码说明；不含真实凭据。
+- M .planning/2026-11-23-phase-one-internal-operation/task_plan.md：第八阶段和下一项。
+- M .planning/2026-11-23-phase-one-internal-operation/findings.md：事务、旧路径和单实例约束。
+- M .planning/2026-11-23-phase-one-internal-operation/progress.md：测试、环境限制与完成记录。
+- M openspec/changes/enable-internal-operation-phase-one/tasks.md：仅完成 1.4。
+- M openspec/changes/enable-internal-operation-phase-one/implementation-log.md：本批清单。
+- D 无。
+
+### 注释与验证
+新 bootstrap 的 run 注释说明单实例、校验复用、不签发会话及密码不覆盖；旧 bootstrap 字段旁解释内部模式禁用旧授予路径。
+Maven test -Dtest=InitialAdministratorBootstrapTest,InternalRegistrationTest,PlatformAuthorizationServiceTest：11 项通过；npm run lint（Biome/tsc）通过，14 个既有 warning、4 个 info；npx antd lint ./src 通过，9 个既有 warning；git diff --check 通过。
+首次沙箱运行不能访问 Maven 缓存/仓库，获准后重跑通过。未做生产数据库、浏览器或云服务验收。CLAUDE.md 与 CODE_OF_CONDUCT.md 未修改。
+
+### 初始化与回滚边界
+设置 APP_INTERNAL_MODE=true 和 PLATFORM_INITIAL_ADMIN_MOBILE；仅新账号需要 PLATFORM_INITIAL_ADMIN_PASSWORD（沿用 8–64 字符约束）。未指定手机号时跳过；指定无效手机号/新账号缺密码或已有账号非 ACTIVE 时启动失败。已有任何 PLATFORM_ADMIN 角色关联时跳过，包括禁用账号，避免通过初始化变相恢复权限。首次仅启动一个实例，完成后移除密码再启动其他实例；不承诺不同配置多实例同时初始化安全。
+代码可 git revert 本批提交，依赖前批内部模式支持；回滚不会删除已创建账号/角色/审计。内部模式回退后不得依赖旧自动授予路径作为安全的首次初始化。下一项为 1.5 开户和可选团队，不在本批声明完成。

@@ -12,6 +12,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 public class PlatformAdminBootstrap implements ApplicationRunner {
 
+    // Internal deployments grant the first administrator only through the transactional startup path.
+    @org.springframework.beans.factory.annotation.Value("${app.internal-mode:false}")
+    private boolean internalMode;
+
     private final PlatformBootstrapProperties properties;
     private final UserMapper userMapper;
     private final PlatformRoleMapper roleMapper;
@@ -36,6 +40,7 @@ public class PlatformAdminBootstrap implements ApplicationRunner {
 
     @Transactional
     public void assignConfiguredAdministrator() {
+        if (internalMode) return;
         String mobile = properties.getInitialAdminMobile();
         if (mobile == null || mobile.isBlank()) {
             return;
@@ -48,6 +53,7 @@ public class PlatformAdminBootstrap implements ApplicationRunner {
 
     @Transactional
     public void assignIfConfigured(UserEntity user) {
+        if (internalMode) return;
         String mobile = properties.getInitialAdminMobile();
         if (mobile == null || !mobile.trim().equals(user.getMobile())) {
             return;
