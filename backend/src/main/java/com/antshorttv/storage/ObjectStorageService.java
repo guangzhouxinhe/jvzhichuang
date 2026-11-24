@@ -222,7 +222,9 @@ public class ObjectStorageService {
                 metadata.getContentLength(),
                 metadata.getContentType(),
                 metadata.getETag(),
-                metadata.getStorageClass()
+                // COS omits the storage-class header for STANDARD objects.
+                metadata.getStorageClass() == null || metadata.getStorageClass().isBlank()
+                    ? "STANDARD" : metadata.getStorageClass()
             );
         } catch (Exception exception) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "对象文件不存在。");
