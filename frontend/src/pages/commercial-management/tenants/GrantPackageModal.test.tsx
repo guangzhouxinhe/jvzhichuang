@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   status: vi.fn(),
   options: vi.fn(),
@@ -54,6 +54,16 @@ async function fillGrant() {
 }
 
 describe('管理员发放弹窗', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('unlocks the form when request ID generation fails before the API call', async () => {
+    vi.stubGlobal('crypto', { getRandomValues: () => { throw new Error('随机源不可用'); } });
+    render(<GrantPackageModal tenant={tenant} onClose={vi.fn()} onGranted={vi.fn()} />);
+    await fillGrant();
+    fireEvent.click(screen.getByRole('button', { name: '确认发放' }));
+    await screen.findByText('随机源不可用');
+    expect(mocks.grant).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('验证器验证码')).toBeEnabled();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.status.mockResolvedValue({ data: { bound: true } });

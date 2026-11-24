@@ -11,6 +11,7 @@ import {
 } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { formatPoints } from '@/utils/points';
+import { createRequestId } from '@/utils/requestId';
 import AuthenticatorBinding from './AuthenticatorBinding';
 import { useStyles } from './index.style';
 import { TenantCode, TenantMark, TenantStatus } from './presentation';
@@ -76,16 +77,17 @@ export default function GrantPackageModal({
     submitting.current = true;
     setBusy(true);
     setError(undefined);
-    const reason = values.reason.trim();
-    const fingerprint = JSON.stringify([
-      tenant.id,
-      values.packageVersionId,
-      reason,
-    ]);
-    if (submission.current?.fingerprint !== fingerprint) {
-      submission.current = { fingerprint, id: crypto.randomUUID() };
-    }
+    // 编号生成也纳入 finally，避免提交前异常使表单一直锁定。
     try {
+      const reason = values.reason.trim();
+      const fingerprint = JSON.stringify([
+        tenant.id,
+        values.packageVersionId,
+        reason,
+      ]);
+      if (submission.current?.fingerprint !== fingerprint) {
+        submission.current = { fingerprint, id: createRequestId() };
+      }
       await grantTenantPackage(tenant.id, {
         ...values,
         reason,
