@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
     canViewTenantWorkflowSkills: true,
   },
   currentTenantId: 7,
+  queryTemplates: vi.fn(),
   queryTenantSkills: vi.fn(),
   queryTenantSkill: vi.fn(),
   queryTenantTemplate: vi.fn(),
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@umijs/max', () => ({
+  request: mocks.queryTemplates,
   useAccess: () => mocks.access,
   useModel: () => ({
     initialState: { currentTenantId: mocks.currentTenantId },
@@ -80,6 +82,7 @@ describe('WorkflowSkillsPage', () => {
     mocks.access.canManageTenantWorkflowSkills = true;
     mocks.access.canViewTenantWorkflowSkills = true;
     mocks.currentTenantId = 7;
+    mocks.queryTemplates.mockResolvedValue({ data: [{ code: planning.code, name: planning.name }] });
     mocks.queryTenantSkills.mockResolvedValue({
       data: [planning],
     });
@@ -291,7 +294,7 @@ describe('WorkflowSkillsPage', () => {
     expect(mocks.querySkills).not.toHaveBeenCalled();
     expect(
       screen.queryByLabelText('新增团队 Skill 类型'),
-    ).not.toBeInTheDocument();
+    ).toBeInTheDocument();
   });
 
   it('keeps the editor closed on template failure and allows retry', async () => {

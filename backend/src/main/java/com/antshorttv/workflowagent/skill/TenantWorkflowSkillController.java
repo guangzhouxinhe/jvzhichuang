@@ -6,7 +6,7 @@ import jakarta.validation.constraints.NotBlank;
 import java.util.List;
 import org.springframework.web.bind.annotation.*;
 
-@com.antshorttv.rbac.RequirePermission("MENU:AI_MANAGEMENT")
+// Read access is active membership; mutations enforce OWNER/ADMIN in the service.
 @RestController
 @RequestMapping("/api/tenants/{tenantId}/workflow-skills")
 public class TenantWorkflowSkillController {
@@ -19,6 +19,11 @@ public class TenantWorkflowSkillController {
         @RequestParam(required = false) String query, @RequestParam(required = false) String agentCode,
         @RequestParam(required = false) String scope) {
         return ApiResponse.success(service.list(tenantId, query, agentCode, scope));
+    }
+
+    @GetMapping("/templates")
+    public ApiResponse<List<AssetExtractionSkillService.Option>> templates(@PathVariable Long tenantId) {
+        return ApiResponse.success(service.templateOptions(tenantId));
     }
 
     @GetMapping("/{code}")

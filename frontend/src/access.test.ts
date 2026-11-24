@@ -77,13 +77,13 @@ describe('access', () => {
       platformPermissions: ['PLATFORM_AI_CONCURRENCY_VIEW', 'PLATFORM_AI_CONCURRENCY_EDIT'],
     }).canEditPlatformAiConcurrency).toBe(false);
   });
-  it('uses the management menu for tenant Skills without granting platform access', () => {
+  it('keeps ordinary members read-only even with management menu permission', () => {
     const state = {
       currentUser: { userid: '1' },
       selectedTenant: { membership: { status: 'ACTIVE', memberType: 'MEMBER' }, roles: ['MEMBER'] },
       tenantPermissions: ['MENU:AI_MANAGEMENT'],
     };
-    expect(access(state).canManageTenantWorkflowSkills).toBe(true);
+    expect(access(state).canManageTenantWorkflowSkills).toBe(false);
     expect(access(state).canViewTenantWorkflowSkills).toBe(true);
     expect(access(state).canEditWorkflowSkills).toBe(false);
     expect(access({ ...state, tenantPermissions: [] }).canManageTenantWorkflowSkills).toBe(false);

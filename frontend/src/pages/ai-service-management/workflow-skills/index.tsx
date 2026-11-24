@@ -52,7 +52,7 @@ const builtinAgentNames = new Map([
   ['script-review', '剧本审核'],
 ]);
 
-const tenantSkillCode = 'short-drama-storyboard-production';
+import TenantSkillTemplatePicker from './TenantSkillTemplatePicker';
 
 const starter = `---
 name: my-skill
@@ -221,7 +221,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
     }
   };
 
-  const createTenantSkill = async () => {
+  const createTenantSkill = async (tenantSkillCode: string) => {
     if (tenantId === undefined || templateLoading) return;
     const currentRequest = ++templateRequestId.current;
     setTemplateLoading(true);
@@ -503,7 +503,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
                 options={[...agentNames]
                   .filter(
                     ([code]) =>
-                      !tenantMode || code === 'short-drama-storyboard',
+                      !tenantMode || ['short-drama-storyboard', 'short-drama-asset-recognition'].includes(code),
                   )
                   .map(([value, name]) => ({
                     value,
@@ -549,18 +549,13 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
                 </Button>
               )}
               {editable && tenantMode && (
-                <Button
-                  type="primary"
-                  aria-label="新增团队 Skill"
-                  icon={<PlusOutlined />}
+                <TenantSkillTemplatePicker
+                  key={tenantId}
+                  tenantId={tenantId}
+                  existingCodes={skills.map((skill) => skill.code)}
                   loading={templateLoading}
-                  onClick={createTenantSkill}
-                  disabled={skills.some(
-                    (skill) => skill.code === tenantSkillCode,
-                  )}
-                >
-                  新增团队 Skill
-                </Button>
+                  onCreate={createTenantSkill}
+                />
               )}
             </Space>
           </div>

@@ -14,10 +14,18 @@ public class AssetExtractionSkillService {
     public static final String LIVE_ACTION = "short-drama-asset-recognition-live-action";
     private final FileSkillRepository skills;
     private final ProjectMapper projects;
+    private final TenantWorkflowSkillRepository tenantSkills;
 
     public AssetExtractionSkillService(FileSkillRepository skills, ProjectMapper projects) {
+        this(skills, projects, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public AssetExtractionSkillService(FileSkillRepository skills, ProjectMapper projects,
+        TenantWorkflowSkillRepository tenantSkills) {
         this.skills = skills;
         this.projects = projects;
+        this.tenantSkills = tenantSkills;
     }
 
     public record Option(String code, String name, String description, String revision, String promptContract) {}
@@ -65,6 +73,10 @@ public class AssetExtractionSkillService {
 
     public String fingerprint(Long tenant, Long project) {
         String code = projectCode(tenant, project);
-        return code + ":" + skills.get(code).revision() + ":" + skills.get("short-drama-analysis-foundation").revision();
+        String system = code + ":" + skills.get(code).revision() + ":" + skills.get("short-drama-analysis-foundation").revision();
+        // A changed team instruction must not reuse a task created with the previous revision.
+        if (tenantSkills == null || tenant == null) return system;
+        return tenantSkills.find(tenant, code)
+            .map(team -> system + ":tenant:" + tenant + ":" + team.revision()).orElse(system);
     }
 }

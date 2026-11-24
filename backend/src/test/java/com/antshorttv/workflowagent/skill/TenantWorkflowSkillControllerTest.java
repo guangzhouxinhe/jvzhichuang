@@ -28,7 +28,7 @@ import org.springframework.test.web.servlet.MvcResult;
 class TenantWorkflowSkillControllerTest extends RegistrationTestSupport {
     @org.springframework.test.context.DynamicPropertySource
     static void isolatedSkills(org.springframework.test.context.DynamicPropertyRegistry registry) throws Exception {
-        Path root = Files.createTempDirectory("tenant-storyboard-skills-");
+        Path root = Files.createTempDirectory("tenant-storyboard-skills-").toRealPath();
         Path source = Path.of("skills");
         try (var paths = Files.walk(source)) {
             for (Path path : paths.toList()) {
@@ -126,7 +126,7 @@ class TenantWorkflowSkillControllerTest extends RegistrationTestSupport {
     }
 
     @Test
-    void ordinaryAndForeignMembersCannotReadOrMutateButActiveAdminCan() throws Exception {
+    void ordinaryMembersCanReadButOnlyActiveAdminsCanMutateAndForeignMembersAreDenied() throws Exception {
         Actor owner = actor(null), member = actor(null);
         mvc.perform(get(path(owner)).with(SessionTestSupport.authenticated(member.credential())))
             .andExpect(status().isForbidden());
@@ -144,7 +144,7 @@ class TenantWorkflowSkillControllerTest extends RegistrationTestSupport {
                 .with(SessionTestSupport.authenticated(member.credential())))
             .andExpect(status().isForbidden());
         mvc.perform(get(path(inTeam)).with(SessionTestSupport.authenticated(member.credential())))
-            .andExpect(status().isForbidden());
+            .andExpect(status().isOk());
         mvc.perform(put(path(inTeam) + "/" + PLANNING).with(SessionTestSupport.authenticated(member.credential()))
                 .contentType(MediaType.APPLICATION_JSON).content(payload("denied", skills.detail(PLANNING).revision())))
             .andExpect(status().isForbidden());
@@ -167,7 +167,7 @@ class TenantWorkflowSkillControllerTest extends RegistrationTestSupport {
                 .contentType(MediaType.APPLICATION_JSON).content(payload("denied", teamRevision)))
             .andExpect(status().isForbidden());
         mvc.perform(get(path(inTeam) + "/" + PLANNING).with(SessionTestSupport.authenticated(member.credential())))
-            .andExpect(status().isForbidden());
+            .andExpect(status().isOk());
         jdbc.update("update tenant_member set status='REMOVED' where id=?", memberId);
         mvc.perform(get(path(inTeam) + "/" + PLANNING + "/template")
                 .with(SessionTestSupport.authenticated(member.credential())))
@@ -236,6 +236,43 @@ class TenantWorkflowSkillControllerTest extends RegistrationTestSupport {
         jdbc.update("update tenant set status='DISABLED' where id=?", owner.tenantId());
         mvc.perform(get(path(owner)).with(SessionTestSupport.authenticated(owner.credential())))
             .andExpect(status().is4xxClientError());
+    }
+
+    @Test
+    void assetSchemeUsesTeamCopyWithoutChangingSystemContractOrOtherTeams() throws Exception {
+        Actor owner = actor(null), other = actor(null);
+        String code = AssetExtractionSkillService.LIVE_ACTION;
+        String system = skills.detail(code).content();
+        mvc.perform(get(path(owner) + "/templates").with(SessionTestSupport.authenticated(owner.credential())))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data[?(@.code == '" + code + "')].code").isNotEmpty());
+        String body = json.writeValueAsString(Map.of("content", system + "\n团队专属资产识别规则\n",
+            "expectedRevision", "NEW"));
+        String response = mvc.perform(put(path(owner) + "/" + code)
+                .with(SessionTestSupport.authenticated(owner.credential()))
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String revision = json.readTree(response).path("data").path("revision").asText();
+        assertThat(skills.detail(code).content()).isEqualTo(system);
+        assertThat(skills.findTenantOverride(AssetExtractionSkillService.AGENT, owner.tenantId(), code)
+            .content()).contains("团队专属资产识别规则");
+        assertThat(skills.findTenantOverride(AssetExtractionSkillService.AGENT, other.tenantId(), code)).isNull();
+        assertThat(skills.findTenantOverride("short-drama-storyboard", owner.tenantId(), code)).isNull();
+        mvc.perform(get(path(owner)).param("agentCode", AssetExtractionSkillService.AGENT)
+                .with(SessionTestSupport.authenticated(owner.credential())))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.length()", is(1)));
+        mvc.perform(put(path(owner) + "/" + code).with(SessionTestSupport.authenticated(owner.credential()))
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isConflict());
+        mvc.perform(put(path(owner) + "/" + code).with(SessionTestSupport.authenticated(owner.credential()))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of(
+                    "content", system.replace("prompt-contract: complete", "prompt-contract: legacy"),
+                    "expectedRevision", revision))))
+            .andExpect(status().isBadRequest());
+        mvc.perform(delete(path(owner) + "/" + code).with(SessionTestSupport.authenticated(owner.credential()))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("expectedRevision", revision))))
+            .andExpect(status().isOk());
+        assertThat(skills.findTenantOverride(AssetExtractionSkillService.AGENT, owner.tenantId(), code)).isNull();
     }
 
     private String save(Actor actor, String code, String body, String revision) throws Exception {

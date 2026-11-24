@@ -19,7 +19,7 @@ class AssetExtractionSkillServiceTest {
     AssetExtractionSkillService service;
 
     @BeforeEach void setup() throws Exception {
-        files = new FileSkillRepository(root, 1048576, new SkillDocumentParser());
+        files = new FileSkillRepository(root.toRealPath(), 1048576, new SkillDocumentParser());
         for (String code : List.of(AssetExtractionSkillService.DEFAULT, AssetExtractionSkillService.LIVE_ACTION, "short-drama-analysis-foundation"))
             files.create(code, Files.readString(Path.of("skills", code, "SKILL.md")));
         service = new AssetExtractionSkillService(files, projects);

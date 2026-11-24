@@ -25,7 +25,9 @@ public class WorkflowSkillService {
     }
 
     public WorkflowSkillView findTenantOverride(String agentCode, Long tenantId, String code) {
-        if (tenantSkills == null || tenantId == null || !TenantStoryboardSkillPolicy.canOverride(agentCode, code)) {
+        // Asset overrides are allowed only for a system-declared extraction scheme.
+        if (tenantSkills == null || tenantId == null || !(TenantStoryboardSkillPolicy.canOverride(agentCode, code)
+            || TenantAssetExtractionSkillPolicy.canOverride(agentCode, repository.get(code)))) {
             return null;
         }
         return tenantSkills.find(tenantId, code).orElse(null);

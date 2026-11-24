@@ -37,7 +37,8 @@ public class TenantWorkflowSkillService {
 
     private TenantContext requireManager(Long tenantId) {
         TenantContext context = contexts.requireActiveMember(tenantId);
-        if (!permissions.hasPermission(context, "MENU:AI_MANAGEMENT")) {
+        // Menu grants alone must not allow ordinary members to change shared team instructions.
+        if (!"OWNER".equals(context.memberType()) && !permissions.roleCodes(context).contains("ADMIN")) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问团队 Skill 管理。");
         }
         return context;
@@ -55,6 +56,18 @@ public class TenantWorkflowSkillService {
             new BusinessException(ErrorCode.WORKFLOW_SKILL_NOT_FOUND, "当前团队尚未创建此 Skill。"));
     }
 
+    /** Return template metadata only; full system content stays behind the manager-only template endpoint. */
+    public List<AssetExtractionSkillService.Option> templateOptions(Long tenantId) {
+        requireManager(tenantId);
+        return systemSkills.list(null).stream()
+            .map(view -> parser.parse(view.code(), view.content()))
+            .filter(document -> TenantStoryboardSkillPolicy.EDITABLE_CODES.contains(document.code())
+                || AssetExtractionSkillService.selectable(document))
+            .map(document -> new AssetExtractionSkillService.Option(document.code(), document.name(),
+                document.description(), document.revision(), document.promptContract()))
+            .toList();
+    }
+
     public WorkflowSkillView template(Long tenantId, String code) {
         requireManager(tenantId);
         requireEditable(code);
@@ -69,6 +82,10 @@ public class TenantWorkflowSkillService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "SKILL.md 超出允许的文件大小。");
         }
         SkillDocument document = parser.parse(code, content);
+        SkillDocument system = parser.parse(code, systemSkills.detail(code).content());
+        if (AssetExtractionSkillService.selectable(system)) {
+            TenantAssetExtractionSkillPolicy.validateContract(system, document);
+        }
         if (document.name().length() > 200 || document.description().length() > 2000) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Skill 名称最多 200 字，描述最多 2000 字。");
         }
@@ -96,8 +113,10 @@ public class TenantWorkflowSkillService {
     }
 
     private void requireEditable(String code) {
-        if (!TenantStoryboardSkillPolicy.EDITABLE_CODES.contains(code)) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "团队仅支持原分镜和分镜技能2.0。");
+        if (!TenantStoryboardSkillPolicy.EDITABLE_CODES.contains(code)
+            && systemSkills.list(null).stream().noneMatch(view -> view.code().equals(code)
+                && AssetExtractionSkillService.selectable(parser.parse(code, view.content())))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "团队仅支持分镜与资产解析方案定制。");
         }
     }
 

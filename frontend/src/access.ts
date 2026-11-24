@@ -40,8 +40,12 @@ export default function access(
     canManageOperationsAlerts: hasOperationsPermission('PLATFORM_OPERATIONS_ALERT_MANAGE'),
     canEditOperationsSettings: hasOperationsPermission('PLATFORM_OPERATIONS_SETTINGS_EDIT'),
     canAdmin: currentUser && currentUser.access === 'admin',
-    canManageTenantWorkflowSkills: hasMenu('AI_MANAGEMENT'),
-    canViewTenantWorkflowSkills: hasMenu('AI_MANAGEMENT'),
+    // Shared team instructions are writable only by owners and active administrators.
+    canManageTenantWorkflowSkills:
+      hasActiveTenant &&
+      (initialState?.selectedTenant?.membership?.memberType === 'OWNER' ||
+        initialState?.selectedTenant?.roles?.includes('ADMIN') === true),
+    canViewTenantWorkflowSkills: hasActiveTenant,
     canManageRoles: currentUser && hasMenu('TEAM_MANAGEMENT'),
     canUseProjectCenter: hasMenu('PROJECTS'),
     canUseShortDramaCreation: hasMenu('SHORT_DRAMA_CREATION'),
@@ -73,7 +77,7 @@ export default function access(
     canViewAiManagement:
       hasOperationsPermission('PLATFORM_OPERATIONS_VIEW') ||
       currentUser &&
-      (hasMenu('AI_MANAGEMENT') ||
+      (hasActiveTenant ||
         platformPermissions.includes('PLATFORM_AI_PROVIDER_VIEW') ||
         platformPermissions.includes('PLATFORM_AI_MODEL_VIEW') ||
         platformPermissions.includes('PLATFORM_AI_ACCOUNTING_VIEW') ||

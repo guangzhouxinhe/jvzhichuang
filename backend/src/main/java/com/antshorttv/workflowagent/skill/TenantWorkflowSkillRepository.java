@@ -35,7 +35,12 @@ public class TenantWorkflowSkillRepository {
             """ + condition + " order by skill.tenant_id, skill.skill_code", (rs, row) ->
                 new WorkflowSkillView(rs.getString("skill_code"), rs.getString("name"),
                     rs.getString("description"), rs.getString("content"), rs.getString("revision"),
-                    List.of(StoryboardAgentBootstrap.AGENT_CODE), "TENANT", rs.getLong("tenant_id"),
+                    // Saved team documents retain the system purpose metadata for catalog ownership.
+                    List.of(!TenantStoryboardSkillPolicy.EDITABLE_CODES.contains(rs.getString("skill_code"))
+                        && AssetExtractionSkillService.selectable(new SkillDocumentParser().parse(
+                        rs.getString("skill_code"), rs.getString("content")))
+                        ? AssetExtractionSkillService.AGENT : StoryboardAgentBootstrap.AGENT_CODE),
+                    "TENANT", rs.getLong("tenant_id"),
                     rs.getString("tenant_name"), true), args);
     }
 

@@ -1941,6 +1941,29 @@ class WorkflowAgentRunnerTest {
     }
 
     @Test
+    void freezesAssetTeamInstructionsWithoutLeakingAcrossTeamsOrChangingAnExistingPlan() {
+        String agentCode = "short-drama-asset-recognition";
+        String code = "short-drama-asset-recognition-framework";
+        var configured = new WorkflowAgentRecord(7L, agentCode, "资产解析", "", "执行", 8L,
+            new BigDecimal("0.2"), 8192, 14, "ENABLED", 0L, 9L, 9L,
+            LocalDateTime.now(), LocalDateTime.now(), List.of(code), List.of("save_script_assets"));
+        when(agents.loadForRun(agentCode)).thenReturn(configured);
+        when(skills.detail(code)).thenReturn(new WorkflowSkillView(code, "系统", "", "system", "s1", List.of()));
+        when(skills.findTenantOverride(agentCode, 7L, code)).thenReturn(
+            new WorkflowSkillView(code, "团队", "", "team-v1", "t1", List.of(), "TENANT", 7L, "甲", true));
+        var frozen = runner.freezeFormal(agentCode, 7L);
+        assertThat(frozen.skillSnapshots()).extracting(WorkflowAgentSkillSnapshot::content).containsExactly("system", "team-v1");
+        assertThat(frozen.skillSnapshots()).extracting(WorkflowAgentSkillSnapshot::scope).containsExactly("SYSTEM", "TENANT");
+        when(skills.findTenantOverride(agentCode, 7L, code)).thenReturn(null);
+        assertThat(frozen.skillSnapshots().get(1).content()).isEqualTo("team-v1");
+        assertThat(runner.freezeFormal(agentCode, 8L).skillSnapshots()).hasSize(1);
+        assertThatThrownBy(() -> runner.runFormal(frozen,
+            new WorkflowAgentRunInput(agentCode, "执行", 8L, 25L, 91L, null, 9L)))
+            .isInstanceOf(BusinessException.class).hasMessageContaining("不属于当前团队");
+        verify(invocation, never()).invokeText(any());
+    }
+
+    @Test
     void freezesTenantStoryboardSkillsWithSourceAndRejectsCrossTenantPlan() {
         String code = "short-drama-storyboard-production";
         WorkflowAgentRecord storyboard = new WorkflowAgentRecord(7L, "short-drama-storyboard", "分镜规划", "", "执行", 8L,
