@@ -102,14 +102,14 @@ public class CloudInfiniteProcessingService {
         if (!blank(result.eTag()) && !eTag.equals(result.eTag())) {
             throw new IllegalStateException("万象回调 ETag 与派生对象不匹配。");
         }
-        if (!properties.getStorageClass().equals(metadata.getStorageClass())) {
+        if (!properties.getStorageClass().equals(storageClass(metadata))) {
             CopyObjectRequest copy = new CopyObjectRequest(properties.getBucket(), key, properties.getBucket(), key);
             copy.setMatchingETagConstraints(List.of(eTag));
             copy.setStorageClass(StorageClass.fromValue(properties.getStorageClass()));
             cos.copyObject(copy);
             metadata = cos.getObjectMetadata(properties.getBucket(), key);
             verifyMetadata(metadata, result.size(), mimeType);
-            if (!eTag.equals(metadata.getETag()) || !properties.getStorageClass().equals(metadata.getStorageClass())) {
+            if (!eTag.equals(metadata.getETag()) || !properties.getStorageClass().equals(storageClass(metadata))) {
                 throw new IllegalStateException("万象派生对象存储类型或内容校验失败。");
             }
         }
@@ -120,6 +120,11 @@ public class CloudInfiniteProcessingService {
             detail.code(), detail.message(), detail.jobId(), detail.state(), detail.input(),
             new TencentCiOperation(operation.output(), operation.userData(), List.of(new TencentCiPicProcessResult(verified)))
         )));
+    }
+
+    private String storageClass(ObjectMetadata metadata) {
+        // COS omits this header for STANDARD objects, including CI-derived images.
+        return blank(metadata.getStorageClass()) ? "STANDARD" : metadata.getStorageClass();
     }
 
     private void verifyMetadata(ObjectMetadata metadata, long size, String mimeType) {
