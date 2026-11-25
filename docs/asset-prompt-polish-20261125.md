@@ -37,3 +37,15 @@
 ## 回滚
 
 对此次独立提交执行 git revert 即可回滚；没有数据库迁移或线上数据变更。
+
+## 线上发布（2026-11-25）
+
+- 用户授权部署后，重新构建后端，发布代码版本 `0a74ba4`。
+- 新发布目录：`/opt/antv/releases/20261125-0a74ba4`；`/opt/antv/current` 已切换到此目录。
+- 后端 JAR SHA256：`c87b3584277a3f947ca48264a2bfb19dae683bb5b0f3b577aa80bf70404f1aa2`；上传后校验一致。
+- 旧发布目录 `/opt/antv/releases/20261124-ee9fa8a` 完整保留；旧指针记录于 `/opt/antv/backups/prompt-polish-20261125/previous-release.txt`。
+- 切换前再次确认 ai_execution_task 的 RUNNING/PENDING/RETRY_WAIT 合计为 0，随后停服、切换链接并启动。无数据库或环境变量改动。
+- 前端保留旧哈希静态资源，支持已打开页面继续加载。
+- 服务 active，health UP；启动日志未发现 ERROR/Exception；公网首页 200，引用 `umi.db6d77c8.js`，资产 settings chunk 返回 200 且含新润色接口路径。
+- 验收入口：http://106.52.2.124/ 。未代用户调用真实付费润色或保存资产，交互由用户验收。
+- 线上回退：确认无活动任务后停止 antv，将 current 原子切回上述旧发布目录，再启动并检查 health；无需回滚数据库。
