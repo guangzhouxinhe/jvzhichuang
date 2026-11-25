@@ -18,6 +18,8 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class FreeCreationExecutionHandler extends AiExecutionHandler {
+    @org.springframework.beans.factory.annotation.Autowired
+    private AsyncImageCoordinator asyncImages;
     private FreeCreationAvatarRecoveryService avatarRecovery;
     private com.antshorttv.avatar.ArkAssetPool avatarAssets;
     @org.springframework.beans.factory.annotation.Autowired
@@ -60,11 +62,12 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
             || !context.task().tenantId.equals(creation.tenantId)) throw new IllegalStateException("自由创作执行归属不正确。");
         try {
             claims.requireActive(context.claim());
-            if(creation.createdAt.isBefore(LocalDateTime.now().minusMinutes(40))) {
+            boolean asyncImage="IMAGE".equals(creation.mediaType) && asyncImages!=null && asyncImages.handles(context.task().id,creation.modelId);
+            if(!asyncImage && creation.createdAt.isBefore(LocalDateTime.now().minusMinutes(40))) {
                 settle(context,creation,creation.providerStartedAt==null?AiSettlementOutcome.PRE_CALL_CANCELED:AiSettlementOutcome.TIMED_OUT); throw new IllegalStateException("生成超时，请稍后重新提交。");
             }
             if(creation.providerResultJson==null) {
-                if(creation.providerStartedAt!=null && creation.externalTaskId==null) {
+                if(!asyncImage && creation.providerStartedAt!=null && creation.externalTaskId==null) {
                     settle(context,creation,AiSettlementOutcome.TRANSPORT_UNKNOWN);
                     throw new IllegalStateException("上次生成请求结果待核对，已暂停自动重试，避免重复扣费。");
                 }
@@ -92,6 +95,9 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
                 }
             } catch(RuntimeException storageFailure) {
                 claims.requireActive(context.claim());
+                var async=asyncImages==null?null:asyncImages.state(context.task().id);
+                if(async!=null && async.expiresAt()!=null && Instant.now().isAfter(async.expiresAt()))
+                    throw new IllegalStateException("图片已生成，但保存超过期限，请联系管理员恢复。",storageFailure);
                 // The provider response is durable; only storage/renditions are retried, never generation.
                 throw new AiExecutionDeferredException("生成文件正在保存，请稍候。");
             }
@@ -100,7 +106,9 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
         } catch(AiExecutionDeferredException | AiExecutionClaimLostException deferred) {throw deferred;}
         catch(AiGatewayException failure) {
             claims.requireActive(context.claim());
-            creation.billingCallLogId=failure.getAiCallLogId();creation.billingAttemptId=context.claim().attemptId();save(context,creation);
+            var async=asyncImages==null?null:asyncImages.state(context.task().id);
+            creation.billingCallLogId=failure.getAiCallLogId();
+            creation.billingAttemptId=async==null?context.claim().attemptId():async.attemptId();save(context,creation);
             boolean rejected=creation.externalTaskId==null && isRejection(failure);
             settle(context,creation,rejected?AiSettlementOutcome.PROVIDER_REJECTION:AiSettlementOutcome.TRANSPORT_UNKNOWN);
             if(rejected && avatarAssets!=null)avatarAssets.releaseFreeCreation(creation.id);
@@ -120,6 +128,21 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
         var request=base(context,creation,AiCapability.IMAGE).imageRequest(new AiImageRequest(creation.prompt,
             params.path("negativePrompt").asText(null),params.path("size").asText(null),params.path("aspectRatio").asText(),
             params.path("count").asInt(),urls,params.path("quality").asText(),params.path("outputFormat").asText())).build();
+        if(asyncImages!=null && asyncImages.handles(context.task().id,creation.modelId)) {
+            beginProvider(context,creation);
+            try {
+                var state=asyncImages.advance(context,request);
+                creation.providerResultJson=json.valueToTree(Map.of("images",asyncImages.urls(state))).toString();
+            } finally {
+                // Copy durable correlation even when the coordinator yields to the scheduler.
+                var state=asyncImages.state(context.task().id);
+                if(state!=null) {
+                    creation.externalTaskId=state.taskId();creation.billingAttemptId=state.attemptId();
+                    creation.billingCallLogId=state.callLogId();save(context,creation);
+                }
+            }
+            return;
+        }
         beginProvider(context,creation);
         var response=invocations.invokeImage(request);
         claims.requireActive(context.claim());

@@ -20,7 +20,9 @@ public class AiExecutionClaimService {
           and exists (select 1 from free_creation f where f.execution_id=ai_execution_task.id
             and f.external_task_id is not null)) or (status='PENDING' and business_type='SUBTITLE_ERASE'
           and exists (select 1 from subtitle_erase_task se where se.execution_id=ai_execution_task.id
-            and se.provider_task_id is not null)))
+            and se.provider_task_id is not null)) or (status='PENDING'
+          and exists (select 1 from ai_async_image_task img where img.execution_id=ai_execution_task.id
+            and img.status in ('SUBMITTING','PROCESSING'))))
         """;
     private final AiExecutionTaskMapper taskMapper;
     private final AiExecutionAttemptMapper attemptMapper;
@@ -54,6 +56,9 @@ public class AiExecutionClaimService {
         remoteContinuation |= "SUBTITLE_ERASE".equals(candidate.businessType)
             && jdbc.queryForObject("select count(*) from subtitle_erase_task where execution_id=? and provider_task_id is not null",
                 Long.class, executionId) == 1L;
+        // Async image polling resumes existing paid work even when admission limits have changed.
+        remoteContinuation |= jdbc.queryForObject("select count(*) from ai_async_image_task where execution_id=?",
+            Long.class, executionId) == 1L;
         if (!publication && !remoteContinuation) {
             String type = candidate.taskType == null
                 ? AiExecutionTaskType.classify(candidate.capability, candidate.scene, candidate.businessType).name()

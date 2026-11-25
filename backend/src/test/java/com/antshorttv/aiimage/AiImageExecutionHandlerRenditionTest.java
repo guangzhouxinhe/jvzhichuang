@@ -46,6 +46,45 @@ import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 
 class AiImageExecutionHandlerRenditionTest {
+    @Test
+    void asyncStorageRetryKeepsResultIdentityAndOriginalBillingAttempt() {
+        Fixture fixture=new Fixture();fixture.settlementSucceeds();
+        var async=mock(com.antshorttv.ai.AsyncImageCoordinator.class);
+        var storage=mock(AsyncImageStorage.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(fixture.handler,"asyncImages",async);
+        org.springframework.test.util.ReflectionTestUtils.setField(fixture.handler,"asyncStorage",storage);
+        var snapshot=new com.antshorttv.ai.AsyncImageTaskStore.Snapshot("http://gateway","cipher",8L,7L,"OpenAI","gpt-image-2","source-123","ap-guangzhou","images/");
+        var state=new com.antshorttv.ai.AsyncImageTaskStore.State(99L,80L,"COMPLETED",snapshot,
+            "imgtask_0123456789abcdef0123456789abcdef",java.time.Instant.now().plusSeconds(600),null,"[]",900L,null);
+        when(async.handles(99L,8L)).thenReturn(true);when(async.state(99L)).thenReturn(state);
+        when(async.advance(any(),any())).thenReturn(state);when(async.urls(state)).thenReturn(List.of("https://source/image.png"));
+        var partial=fixture.result("PROCESSING");partial.setStoragePath(null);partial.setDisplayPath(null);
+        when(fixture.results.selectByTask(33L)).thenReturn(List.of(partial));
+        when(storage.store(any(),any(),anyInt(),any(),anyString(),anyString())).thenThrow(new IllegalStateException("copy failed"));
+        assertThatThrownBy(()->fixture.handler.execute(fixture.context())).isInstanceOf(AiExecutionDeferredException.class);
+        assertThatThrownBy(()->fixture.handler.execute(fixture.context())).isInstanceOf(AiExecutionDeferredException.class);
+        verify(fixture.results,never()).deleteById(anyLong());
+        verify(fixture.results,never()).insert(any(AiImageResultEntity.class));
+        verify(storage,times(2)).store(any(),org.mockito.ArgumentMatchers.eq(44L),org.mockito.ArgumentMatchers.eq(0),any(),anyString(),anyString());
+        verify(fixture.invocations,never()).invokeImage(any());
+        var usage=org.mockito.ArgumentCaptor.forClass(com.antshorttv.accounting.AiUsageCommand.class);
+        verify(fixture.accounting,org.mockito.Mockito.atLeastOnce()).recordIfAbsent(usage.capture());
+        assertThat(usage.getAllValues()).allMatch(command->command.context().attemptId().equals(80L));
+    }
+
+    @Test
+    void asyncWaitingDoesNotInvokeSyncProviderOrSettleReservation() {
+        Fixture fixture = new Fixture();
+        var async = mock(com.antshorttv.ai.AsyncImageCoordinator.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(fixture.handler,"asyncImages",async);
+        when(async.handles(99L,8L)).thenReturn(true);
+        when(async.advance(any(),any())).thenThrow(new AiExecutionDeferredException("waiting"));
+        when(fixture.results.selectByTask(33L)).thenReturn(List.of());
+        when(fixture.reservations.selectByExecutionId(99L)).thenReturn(fixture.reservation());
+        assertThatThrownBy(()->fixture.handler.execute(fixture.context())).isInstanceOf(AiExecutionDeferredException.class);
+        verify(fixture.invocations,never()).invokeImage(any());
+        verify(fixture.settlements,never()).finalizeOutcome(any(),any(),any(),any(),any(),any());
+    }
 
     @Test
     void resumesExecutionSuccessAfterAtomicDomainPublicationWithoutRepeatingSideEffects() {

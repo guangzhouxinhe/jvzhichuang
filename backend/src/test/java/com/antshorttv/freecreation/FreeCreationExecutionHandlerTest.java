@@ -18,6 +18,19 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 
 class FreeCreationExecutionHandlerTest {
+    @Test void acceptedAsyncImageDoesNotUseSynchronousProviderOrSettleWhileWaiting() {
+        var context=context();var creation=creation();creation.mediaType="IMAGE";
+        creation.externalTaskId=null;creation.providerStartedAt=null;
+        var async=mock(AsyncImageCoordinator.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(handler,"asyncImages",async);
+        when(async.handles(1L,creation.modelId)).thenReturn(true);
+        when(async.advance(any(),any())).thenThrow(new AiExecutionDeferredException("waiting"));
+        when(creations.selectById(2L)).thenReturn(creation);when(creations.update(any(),any())).thenReturn(1);
+        when(service.read(null)).thenReturn(new ObjectMapper().createObjectNode());
+        assertThatThrownBy(()->handler.execute(context)).isInstanceOf(AiExecutionDeferredException.class);
+        verify(invocation,never()).invokeImage(any());
+        verify(settlements,never()).finalizeOutcome(any(),any(),any(),any(),any(),any());
+    }
     final FreeCreationMapper creations=mock(FreeCreationMapper.class);
     final FreeCreationService service=mock(FreeCreationService.class);
     final AiInvocationService invocation=mock(AiInvocationService.class);

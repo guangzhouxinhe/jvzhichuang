@@ -49,6 +49,10 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class AiImageExecutionHandler extends AiExecutionHandler {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.ai.AsyncImageCoordinator asyncImages;
+    @org.springframework.beans.factory.annotation.Autowired
+    private AsyncImageStorage asyncStorage;
     private static final Pattern INTERNAL_RESULT_DOWNLOAD = Pattern.compile(
         "^/api/projects/(\\d+)/ai-image-results/(\\d+)/(?:download|display|thumbnail)$");
     private final AiImageTaskMapper taskMapper;
@@ -130,6 +134,10 @@ public class AiImageExecutionHandler extends AiExecutionHandler {
         if (AiImageTaskStatus.SETTLING.name().equals(task.getStatus())) {
             requireCompleteResultSet(task, existingResults);
             return settleAndAwaitRenditions(context, task, providerCompletion(context, task));
+        }
+        // Durable async work bypasses the legacy partial-result deletion and paid resubmission path.
+        if (asyncImages != null && asyncImages.handles(execution.id, execution.requestedModelId)) {
+            return executeAsync(context, task, existingResults);
         }
         if (!existingResults.isEmpty()) {
             if (!completeResultSet(task, existingResults)) {
@@ -224,6 +232,65 @@ public class AiImageExecutionHandler extends AiExecutionHandler {
         }
     }
 
+    private AiExecutionHandlerResult executeAsync(AiExecutionContext context, AiImageTaskEntity task,
+        List<AiImageResultEntity> existingResults) {
+        if (asyncImages.state(context.task().id) == null) authorizeProviderInvocation(context, task);
+        requireActiveClaim(context);
+        markDomainRunning(task);
+        try {
+            var state = asyncImages.advance(context, invocationRequest(context, task));
+            requireActiveClaim(context);
+            List<String> urls = asyncImages.urls(state);
+            task.setImageCount(urls.size());
+            task.setAiCallLogId(state.callLogId());
+            taskMapper.updateById(task);
+            var provider = new ProviderCompletion(state.attemptId(), state.callLogId(), state.snapshot().modelId());
+            recordUsageAndSettle(context, task, provider, urls.size(), false);
+            var results = new ArrayList<>(existingResults);
+            for (int index = 0; index < urls.size(); index++) {
+                requireActiveClaim(context);
+                AiImageResultEntity result;
+                if (index < results.size()) result = results.get(index);
+                else {
+                    result = new AiImageResultEntity();
+                    result.setTenantId(task.getTenantId()); result.setProjectId(task.getProjectId());
+                    result.setTaskId(task.getId()); result.setExecutionId(context.task().id);
+                    result.setTargetType(task.getTargetType()); result.setTargetId(task.getTargetId());
+                    result.setImageUrl(""); result.setThumbnailUrl(""); result.setIsSelected(false);
+                    result.setStatus(AiImageResultStatus.PROCESSING.name());
+                    result.setCreatedAt(LocalDateTime.now()); result.setUpdatedAt(result.getCreatedAt());
+                    resultMapper.insert(result); results.add(result);
+                }
+                if (result.getStoragePath() != null && result.getDisplayPath() != null) continue;
+                try {
+                    var image = asyncStorage.store(task, result.getId(), index, state.snapshot().source(), state.taskId(), urls.get(index));
+                    requireActiveClaim(context);
+                    result.setStoragePath(image.storagePath()); result.setDisplayPath(image.displayPath());
+                    result.setThumbnailPath(image.thumbnailPath()); result.setMimeType(image.mimeType());
+                    result.setWidth(image.width()); result.setHeight(image.height()); result.setFileSize(image.fileSize());
+                    result.setImageUrl("/api/projects/%d/ai-image-results/%d/display".formatted(task.getProjectId(), result.getId()));
+                    result.setThumbnailUrl("/api/projects/%d/ai-image-results/%d/thumbnail".formatted(task.getProjectId(), result.getId()));
+                    result.setUpdatedAt(LocalDateTime.now()); resultMapper.updateById(result);
+                } catch (AiExecutionClaimLostException lost) { throw lost; }
+                catch (RuntimeException storageFailure) {
+                    // Keep result identity and upstream outputs; a retry only copies/registers missing originals.
+                    if (java.time.Instant.now().isAfter(state.expiresAt())) {
+                        recordUsageAndSettle(context, task, provider, urls.size());
+                        throw new AiGatewayException(ErrorCode.AI_PROVIDER_ERROR,"图片已生成，但原图保存超过期限，请联系管理员恢复。",state.callLogId());
+                    }
+                    throw new AiExecutionDeferredException("图片已生成，正在重试保存原图和登记展示图。");
+                }
+            }
+            markDomainSettling(task, state.callLogId());
+            return settleAndAwaitRenditions(context, task, provider);
+        } catch (AiGatewayException failure) {
+            if (!markDomainFailedIfClaimActive(context, task, failure.getMessage(), failure.getAiCallLogId()))
+                throw new AiExecutionClaimLostException(context.task().id);
+            settleFailure(context, failure.getAiCallLogId());
+            throw failure;
+        }
+    }
+
     private AiInvocationRequest invocationRequest(AiExecutionContext context, AiImageTaskEntity task) {
         AiExecutionTaskEntity execution = context.task();
         String prompt = task.getStyle() == null || task.getStyle().isBlank()
@@ -251,6 +318,8 @@ public class AiImageExecutionHandler extends AiExecutionHandler {
     }
 
     private List<String> resolveReferenceImages(AiImageTaskEntity task) {
+        // References were consumed at submission; polling must survive later reference deletion/expiry.
+        if (asyncImages != null && asyncImages.state(task.getExecutionId()) != null) return List.of();
         List<String> references = new ArrayList<>();
         for (String reference : ReferenceImagesCodec.decode(task.getReferenceImages())) {
             String value = reference.trim();
@@ -269,6 +338,10 @@ public class AiImageExecutionHandler extends AiExecutionHandler {
                 || !task.getProjectId().equals(projectId) || !projectId.equals(result.getProjectId())
                 || !AiImageResultStatus.ACTIVE.name().equals(result.getStatus())) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "参考图不存在或不可用。");
+            }
+            if (asyncImages != null && asyncImages.handles(task.getExecutionId(), task.getModelId())) {
+                references.add(asyncStorage.referenceUrl(result));
+                continue;
             }
             try (InputStream stream = storageService.resource(result).getInputStream()) {
                 references.add("data:" + result.getMimeType() + ";base64," + Base64.getEncoder().encodeToString(stream.readAllBytes()));
@@ -354,7 +427,8 @@ public class AiImageExecutionHandler extends AiExecutionHandler {
         }
         AiPointReservationEntity settled = pointSettlementService.finalizeOutcome(
             reservation.id,
-            callLogId == null ? AiSettlementOutcome.PROVIDER_REJECTION : AiSettlementOutcome.TRANSPORT_UNKNOWN,
+            callLogId == null && (asyncImages == null || asyncImages.state(context.task().id) == null)
+                ? AiSettlementOutcome.PROVIDER_REJECTION : AiSettlementOutcome.TRANSPORT_UNKNOWN,
             Map.of(),
             context.claim().attemptId(),
             callLogId,
@@ -407,6 +481,9 @@ public class AiImageExecutionHandler extends AiExecutionHandler {
         AiExecutionContext context,
         AiImageTaskEntity task
     ) {
+        var async = asyncImages == null ? null : asyncImages.state(context.task().id);
+        if (async != null && "COMPLETED".equals(async.status()))
+            return new ProviderCompletion(async.attemptId(), async.callLogId(), async.snapshot().modelId());
         return attemptMapper.selectByExecutionId(context.task().id).stream()
             .filter(attempt -> attempt.aiCallLogId != null)
             .filter(attempt -> task.getAiCallLogId() == null

@@ -22,6 +22,10 @@ import org.springframework.stereotype.Service;
 /** Accepts verified uploads, visible free creation media, or authorized project images. */
 @Service
 public class FreeCreationMediaService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.ai.AsyncImageCoordinator asyncImages;
+    @org.springframework.beans.factory.annotation.Autowired
+    private AsyncImageCopyService asyncCopies;
     private static final org.slf4j.Logger LOG=org.slf4j.LoggerFactory.getLogger(FreeCreationMediaService.class);
     private final FreeCreationMediaMapper media;
     private final FreeCreationMapper creations;
@@ -180,6 +184,27 @@ public class FreeCreationMediaService {
     public FreeCreationMediaEntity store(FreeCreationEntity creation,int index,String url,BigDecimal duration,AiExecutionContext context) {
         var prior=media.selectOne(new QueryWrapper<FreeCreationMediaEntity>().eq("creation_id",creation.id).eq("role","OUTPUT").eq("position",index));
         if(prior!=null) { completeRenditions(creation,prior,context); return prior; }
+        var async=asyncImages==null?null:asyncImages.state(creation.executionId);
+        if("IMAGE".equals(creation.mediaType) && async!=null) {
+            // Reuse immutable upstream outputs; storage failures must not regenerate a paid image.
+            String sourceKey=async.snapshot().source().key(url,async.taskId(),index);
+            String extension=sourceKey.substring(sourceKey.lastIndexOf('.')+1);
+            String key=keys.tenantOriginal(creation.tenantId,"free-creations",creation.id,"output-"+index,creation.createdAt.toLocalDate(),extension);
+            StoredObject copied=asyncCopies.copy(async.snapshot().source(),url,async.taskId(),index,key);
+            var item=new FreeCreationMediaEntity();item.tenantId=creation.tenantId;item.creationId=creation.id;
+            item.role="OUTPUT";item.position=index;item.kind="IMAGE";item.objectKey=key;
+            item.mimeType=copied.contentType();item.format=extension;item.fileSize=copied.size();
+            item.fileName="free-creation-"+creation.id+"-"+(index+1)+"."+extension;item.createdAt=LocalDateTime.now();
+            try(var stream=storage.resource(key).getInputStream();var input=ImageIO.createImageInputStream(stream)) {
+                var readers=ImageIO.getImageReaders(input);
+                if(!readers.hasNext()) throw invalid("复制后的图片无法解码。");
+                var reader=readers.next();
+                try {reader.setInput(input);item.width=reader.getWidth(0);item.height=reader.getHeight(0);}
+                finally {reader.dispose();}
+            } catch(IOException failure) {throw new IllegalStateException("复制后的图片读取失败。",failure);}
+            owned(context,()->media.insert(item));
+            completeRenditions(creation,item,context);return item;
+        }
         Path file=null;
         try {
             boolean image="IMAGE".equals(creation.mediaType);
