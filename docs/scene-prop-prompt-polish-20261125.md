@@ -16,3 +16,11 @@ D: 无。后端、数据库、CLAUDE.md、CODE_OF_CONDUCT.md 无改动；未包�
 尚未部署、未调用真实模型；回滚此独立提交即可恢复原前端行为。
 
 生产构建通过：umi.263264fd.js，settings.1fa34ba3.async.js。
+
+## 部署记录
+
+用户授权后已发布前端 eb072e5 至 /opt/antv/releases/20261125-eb072e5-frontend，当前 frontend/dist 链接指向此目录。
+旧前端保留在 /opt/antv/releases/20261125-0a74ba4/frontend/dist-before-eb072e5；新目录保留旧哈希资源。回退时将 dist 链接切回该旧目录。
+上传包 SHA256 cec2763bce7460a9bdb6573dd8f420ba7c70a2c4f36f6f9f7aa420ea56f82fae，本地和服务器一致。
+公网首页 200 且引用 umi.263264fd.js，新 settings chunk 200 且含润色接口；后端 health UP，无重启、无数据库改动。异步生图未完成代码未包含在此次发布中。
+未代用户执行付费润色或保存资产，实际交互留待用户验收。
