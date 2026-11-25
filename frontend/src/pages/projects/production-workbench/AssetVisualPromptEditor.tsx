@@ -2,6 +2,7 @@ import { App, Button, Input } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { updateVisualVariant, type VisualVariant } from './service';
 import styles from './AssetVisualPromptEditor.module.css';
+import AssetPromptPolish from './AssetPromptPolish';
 
 export default function AssetVisualPromptEditor({
   projectId,
@@ -77,6 +78,9 @@ export default function AssetVisualPromptEditor({
         value={prompt} placeholder="暂无提示词"
         onChange={(event) => setDraft(event.target.value)}
         className={`${styles.prompt} ${editing ? styles.editing : ''}`} />
+      {/* AI only changes the draft; the existing manual save remains authoritative. */}
+      {editing && <AssetPromptPolish projectId={projectId} prompt={prompt}
+        disabled={Boolean(lockReason) || isSaving} onPolished={setDraft} />}
     </section>
   );
 }

@@ -1,6 +1,6 @@
 .editor {
   display: flex;
-  flex: 0 1 clamp(152px, 40%, 280px);
+  flex: 0 0 auto;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
@@ -40,11 +40,12 @@
 
 .prompt {
   display: block;
-  flex: 1;
-  height: 100%;
-  min-height: 0;
+  /* Keep flex layout from compressing the user's manually resized editor. */
+  flex: none;
+  height: 240px;
+  min-height: 120px;
   padding: 10px 12px;
-  resize: none;
+  resize: vertical;
   font-size: 13px;
   line-height: 1.7;
 }
@@ -56,5 +57,5 @@
 }
 
 .prompt.editing {
-  height: 100%;
+  min-height: 120px;
 }
