@@ -20,11 +20,24 @@ public record AsyncImageSource(String bucket, String region, String prefix) {
         String host = bucket + ".cos." + region + ".myqcloud.com";
         String expected = "/" + prefix + taskId + "-" + index + ".";
         if (!"https".equals(uri.getScheme()) || !host.equals(uri.getHost()) || uri.getPort() != -1
-            || uri.getRawUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null
+            || uri.getRawUserInfo() != null || !signatureQuery(uri.getRawQuery()) || uri.getRawFragment() != null
             || uri.getRawPath() == null || !uri.getRawPath().startsWith(expected)
             || !Set.of("png", "jpeg", "jpg", "webp").contains(uri.getRawPath().substring(expected.length()))) {
             throw new IllegalArgumentException("异步图片地址不属于配置的源桶与任务。");
         }
         return uri.getRawPath().substring(1);
+    }
+
+    private boolean signatureQuery(String query) {
+        if (query == null) return true;
+        // Gateway presigning is irrelevant to CopyObject: accept only known signature fields, never forward them.
+        Set<String> allowed=Set.of("X-Amz-Algorithm","X-Amz-Checksum-Mode","X-Amz-Credential","X-Amz-Date",
+            "X-Amz-Expires","X-Amz-SignedHeaders","X-Amz-Signature","X-Amz-Security-Token","x-id");
+        var seen=new java.util.HashSet<String>();
+        for(String part:query.split("&",-1)) {
+            int separator=part.indexOf('=');
+            if(separator<=0 || !allowed.contains(part.substring(0,separator)) || !seen.add(part.substring(0,separator))) return false;
+        }
+        return seen.contains("X-Amz-Signature");
     }
 }

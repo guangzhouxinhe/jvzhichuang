@@ -98,9 +98,14 @@ public class AsyncImageCoordinator {
             }
             if("failed".equals(poll.result().status())) throw failure(
                 com.antshorttv.storage.SensitiveValueRedactor.redact(poll.result().error()),state.callLogId());
-            for(int i=0;i<poll.result().urls().size();i++)
-                state.snapshot().source().key(poll.result().urls().get(i),state.taskId(),i);
-            store.complete(state.executionId(),json.writeValueAsString(poll.result().urls()));
+            var canonicalUrls=new java.util.ArrayList<String>();
+            for(int i=0;i<poll.result().urls().size();i++) {
+                var source=state.snapshot().source();
+                String key=source.key(poll.result().urls().get(i),state.taskId(),i);
+                canonicalUrls.add("https://"+source.bucket()+".cos."+source.region()+".myqcloud.com/"+key);
+            }
+            // Persist object identity only; signed query strings expire and may contain credentials.
+            store.complete(state.executionId(),json.writeValueAsString(canonicalUrls));
             store.correlate(state.executionId());
             return store.find(state.executionId());
         } catch(AiExecutionDeferredException deferred) { throw deferred; }

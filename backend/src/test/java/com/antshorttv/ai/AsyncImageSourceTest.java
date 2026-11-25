@@ -4,6 +4,12 @@ import static org.assertj.core.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 
 class AsyncImageSourceTest {
+    @Test void signedResultUsesOnlyVerifiedObjectPath() {
+        String task="imgtask_0123456789abcdef0123456789abcdef";
+        var trusted=new AsyncImageSource("source-1234567890","ap-guangzhou","images/");
+        String url="https://source-1234567890.cos.ap-guangzhou.myqcloud.com/images/"+task+"-0.png?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=test&x-id=GetObject";
+        assertThat(trusted.key(url,task,0)).isEqualTo("images/"+task+"-0.png");
+    }
     final String id = "imgtask_0123456789abcdef0123456789abcdef";
     final String host = "source-1234567890.cos.ap-guangzhou.myqcloud.com";
     final AsyncImageSource source = new AsyncImageSource("source-1234567890", "ap-guangzhou", "images/");
