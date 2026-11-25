@@ -7,6 +7,7 @@ import AssetPromptPolish from './AssetPromptPolish';
 export default function AssetVisualPromptEditor({
   projectId,
   assetName,
+  assetLabel = '角色',
   primaryVariant,
   fallbackPrompt,
   blockedReason,
@@ -14,6 +15,7 @@ export default function AssetVisualPromptEditor({
 }: {
   projectId: number;
   assetName: string;
+  assetLabel?: string;
   primaryVariant?: VisualVariant;
   fallbackPrompt: string;
   blockedReason?: string;
@@ -57,7 +59,7 @@ export default function AssetVisualPromptEditor({
   };
 
   return (
-    <section className={styles.editor} aria-label="角色提示词">
+    <section className={styles.editor} aria-label={`${assetLabel}提示词`}>
       <div className={styles.header}>
         <span className={styles.label}>主要形态提示词</span>
         <div className={styles.actions}>

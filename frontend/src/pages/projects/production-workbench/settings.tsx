@@ -1156,6 +1156,7 @@ const ProductionWorkbenchSettings = () => {
   };
 
   const applySavedCharacterPrompt = (saved: VisualVariant) => {
+    // Asset IDs overlap across categories; only patch the saved variant's category.
     const patchCharacter = <T extends AssetRecord>(item: T): T => {
       if (item.id !== saved.assetId) return item;
       const patchVariant = (variant: VisualVariant | null | undefined) =>
@@ -1173,9 +1174,11 @@ const ProductionWorkbenchSettings = () => {
     };
     setWorkspace((current) => current.projectId === projectId ? {
       ...current,
-      characters: current.characters.map(patchCharacter),
+      characters: saved.assetType === 'CHARACTER' ? current.characters.map(patchCharacter) : current.characters,
+      scenes: saved.assetType === 'SCENE' ? current.scenes.map(patchCharacter) : current.scenes,
+      props: saved.assetType === 'PROP' ? current.props.map(patchCharacter) : current.props,
     } : current);
-    setVisualAsset((current) => current?.type === 'CHARACTER' ? {
+    setVisualAsset((current) => current?.type === saved.assetType ? {
       ...current, item: patchCharacter(current.item),
     } : current);
   };
@@ -2204,17 +2207,16 @@ const ProductionWorkbenchSettings = () => {
                         </div>
                       </div>
                       <div role="tabpanel" id="asset-prompt-panel" aria-labelledby="asset-prompt-tab" hidden={detailTab !== 'prompt'} className={styles.detailPrompt}>
-                      {visualAsset.type === 'CHARACTER' ? (
                         <AssetVisualPromptEditor
-                          key={`${projectId}-${visualAsset.item.id}-${primaryVariant?.id}`}
+                          key={`${projectId}-${visualAsset.type}-${visualAsset.item.id}-${primaryVariant?.id}`}
                           projectId={projectId}
+                          assetLabel={visualAsset.type === 'CHARACTER' ? '角色' : visualAsset.type === 'SCENE' ? '场景' : '道具'}
                           assetName={visualAsset.item.name}
                           primaryVariant={primaryVariant}
                           fallbackPrompt={visualAsset.item.prompt}
                           blockedReason={visualEditBlockReason}
                           onSaved={applySavedCharacterPrompt}
                         />
-                      ) : <p className={styles.assetDescription}>{selectedVariant?.prompt || visualAsset.item.prompt || '暂无提示词'}</p>}
                       </div>
                       </div>
                       {selectedEditBlockReason ? (

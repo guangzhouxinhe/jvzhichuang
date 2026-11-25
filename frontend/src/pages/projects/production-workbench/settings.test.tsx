@@ -1403,6 +1403,29 @@ describe('ProductionWorkbenchSettings', () => {
     expect(mocks.createAiImageTask).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['SCENE', '场景', '地下停车场', 2],
+    ['PROP', '道具', '灰色轿车后备箱', 3],
+  ] as const)('edits and offers AI polishing for %s without changing character prompts', async (type, label, name, assetId) => {
+    const variant = { ...workspace.characters[0].visual.variants[0], id: 51, assetType: type, assetId, prompt: '原始资产提示词' };
+    mocks.queryAssetVisualWorkspace.mockResolvedValue({ data: {
+      ...workspace.characters[0].visual, variants: [variant], primaryVariant: variant, selectedVariant: variant,
+    } });
+    render(<ProductionWorkbenchSettings />);
+    await screen.findByRole('button', { name: '查看斌斌视觉形象' });
+    fireEvent.click(screen.getByRole('tab', { name: new RegExp(label) }));
+    fireEvent.click(await screen.findByRole('button', { name: `查看${name}视觉形象` }));
+    fireEvent.click(await screen.findByRole('tab', { name: '原始提示词' }));
+    fireEvent.click(screen.getByRole('button', { name: '编辑主要形态提示词' }));
+    expect(screen.getByRole('textbox', { name: '修改意见' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'AI 润色' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(`${name}主要形态提示词`), { target: { value: '新的资产提示词' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(screen.getByLabelText(`${name}主要形态提示词`)).toHaveAttribute('readonly'));
+    expect(screen.getByLabelText(`${name}主要形态提示词`)).toHaveValue('新的资产提示词');
+    expect(mocks.updateVisualVariant).toHaveBeenCalledWith(1, 51, expect.objectContaining({ prompt: '新的资产提示词' }));
+  });
+
   it('ignores a late prompt save after closing the gallery', async () => {
     let finishSave!: (value: { data: object }) => void;
     mocks.updateVisualVariant.mockReturnValueOnce(new Promise((resolve) => { finishSave = resolve; }));
