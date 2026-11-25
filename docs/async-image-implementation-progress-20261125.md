@@ -62,3 +62,6 @@ HEAD 未通过，未发起 CopyObject，未写目标验收对象。需核查源�
 - 串行 Maven package 成功，55 项相关测试通过（包含真实 H2 迁移、重建协调器恢复、一条调用日志、并发占用、存储重试）；frontend lint 0错误/14警告/4提示，antd 0错误/9既有用法警告。
 - 构建 SHA256 c097ee5db637aa7186bf02c38f08ae29eb13877f6f41ba901592ffec2d627549。
 - 部署验收尚未完成。并行 Maven 输出目录冲突已通过串行 package 重建排除。
+
+## 上线状态
+见 docs/async-image-deployment-20261125.md：8ff57af 已发布；自由创作成功且原图/缩略图HTTP200。工作台 result25 原图READY、task11 RENDERING，阻塞为腾讯 CI 未开启独立 imageSlim 极智压缩开关。两任务上游均完成且各只有一次调用，不能重生成。整体目标尚未完成。
