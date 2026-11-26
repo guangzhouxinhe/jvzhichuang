@@ -963,13 +963,13 @@ describe('ProductionWorkbench script page', () => {
     let resolveConfig!: (value: any) => void;
     mocks.queryProjectAiConfig.mockReturnValue(new Promise((resolve) => { resolveConfig = resolve; }));
     render(<ProductionWorkbench />);
-    await screen.findByRole('option', { name: 'Seedance 2.0 Fast' });
+    await within(await screen.findByRole('combobox', { name: '分镜1视频生成模型' })).findByRole('option', { name: 'Seedance 2.0 Fast' });
     await screen.findByLabelText('分镜1视频提示词');
     expect(screen.getAllByText('未配置视频模型').length).toBeGreaterThan(0);
     await act(async () => fireEvent.click(screen.getByRole('button', { name: '生成分镜1视频' })));
     expect(mocks.createAiVideoTask).not.toHaveBeenCalled();
     await act(async () => resolveConfig({ data: { projectId: 1, videoModelId: configuredModelId } }));
-    await waitFor(() => expect(screen.getByRole('combobox', { name: '视频生成模型' })).toHaveValue(String(configuredModelId || 10)));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '分镜1视频生成模型' })).toHaveValue(String(configuredModelId || 10)));
     fireEvent.click(screen.getByRole('button', { name: '生成分镜1视频' }));
     await waitFor(() => expect(mocks.createAiVideoTask).toHaveBeenCalledWith(1,
       expect.objectContaining({ modelId: configuredModelId || 10 }), true));
@@ -985,19 +985,19 @@ describe('ProductionWorkbench script page', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: '生成分镜1视频' })));
     expect(mocks.createAiVideoTask).not.toHaveBeenCalled();
     await act(async () => resolveCatalog(catalog));
-    await waitFor(() => expect(screen.getByRole('combobox', { name: '视频生成模型' })).toHaveValue('11'));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '分镜1视频生成模型' })).toHaveValue('11'));
   });
 
   it('keeps an explicit model selection and normalized settings when config arrives late', async () => {
     let resolveConfig!: (value: any) => void;
     mocks.queryProjectAiConfig.mockReturnValue(new Promise((resolve) => { resolveConfig = resolve; }));
     render(<ProductionWorkbench />);
-    await screen.findByRole('option', { name: 'Seedance 2.0 Fast' });
+    await within(await screen.findByRole('combobox', { name: '分镜1视频生成模型' })).findByRole('option', { name: 'Seedance 2.0 Fast' });
     await screen.findByLabelText('分镜1视频提示词');
-    fireEvent.change(screen.getByRole('combobox', { name: '视频生成模型' }), { target: { value: '11' } });
+    fireEvent.change(screen.getByRole('combobox', { name: '分镜1视频生成模型' }), { target: { value: '11' } });
     await waitFor(() => expect(screen.getAllByRole('button', { name: /视频参数/ })[0]).toHaveTextContent('720p'));
     await act(async () => resolveConfig({ data: { projectId: 1, videoModelId: 10 } }));
-    expect(screen.getByRole('combobox', { name: '视频生成模型' })).toHaveValue('11');
+    expect(screen.getByRole('combobox', { name: '分镜1视频生成模型' })).toHaveValue('11');
     fireEvent.click(screen.getByRole('button', { name: '生成分镜1视频' }));
     await waitFor(() => expect(mocks.createAiVideoTask).toHaveBeenCalledWith(1,
       expect.objectContaining({ modelId: 11, resolution: '720p' }), true));
@@ -1009,13 +1009,13 @@ describe('ProductionWorkbench script page', () => {
       ? new Promise((resolve) => { resolveOldConfig = resolve; })
       : Promise.resolve({ data: { projectId: 2, videoModelId: 10 } }));
     const { rerender } = render(<ProductionWorkbench />);
-    await screen.findByRole('option', { name: 'Seedance 2.0 Fast' });
-    fireEvent.change(screen.getByRole('combobox', { name: '视频生成模型' }), { target: { value: '11' } });
+    await within(await screen.findByRole('combobox', { name: '分镜1视频生成模型' })).findByRole('option', { name: 'Seedance 2.0 Fast' });
+    fireEvent.change(screen.getByRole('combobox', { name: '分镜1视频生成模型' }), { target: { value: '11' } });
     mocks.projectId = '2';
     rerender(<ProductionWorkbench />);
-    await waitFor(() => expect(screen.getByRole('combobox', { name: '视频生成模型' })).toHaveValue('10'));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '分镜1视频生成模型' })).toHaveValue('10'));
     await act(async () => resolveOldConfig({ data: { projectId: 1, videoModelId: 11 } }));
-    expect(screen.getByRole('combobox', { name: '视频生成模型' })).toHaveValue('10');
+    expect(screen.getByRole('combobox', { name: '分镜1视频生成模型' })).toHaveValue('10');
     fireEvent.click(screen.getByRole('button', { name: '生成分镜1视频' }));
     await waitFor(() => expect(mocks.createAiVideoTask).toHaveBeenCalledWith(2,
       expect.objectContaining({ modelId: 10 }), true));
@@ -1030,7 +1030,7 @@ describe('ProductionWorkbench script page', () => {
     await screen.findByRole('button', { name: '生成分镜1视频' });
     await screen.findAllByRole('option', { name: '同名模型' });
     recordedPointEstimates().length = 0;
-    fireEvent.change(screen.getByRole('combobox', { name: '视频生成模型' }), { target: { value: '11' } });
+    fireEvent.change(screen.getByRole('combobox', { name: '分镜1视频生成模型' }), { target: { value: '11' } });
     const operations = recordedPointEstimates().flatMap(call => call.operations || []);
     expect(operations.filter(operation => operation.url === '/api/projects/1/ai-video-tasks').at(-1)?.data)
       .toEqual(expect.objectContaining({ modelId: 11 }));
@@ -3816,7 +3816,7 @@ describe('ProductionWorkbench script page', () => {
     render(<ProductionWorkbench />);
 
     const selector = await screen.findByRole('combobox', {
-      name: '视频生成模型',
+      name: '分镜1视频生成模型',
     });
     await waitFor(() => expect(selector).toHaveValue('10'));
     fireEvent.change(selector, { target: { value: '11' } });

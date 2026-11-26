@@ -314,6 +314,8 @@ const StoryboardCardView = ({
     referenceThumbnails,
     model,
     modelId,
+    videoModels,
+    onModelChange,
     aspectRatio,
     modelConstraints,
     generatingReferenceKeys,
@@ -1147,10 +1149,15 @@ const StoryboardCardView = ({
               </span>
             </div>
             <div className="storyboard-composer-footer">
-              <span className="storyboard-composer-model" title={model}>
-                <ThunderboltOutlined />
-                {model}
-              </span>
+              {/* 模型入口贴近生成按钮，仍沿用整个分镜页共享的选择状态。 */}
+              <Select
+                aria-label={`分镜${index + 1}视频生成模型`}
+                value={modelId}
+                onChange={onModelChange}
+                options={videoModels?.map((option) => ({ label: option.name, value: option.id }))}
+                placeholder={model}
+                style={{ width: 202, maxWidth: '100%' }}
+              />
               <div className="storyboard-composer-actions">
                 <Popover
                   content={parameterEditor}

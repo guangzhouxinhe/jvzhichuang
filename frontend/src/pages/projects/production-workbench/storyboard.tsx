@@ -25,7 +25,6 @@ import {
   Flex,
   Modal,
   Popover,
-  Select,
   Spin,
   Tag,
   Typography,
@@ -2265,6 +2264,8 @@ const ProductionWorkbenchStoryboard = () => {
         referenceThumbnails,
         model: selectedVideoModel?.name || '未配置视频模型',
         modelId: selectedModelId,
+        videoModels,
+        onModelChange: changeSelectedModel,
         aspectRatio: project?.aspectRatio || undefined,
         modelConstraints: selectedVideoModel?.constraints,
       }}
@@ -2407,16 +2408,9 @@ const ProductionWorkbenchStoryboard = () => {
               </span>
             </Flex>
             <Flex gap={10} wrap>
-              <Select
-                aria-label="视频生成模型"
-                value={selectedModelId}
-                onChange={changeSelectedModel}
-                options={videoModels.map((model) => ({
-                  label: model.name,
-                  value: model.id,
-                }))}
-                style={{ width: 202 }}
-              />
+              <span className="storyboard-composer-model" style={{ alignSelf: 'center' }}>
+                {selectedVideoModel?.name || '未配置视频模型'}
+              </span>
               <Button
                 icon={<BarsOutlined />}
                 onClick={() => void openBatchVideoGeneration()}
