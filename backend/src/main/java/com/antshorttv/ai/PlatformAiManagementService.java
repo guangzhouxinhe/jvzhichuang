@@ -196,18 +196,23 @@ public class PlatformAiManagementService {
                 AiModelEntity model = aiModelMapper.selectList(new LambdaQueryWrapper<AiModelEntity>()
                         .eq(AiModelEntity::getProviderId, provider.getId())
                         .eq(AiModelEntity::getStatus, "ENABLED")
-                        .orderByDesc(AiModelEntity::getSort)
-                        .last("limit 1"))
+                        .orderByDesc(AiModelEntity::getSort))
                     .stream()
                     .filter(candidate -> capabilityMapper.selectList(new LambdaQueryWrapper<AiModelCapabilityEntity>()
                         .eq(AiModelCapabilityEntity::getModelId, candidate.getId())
-                        .eq(AiModelCapabilityEntity::getStatus, "ENABLED")).stream().anyMatch(capability -> "TEXT_GENERATION".equals(capability.getCapability())))
+                        .eq(AiModelCapabilityEntity::getStatus, "ENABLED")).stream().anyMatch(capability -> "TEXT_GENERATION".equals(capability.getCapability()) || ("Gemini".equals(provider.getCode()) && "IMAGE".equals(candidate.getServiceType()) && "IMAGE_GENERATION".equals(capability.getCapability()))))
                     .findFirst()
                     .orElseThrow(() -> new AiGatewayException(ErrorCode.AI_MODEL_NOT_FOUND, "服务商没有启用的模型能力。"));
+                if ("Gemini".equals(provider.getCode()) && "IMAGE".equals(model.getServiceType())) {
+                    // 只查询模型列表，不在连接测试中触发付费生图。
+                    new GeminiNativeImageClient(aiSecretCodec, new com.fasterxml.jackson.databind.ObjectMapper()).testConnection(config, model);
+                    message = "Gemini 连接、鉴权及模型可见性通过；未发起生图。";
+                } else {
                 AiModelRoute route = aiModelRouter.route(model.getId(), AiCapability.TEXT.modelServiceType());
                 route.adapter().text(provider, config, model, new AiTextRequest(null, "连接测试", 0.0, 8, null));
-                status = "SUCCESS";
                 message = "服务配置可用。";
+                }
+                status = "SUCCESS";
             } catch (Exception exception) {
                 message = exception.getMessage() == null ? "连接测试失败。" : exception.getMessage();
             }
