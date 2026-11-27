@@ -74,6 +74,7 @@ record UpdateProjectRequest(
     String visualStyleCode,
     String initialScriptContent,
     Boolean clearCover,
+    String storyboardSkillVersion,
     String assetExtractionSkillCode
 ) {
     UpdateProjectRequest(String name,
@@ -94,7 +95,7 @@ record UpdateProjectRequest(
     String visualStyleCode,
     String initialScriptContent,
     Boolean clearCover) {
-        this(name, description, coverUrl, coverSource, startDate, endDate, aspectRatio, videoResolution, videoGenerateAudio, videoWatermark, fileFormat, scriptType, breakdownStrength, visualStyle, visualStyleVersion, visualStyleCode, initialScriptContent, clearCover, null);
+        this(name, description, coverUrl, coverSource, startDate, endDate, aspectRatio, videoResolution, videoGenerateAudio, videoWatermark, fileFormat, scriptType, breakdownStrength, visualStyle, visualStyleVersion, visualStyleCode, initialScriptContent, clearCover, null, null);
     }
 }
 

@@ -24,34 +24,43 @@ public class TenantWorkflowSkillRepository {
     }
 
     public boolean hasOverrides(String code) {
-        return jdbc.queryForObject("select count(*) from tenant_workflow_skill where skill_code=?", Integer.class, code) > 0;
+        return jdbc.queryForObject("select count(*) from tenant_workflow_skill where coalesce(base_code,skill_code)=?", Integer.class, code) > 0;
     }
 
     private List<WorkflowSkillView> select(String condition, Object... args) {
         return jdbc.query("""
-            select skill.*, tenant.name as tenant_name from tenant_workflow_skill skill
+            select skill.*, coalesce(skill.base_code, skill.skill_code) as template_code, tenant.name as tenant_name from tenant_workflow_skill skill
               join tenant on tenant.id=skill.tenant_id and tenant.deleted_at is null
              where 1=1
             """ + condition + " order by skill.tenant_id, skill.skill_code", (rs, row) ->
                 new WorkflowSkillView(rs.getString("skill_code"), rs.getString("name"),
                     rs.getString("description"), rs.getString("content"), rs.getString("revision"),
                     // Saved team documents retain the system purpose metadata for catalog ownership.
-                    List.of(!TenantStoryboardSkillPolicy.EDITABLE_CODES.contains(rs.getString("skill_code"))
+                    List.of(!TenantStoryboardSkillPolicy.EDITABLE_CODES.contains(rs.getString("template_code"))
                         && AssetExtractionSkillService.selectable(new SkillDocumentParser().parse(
-                        rs.getString("skill_code"), rs.getString("content")))
+                        rs.getString("template_code"), rs.getString("content")))
                         ? AssetExtractionSkillService.AGENT : StoryboardAgentBootstrap.AGENT_CODE),
                     "TENANT", rs.getLong("tenant_id"),
                     rs.getString("tenant_name"), true), args);
     }
 
-    public void insert(Long tenantId, SkillDocument document, String revision, Long userId) {
+    public String base(Long tenantId, String code, boolean lock) {
+        return jdbc.queryForList("select coalesce(base_code,skill_code) from tenant_workflow_skill where tenant_id=? and skill_code=?" + (lock ? " for update" : ""), String.class, tenantId, code).stream().findFirst().orElseThrow(() ->
+            new com.antshorttv.common.BusinessException(com.antshorttv.common.ErrorCode.WORKFLOW_SKILL_NOT_FOUND, "当前团队方案不存在。"));
+    }
+
+    public List<String> usingProjects(Long tenant, String key) {
+        return jdbc.queryForList("select name from project where tenant_id=? and deleted_at is null and (asset_extraction_skill_code=? or storyboard_team_skill=?) limit 5 for update", String.class, tenant, "team:" + key, "team:" + key);
+    }
+
+    public void insert(Long tenantId, SkillDocument document, String revision, Long userId, String base) {
         LocalDateTime now = LocalDateTime.now();
         jdbc.update("""
             insert into tenant_workflow_skill
               (tenant_id, skill_code, name, description, content, revision,
-               created_by, updated_by, created_at, updated_at) values (?,?,?,?,?,?,?,?,?,?)
+               created_by, updated_by, created_at, updated_at, base_code) values (?,?,?,?,?,?,?,?,?,?,?)
             """, tenantId, document.code(), document.name(), document.description(), document.content(),
-            revision, userId, userId, now, now);
+            revision, userId, userId, now, now, base);
     }
 
     public boolean update(Long tenantId, SkillDocument document, String revision,

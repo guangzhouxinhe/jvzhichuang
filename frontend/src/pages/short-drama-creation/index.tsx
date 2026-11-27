@@ -55,7 +55,6 @@ import {
   breakdownStrengthOptions,
   fileFormatOptions,
   scriptTypeOptions,
-  storyboardSkillOptions,
 } from './options';
 import ScriptContentImport from './ScriptContentImport';
 import {
@@ -603,20 +602,7 @@ const ShortDramaCreationPage = () => {
         value={projectForm.assetExtractionSkillCode}
         onChange={(assetExtractionSkillCode) => updateForm({ assetExtractionSkillCode })}
       />
-      <div className={styles.popoverRow}>
-        <span>分镜技能</span>
-        <Select
-          aria-label="分镜技能"
-          value={projectForm.storyboardSkillVersion}
-          options={storyboardSkillOptions}
-          onChange={(value) => updateForm({ storyboardSkillVersion: value })}
-        />
-      </div>
-      <p className={styles.settingHelp}>
-        {projectForm.storyboardSkillVersion === 'V2'
-          ? '按完整叙事片段拆分，支持 4–15 秒片段，镜头数量随剧情调整。'
-          : '沿用现有分镜方式，以中近景和特写推进剧情。'}
-      </p>
+      <AssetExtractionSkillSelect storyboard value={projectForm.storyboardSkillVersion} onChange={(storyboardSkillVersion) => updateForm({ storyboardSkillVersion })} />
       <div className={styles.popoverRow}>
         <span>生成音频</span>
         <Switch

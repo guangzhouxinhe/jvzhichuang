@@ -26,7 +26,7 @@ export type ProjectFormValues = {
   fileFormat?: string;
   scriptType?: string;
   breakdownStrength?: string;
-  storyboardSkillVersion?: 'V1' | 'V2';
+  storyboardSkillVersion?: string;
   assetExtractionSkillCode?: string;
   visualStyleVersion?: 'V1' | 'V2';
   visualStyleCode?: string;

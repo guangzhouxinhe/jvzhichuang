@@ -246,7 +246,7 @@ describe('WorkflowSkillsPage', () => {
     fireEvent.change(editor, {
       target: { value: `${planning.content}\n团队规则` },
     });
-    fireEvent.click(screen.getByRole('button', { name: '保存并立即生效' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存团队方案' }));
     await waitFor(() =>
       expect(mocks.updateTenantSkill).toHaveBeenCalledWith(
         7,
@@ -280,7 +280,7 @@ describe('WorkflowSkillsPage', () => {
     expect(mocks.queryTenantTemplate).toHaveBeenCalledWith(7, planning.code);
     const draft = `${(editor as HTMLTextAreaElement).value}\n镜头表达偏好`;
     fireEvent.change(editor, { target: { value: draft } });
-    fireEvent.click(screen.getByRole('button', { name: '保存并立即生效' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存团队方案' }));
     await waitFor(() =>
       expect(mocks.updateTenantSkill).toHaveBeenCalledWith(
         7,
@@ -357,7 +357,7 @@ describe('WorkflowSkillsPage', () => {
     expect(await screen.findByLabelText('完整 SKILL.md')).toHaveValue(
       systemTemplate.content,
     );
-    fireEvent.click(screen.getByRole('button', { name: '保存并立即生效' }));
+    fireEvent.click(screen.getByRole('button', { name: '保存团队方案' }));
     await waitFor(() =>
       expect(mocks.updateTenantSkill).toHaveBeenCalledWith(
         8,
@@ -378,7 +378,7 @@ describe('WorkflowSkillsPage', () => {
     expect(await screen.findByText('甲团队（7）')).toBeInTheDocument();
     expect(screen.getByText('200')).toBeInTheDocument();
     expect(
-      screen.queryByRole('button', { name: /编辑|新增|恢复系统默认/ }),
+      screen.queryByRole('button', { name: /编辑|新增|删除/ }),
     ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '查看' }));
     expect(await screen.findByLabelText('完整 SKILL.md')).toHaveValue(
@@ -405,8 +405,8 @@ describe('WorkflowSkillsPage', () => {
       </App>,
     );
     expect(await screen.findByText('甲团队（7）')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '恢复系统默认' }));
-    fireEvent.click(await screen.findByRole('button', { name: '恢复默认' }));
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除' }));
     await waitFor(() =>
       expect(mocks.restoreTenantSkill).toHaveBeenCalledWith(
         7,

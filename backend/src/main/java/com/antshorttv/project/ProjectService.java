@@ -157,8 +157,8 @@ public class ProjectService {
         project.fileFormat = request.fileFormat();
         project.scriptType = request.scriptType();
         project.breakdownStrength = request.breakdownStrength();
-        project.storyboardSkillVersion = StoryboardSkillVersion.resolve(request.storyboardSkillVersion()).name();
-        project.assetExtractionSkillCode = assetSkills.validate(request.assetExtractionSkillCode());
+        assetSkills.configureStoryboard(project, request.storyboardSkillVersion());
+        project.assetExtractionSkillCode = assetSkills.validateAsset(tenantId, request.assetExtractionSkillCode(), true);
         artStyles.configure(project, request.visualStyleVersion(), request.visualStyleCode(), request.visualStyle());
         project.initialScriptContent = request.initialScriptContent();
         project.createdBy = context.userId();
@@ -225,8 +225,9 @@ public class ProjectService {
         ProjectEntity project = requireProject(tenantId, id);
         validateWritable(project);
         String previousCover = project.coverUrl;
+        if (request.storyboardSkillVersion() != null) assetSkills.configureStoryboard(project, request.storyboardSkillVersion());
         if (request.assetExtractionSkillCode() != null)
-            project.assetExtractionSkillCode = assetSkills.validate(request.assetExtractionSkillCode());
+            project.assetExtractionSkillCode = assetSkills.validateAsset(tenantId, request.assetExtractionSkillCode(), true);
         project.name = validateName(request.name());
         project.description = request.description();
         if (Boolean.TRUE.equals(request.clearCover())) {
@@ -678,7 +679,7 @@ public class ProjectService {
             project.fileFormat,
             project.scriptType,
             project.breakdownStrength,
-            StoryboardSkillVersion.resolve(project.storyboardSkillVersion).name(),
+            project.storyboardTeamSkill == null || project.storyboardTeamSkill.isEmpty() ? StoryboardSkillVersion.resolve(project.storyboardSkillVersion).name() : project.storyboardTeamSkill,
             project.assetExtractionSkillCode == null ? com.antshorttv.workflowagent.skill.AssetExtractionSkillService.DEFAULT : project.assetExtractionSkillCode,
             project.visualStyle,
             project.visualStyleVersion == null ? "V1" : project.visualStyleVersion,

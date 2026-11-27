@@ -7,16 +7,15 @@ type Template = { code: string; name: string };
 /** Separate template selection; the parent keeps the existing revision-aware editor. */
 export default function TenantSkillTemplatePicker({
   tenantId,
-  existingCodes,
   loading,
   onCreate,
 }: {
   tenantId: number;
-  existingCodes: string[];
   loading: boolean;
   onCreate: (code: string) => void;
 }) {
   const [templates, setTemplates] = useState<Template[]>([]);
+  const [agent, setAgent] = useState("storyboard");
   const [selected, setSelected] = useState<string>();
   const [pending, setPending] = useState(true);
   const [error, setError] = useState(false);
@@ -45,7 +44,7 @@ export default function TenantSkillTemplatePicker({
     };
   }, [tenantId, retry]);
   const available = templates.filter(
-    (item) => !existingCodes.includes(item.code),
+    (item) => (item.code === "short-drama-storyboard-production" || item.code === "short-drama-storyboard-production-v2") === (agent === "storyboard"),
   );
   const choice = available.some((item) => item.code === selected)
     ? selected
@@ -58,6 +57,8 @@ export default function TenantSkillTemplatePicker({
     );
   return (
     <>
+      <label htmlFor="tenant-skill-agent">适用 Agent</label>
+      <Select id="tenant-skill-agent" value={agent} onChange={setAgent} options={[{value: 'storyboard', label: '分镜'}, {value: 'asset', label: '资产提取'}]} />
       <label htmlFor="tenant-skill-template">规则模板</label>
       <Select
         id="tenant-skill-template"

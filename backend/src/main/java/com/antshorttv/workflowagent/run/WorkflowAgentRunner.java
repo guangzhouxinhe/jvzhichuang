@@ -159,7 +159,7 @@ public class WorkflowAgentRunner {
     public WorkflowAgentExecutionPlan freezeAssetSkill(Long tenant, String code) {
         var agent = agents.loadForRun(com.antshorttv.workflowagent.skill.AssetExtractionSkillService.AGENT);
         return new WorkflowAgentExecutionPlan(agent,
-            loadSkills(assetSkills.selectCode(code, agent.skillCodes()), agent.code(), tenant), tenant);
+            loadSkills(assetSkills.selectCode(assetSkills.validateAsset(tenant, code, false), agent.skillCodes()), agent.code(), tenant), tenant);
     }
 
     public WorkflowAgentRunResult runFormal(WorkflowAgentExecutionPlan plan, WorkflowAgentRunInput input) {
@@ -727,20 +727,11 @@ public class WorkflowAgentRunner {
     }
 
     private List<WorkflowAgentSkillSnapshot> loadSkills(List<String> codes, String agentCode, Long tenantId) {
-        List<WorkflowAgentSkillSnapshot> system = new ArrayList<>();
-        List<WorkflowAgentSkillSnapshot> tenant = new ArrayList<>();
-        for (String code : codes) {
-            WorkflowSkillView skill = skills.detail(code);
-            system.add(new WorkflowAgentSkillSnapshot(skill.code(), skill.name(), skill.revision(), skill.content(),
-                skill.scope(), skill.tenantId()));
-            WorkflowSkillView override = skills.findTenantOverride(agentCode, tenantId, code);
-            if (override != null) {
-                tenant.add(new WorkflowAgentSkillSnapshot(override.code(), override.name(), override.revision(),
-                    override.content(), override.scope(), override.tenantId()));
-            }
-        }
-        system.addAll(tenant);
-        return List.copyOf(system);
+        return codes.stream().map(code -> {
+            WorkflowSkillView skill = com.antshorttv.workflowagent.skill.AssetExtractionSkillService.team(code)
+                ? skills.selected(agentCode, tenantId, code) : skills.detail(code);
+            return new WorkflowAgentSkillSnapshot(skill.code(), skill.name(), skill.revision(), skill.content(), skill.scope(), skill.tenantId());
+        }).toList();
     }
 
     private String composePrompt(

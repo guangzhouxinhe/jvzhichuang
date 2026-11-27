@@ -8,10 +8,10 @@ import TenantSkillTemplatePicker from './TenantSkillTemplatePicker';
 
 beforeEach(() => request.mockReset());
 
-it('creates an available asset scheme without duplicating saved team skills', async () => {
+it('creates an available asset scheme and allows creating several variants from one template', async () => {
   request.mockResolvedValue({
     data: [
-      { code: 'saved', name: '已有规则' },
+      { code: 'short-drama-storyboard-production', name: '原分镜' },
       { code: 'asset', name: '资产解析' },
     ],
   });
@@ -19,15 +19,17 @@ it('creates an available asset scheme without duplicating saved team skills', as
   render(
     <TenantSkillTemplatePicker
       tenantId={7}
-      existingCodes={['saved']}
       loading={false}
       onCreate={create}
     />,
   );
   const button = screen.getByRole('button', { name: '新增团队 Skill' });
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: '适用 Agent' }));
+  fireEvent.click(await screen.findByText('资产提取'));
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
-  expect(create).toHaveBeenCalledWith('asset');
+  fireEvent.click(button);
+  expect(create.mock.calls).toEqual([['asset'], ['asset']]);
   expect(request).toHaveBeenCalledWith(
     '/api/tenants/7/workflow-skills/templates',
   );
@@ -43,10 +45,10 @@ it('ignores the previous team response and recovers a failed request', async () 
   );
   request.mockRejectedValueOnce(new Error('offline'));
   request.mockResolvedValue({
-    data: [{ code: 'current', name: '当前团队模板' }],
+    data: [{ code: 'short-drama-storyboard-production-v2', name: '当前团队模板' }],
   });
   const create = vi.fn();
-  const props = { existingCodes: [], loading: false, onCreate: create };
+  const props = { loading: false, onCreate: create };
   const view = render(<TenantSkillTemplatePicker {...props} tenantId={7} />);
   view.rerender(<TenantSkillTemplatePicker {...props} tenantId={8} />);
   fireEvent.click(
@@ -56,5 +58,5 @@ it('ignores the previous team response and recovers a failed request', async () 
   await waitFor(() => expect(button).toBeEnabled());
   resolveOld({ data: [{ code: 'old', name: '旧团队模板' }] });
   fireEvent.click(button);
-  expect(create).toHaveBeenCalledWith('current');
+  expect(create).toHaveBeenCalledWith('short-drama-storyboard-production-v2');
 });

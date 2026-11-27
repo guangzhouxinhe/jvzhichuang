@@ -36,6 +36,12 @@ public class TenantWorkflowSkillController {
         return ApiResponse.success(service.template(tenantId, code));
     }
 
+    @PostMapping("/{code}")
+    public ApiResponse<WorkflowSkillView> create(@PathVariable Long tenantId, @PathVariable String code,
+        @Valid @RequestBody WorkflowSkillController.UpdateSkillRequest body) {
+        return ApiResponse.success(service.create(tenantId, code, body.content()));
+    }
+
     @PutMapping("/{code}")
     public ApiResponse<WorkflowSkillView> save(@PathVariable Long tenantId, @PathVariable String code,
         @Valid @RequestBody WorkflowSkillController.UpdateSkillRequest body) {

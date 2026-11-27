@@ -21,13 +21,14 @@ public class ProjectStoryboardSkillSelector {
         ProjectEntity project = projects.selectByTenantIdAndId(tenantId, projectId);
         if (project == null) throw new BusinessException(ErrorCode.PROJECT_NOT_FOUND, "项目不存在。");
         StoryboardSkillVersion version = StoryboardSkillVersion.resolve(project.storyboardSkillVersion);
-        if (version == StoryboardSkillVersion.V1) return configured;
+        String selectedCode = AssetExtractionSkillService.team(project.storyboardTeamSkill) ? project.storyboardTeamSkill : version.skillCode();
+        if (version == StoryboardSkillVersion.V1) return configured.stream().map(code -> code.equals(version.skillCode()) ? selectedCode : code).toList();
         java.util.Set<String> productionSkills = java.util.Set.of(
             StoryboardSkillVersion.V1.skillCode(), StoryboardSkillVersion.V2.skillCode(),
             "short-drama-storyboard-planning", "short-drama-storyboard-material-reference",
             "short-drama-seedance-video-prompt");
         java.util.ArrayList<String> selected = new java.util.ArrayList<>();
-        selected.add(version.skillCode());
+        selected.add(selectedCode);
         configured.stream().filter(code -> !productionSkills.contains(code)).forEach(selected::add);
         return List.copyOf(selected);
     }

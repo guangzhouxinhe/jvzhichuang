@@ -37,6 +37,7 @@ export default function ProjectEditor({
   const { message } = App.useApp();
   const [draft, setDraft] = useState<ProjectCoverDraft>(emptyDraft);
   const [saving, setSaving] = useState(false);
+  const [boardSkill, setBoardSkill] = useState(project.storyboardSkillVersion || "V1");
   const [assetSkill, setAssetSkill] = useState(project.assetExtractionSkillCode || defaultAssetExtractionSkill);
   const [artStyle, setArtStyle] = useState<ArtStyleSelection>({ visualStyleVersion: project.visualStyleVersion || 'V1', visualStyleCode: project.visualStyleCode, visualStyle: project.visualStyle || '' });
   const submitting = useRef(false);
@@ -98,6 +99,7 @@ export default function ProjectEditor({
         },
       }}
       onOpenChange={(open) => {
+        if (open) setBoardSkill(project.storyboardSkillVersion || "V1");
         if (open) setAssetSkill(project.assetExtractionSkillCode || defaultAssetExtractionSkill);
         if (open) setArtStyle({ visualStyleVersion: project.visualStyleVersion || 'V1', visualStyleCode: project.visualStyleCode, visualStyle: project.visualStyle || '' });
         if (!open) {
@@ -179,6 +181,7 @@ export default function ProjectEditor({
             initialScriptContent: project.initialScriptContent || undefined,
             ...fields,
             assetExtractionSkillCode: assetSkill,
+            ...(boardSkill !== (project.storyboardSkillVersion || "V1") && { storyboardSkillVersion: boardSkill }),
             ...artStyle,
             code: fields.code?.trim().toUpperCase(),
             ...(draft.removed ? { clearCover: true } : {}),
@@ -230,6 +233,7 @@ export default function ProjectEditor({
         rules={[{ required: true, message: '请选择负责人' }]}
       />
       <ProFormTextArea name="description" label="项目描述" />
+      <AssetExtractionSkillSelect storyboard value={boardSkill} onChange={setBoardSkill} disabled={saving} />
       <AssetExtractionSkillSelect value={assetSkill} onChange={setAssetSkill} disabled={saving} />
       <p>更换方案后，新提交的提取任务使用新规则；已有资产可通过重新提取更新。</p>
       <ProjectArtStylePicker value={artStyle} onChange={setArtStyle} />

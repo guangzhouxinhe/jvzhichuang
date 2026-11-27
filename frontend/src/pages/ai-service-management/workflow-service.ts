@@ -239,7 +239,7 @@ export const updateTenantWorkflowSkill = async (
 ) =>
   request<ApiResponse<WorkflowSkill>>(
     `/api/tenants/${tenantId}/workflow-skills/${code}`,
-    jsonOptions('PUT', { content, expectedRevision }),
+    jsonOptions(expectedRevision === 'NEW' ? 'POST' : 'PUT', { content, expectedRevision }),
   );
 
 export const restoreTenantWorkflowSkill = async (

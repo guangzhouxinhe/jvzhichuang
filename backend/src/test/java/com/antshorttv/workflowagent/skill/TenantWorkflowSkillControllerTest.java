@@ -275,6 +275,39 @@ class TenantWorkflowSkillControllerTest extends RegistrationTestSupport {
         assertThat(skills.findTenantOverride(AssetExtractionSkillService.AGENT, owner.tenantId(), code)).isNull();
     }
 
+    @Autowired AssetExtractionSkillService choices;
+    @Autowired com.antshorttv.workflowagent.run.WorkflowAgentRunner runner;
+
+    @Test
+    void projectExplicitlySelectsOneVariantAndFrozenRulesSurviveDeletion() throws Exception {
+        Actor a = actor(null), b = actor(null);
+        String base = AssetExtractionSkillService.LIVE_ACTION;
+        String content = skills.detail(base).content();
+        String key = null, revision = null;
+        for (int i = 0; i < 2; i++) {
+            var result = mvc.perform(post(path(a) + "/" + base).with(SessionTestSupport.authenticated(a.credential()))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("content", content + "\nTEAM_ONLY_" + i, "expectedRevision", "NEW"))))
+                .andExpect(status().isOk()).andReturn();
+            var data = json.readTree(result.getResponse().getContentAsByteArray()).path("data");
+            assertThat(data.path("code").asText()).isNotEqualTo(key);
+            key = data.path("code").asText(); revision = data.path("revision").asText();
+        }
+        String ref = "team:" + key;
+        assertThat(choices.options(a.tenantId(), false)).extracting(AssetExtractionSkillService.Option::code).contains(ref, base);
+        assertThat(choices.options(b.tenantId(), false)).extracting(AssetExtractionSkillService.Option::code).doesNotContain(ref);
+        assertThat(choices.options(a.tenantId(), true)).extracting(AssetExtractionSkillService.Option::code).doesNotContain(ref);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> choices.validateAsset(b.tenantId(), ref, false)).hasMessageContaining("不存在");
+        var selected = runner.freezeAssetSkill(a.tenantId(), ref);
+        assertThat(selected.skillSnapshots()).anyMatch(s -> s.content().contains("TEAM_ONLY_1") && s.scope().equals("TENANT"));
+        assertThat(runner.freezeAssetSkill(a.tenantId(), base).skillSnapshots()).noneMatch(s -> s.content().contains("TEAM_ONLY"));
+        jdbc.update("insert into project(tenant_id,name,code,owner_id,status,created_by,created_at,updated_at,asset_extraction_skill_code) values (?,'引用项目','EXPLICIT',?,'ACTIVE',?,now(),now(),?)", a.tenantId(),a.userId(),a.userId(),ref);
+        String deleteBody = json.writeValueAsString(Map.of("expectedRevision", revision));
+        mvc.perform(delete(path(a) + "/" + key).with(SessionTestSupport.authenticated(a.credential())).contentType(MediaType.APPLICATION_JSON).content(deleteBody)).andExpect(status().isConflict());
+        jdbc.update("update project set asset_extraction_skill_code=? where tenant_id=? and code='EXPLICIT'", base,a.tenantId());
+        mvc.perform(delete(path(a) + "/" + key).with(SessionTestSupport.authenticated(a.credential())).contentType(MediaType.APPLICATION_JSON).content(deleteBody)).andExpect(status().isOk());
+        assertThat(selected.skillSnapshots()).anyMatch(s -> s.content().contains("TEAM_ONLY_1"));
+    }
+
     private String save(Actor actor, String code, String body, String revision) throws Exception {
         MvcResult result = mvc.perform(put(path(actor) + "/" + code).with(SessionTestSupport.authenticated(actor.credential()))
                 .contentType(MediaType.APPLICATION_JSON).content(payload(body, revision)))

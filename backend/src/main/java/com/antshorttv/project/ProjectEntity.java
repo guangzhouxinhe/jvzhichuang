@@ -38,8 +38,8 @@ public class ProjectEntity {
     public String fileFormat;
     public String scriptType;
     public String breakdownStrength;
-    @TableField(updateStrategy = FieldStrategy.NEVER)
     public String storyboardSkillVersion;
+    public String storyboardTeamSkill;
     public String assetExtractionSkillCode;
     public String visualStyle;
     public String visualStyleVersion;

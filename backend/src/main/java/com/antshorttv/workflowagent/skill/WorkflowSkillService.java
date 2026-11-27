@@ -33,6 +33,16 @@ public class WorkflowSkillService {
         return tenantSkills.find(tenantId, code).orElse(null);
     }
 
+    public WorkflowSkillView selected(String agent, Long tenant, String ref) {
+        if (!AssetExtractionSkillService.team(ref)) return detail(ref);
+        String key = ref.substring(5);
+        String base = tenantSkills.base(tenant, key, false);
+        var team = tenantSkills.find(tenant, key).orElseThrow();
+        if (!team.referencingAgentCodes().contains(agent)) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "方案与 Agent 不匹配。");
+        // Keep the template code in snapshots: storyboard timing and asset output contracts depend on it.
+        return new WorkflowSkillView(base, team.name(), team.description(), team.content(), team.revision(), team.referencingAgentCodes(), "TENANT", tenant, team.tenantName(), true);
+    }
+
     public List<WorkflowSkillView> list(String query) {
         String normalized = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         return repository.list().stream()

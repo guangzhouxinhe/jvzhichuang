@@ -1244,8 +1244,6 @@ class WorkflowAgentRunnerTest {
     void storyboardAgentHostPreparesAllReadsBeforeOnePlanningModelCall() {
         String skillCode = "short-drama-storyboard-production";
         when(skills.detail(skillCode)).thenReturn(new WorkflowSkillView(skillCode, "系统规划", "", "SYSTEM_CREATIVE_RULE", "sys-rev", List.of()));
-        when(skills.findTenantOverride("short-drama-storyboard", 7L, skillCode)).thenReturn(
-            new WorkflowSkillView(skillCode, "团队规划", "", "TENANT_CREATIVE_RULE", "tenant-rev", List.of(), "TENANT", 7L, "团队甲", true));
         List<String> codes = List.of("read_current_episode", "read_adjacent_episodes",
             "read_script_analysis", "read_project_context", "read_script_assets",
             "save_episode_storyboards");
@@ -1271,8 +1269,7 @@ class WorkflowAgentRunnerTest {
         var requests = org.mockito.ArgumentCaptor.forClass(com.antshorttv.ai.AiInvocationRequest.class);
         verify(invocation, org.mockito.Mockito.times(1)).invokeText(requests.capture());
         String layeredPrompt = requests.getValue().textRequest().messages().get(0).content();
-        assertThat(layeredPrompt).contains("SYSTEM_CREATIVE_RULE", "TENANT_CREATIVE_RULE", "优先级 100", "优先级 200", "创作规则冲突时以租户规则为准");
-        assertThat(layeredPrompt.indexOf("SYSTEM_CREATIVE_RULE")).isLessThan(layeredPrompt.indexOf("TENANT_CREATIVE_RULE"));
+        assertThat(layeredPrompt).contains("SYSTEM_CREATIVE_RULE").doesNotContain("TENANT_CREATIVE_RULE");
         assertThat(requests.getValue().textRequest().tools())
             .extracting(com.antshorttv.ai.AiToolDefinition::code)
             .containsExactly("save_episode_storyboards");
@@ -1946,17 +1943,17 @@ class WorkflowAgentRunnerTest {
         String code = "short-drama-asset-recognition-framework";
         var configured = new WorkflowAgentRecord(7L, agentCode, "资产解析", "", "执行", 8L,
             new BigDecimal("0.2"), 8192, 14, "ENABLED", 0L, 9L, 9L,
-            LocalDateTime.now(), LocalDateTime.now(), List.of(code), List.of("save_script_assets"));
+            LocalDateTime.now(), LocalDateTime.now(), List.of("team:chosen"), List.of("save_script_assets"));
         when(agents.loadForRun(agentCode)).thenReturn(configured);
         when(skills.detail(code)).thenReturn(new WorkflowSkillView(code, "系统", "", "system", "s1", List.of()));
-        when(skills.findTenantOverride(agentCode, 7L, code)).thenReturn(
+        when(skills.selected(agentCode, 7L, "team:chosen")).thenReturn(
             new WorkflowSkillView(code, "团队", "", "team-v1", "t1", List.of(), "TENANT", 7L, "甲", true));
         var frozen = runner.freezeFormal(agentCode, 7L);
-        assertThat(frozen.skillSnapshots()).extracting(WorkflowAgentSkillSnapshot::content).containsExactly("system", "team-v1");
-        assertThat(frozen.skillSnapshots()).extracting(WorkflowAgentSkillSnapshot::scope).containsExactly("SYSTEM", "TENANT");
-        when(skills.findTenantOverride(agentCode, 7L, code)).thenReturn(null);
-        assertThat(frozen.skillSnapshots().get(1).content()).isEqualTo("team-v1");
-        assertThat(runner.freezeFormal(agentCode, 8L).skillSnapshots()).hasSize(1);
+        assertThat(frozen.skillSnapshots()).extracting(WorkflowAgentSkillSnapshot::content).containsExactly("team-v1");
+        assertThat(frozen.skillSnapshots()).extracting(WorkflowAgentSkillSnapshot::scope).containsExactly("TENANT");
+        when(skills.selected(agentCode, 7L, "team:chosen")).thenReturn(null);
+        assertThat(frozen.skillSnapshots().get(0).content()).isEqualTo("team-v1");
+
         assertThatThrownBy(() -> runner.runFormal(frozen,
             new WorkflowAgentRunInput(agentCode, "执行", 8L, 25L, 91L, null, 9L)))
             .isInstanceOf(BusinessException.class).hasMessageContaining("不属于当前团队");
@@ -1968,20 +1965,20 @@ class WorkflowAgentRunnerTest {
         String code = "short-drama-storyboard-production";
         WorkflowAgentRecord storyboard = new WorkflowAgentRecord(7L, "short-drama-storyboard", "分镜规划", "", "执行", 8L,
             new BigDecimal("0.2"), 8192, 14, "ENABLED", 0L, 9L, 9L,
-            LocalDateTime.now(), LocalDateTime.now(), List.of(code), List.of("save_episode_storyboards"));
+            LocalDateTime.now(), LocalDateTime.now(), List.of("team:chosen"), List.of("save_episode_storyboards"));
         when(agents.loadForRun("short-drama-storyboard")).thenReturn(storyboard);
         when(skills.detail(code)).thenReturn(new WorkflowSkillView(code, "规划", "", "system", "system-rev", List.of()));
-        when(skills.findTenantOverride("short-drama-storyboard", 7L, code)).thenReturn(
+        when(skills.selected("short-drama-storyboard", 7L, "team:chosen")).thenReturn(
             new WorkflowSkillView(code, "团队规划", "", "tenant-content", "tenant-rev", List.of(), "TENANT", 7L, "团队甲", true));
         WorkflowAgentExecutionPlan plan = runner.freezeFormal("short-drama-storyboard", 7L);
         assertThat(plan.tenantId()).isEqualTo(7L);
-        assertThat(plan.skillSnapshots()).extracting(WorkflowAgentSkillSnapshot::content).containsExactly("system", "tenant-content");
-        assertThat(plan.skillSnapshots()).extracting(WorkflowAgentSkillSnapshot::scope).containsExactly("SYSTEM", "TENANT");
-        assertThat(plan.skillSnapshots().get(1).tenantId()).isEqualTo(7L);
+        assertThat(plan.skillSnapshots()).extracting(WorkflowAgentSkillSnapshot::content).containsExactly("tenant-content");
+        assertThat(plan.skillSnapshots()).extracting(WorkflowAgentSkillSnapshot::scope).containsExactly("TENANT");
+        assertThat(plan.skillSnapshots().get(0).tenantId()).isEqualTo(7L);
         assertThat(plan.agent().toolCodes()).containsExactly("save_episode_storyboards");
-        assertThat(runner.freezeFormal("short-drama-storyboard", 8L).skillSnapshots().get(0).content()).isEqualTo("system");
-        when(skills.findTenantOverride("short-drama-storyboard", 7L, code)).thenReturn(null);
-        assertThat(plan.skillSnapshots().get(1).content()).isEqualTo("tenant-content");
+
+        when(skills.selected("short-drama-storyboard", 7L, "team:chosen")).thenReturn(null);
+        assertThat(plan.skillSnapshots().get(0).content()).isEqualTo("tenant-content");
         assertThatThrownBy(() -> runner.runFormal(plan, new WorkflowAgentRunInput(
             "short-drama-storyboard", "执行", 8L, 25L, 91L, null, 9L)))
             .isInstanceOf(BusinessException.class).hasMessageContaining("不属于当前团队");

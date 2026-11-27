@@ -63,7 +63,7 @@ vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
 
 vi.mock('@/components/AssetExtractionSkillSelect', () => ({
   defaultAssetExtractionSkill: 'short-drama-asset-recognition-framework',
-  default: ({ value, onChange }: any) => <label>资产提取方案<select aria-label="资产提取方案" value={value} onChange={(event) => onChange(event.target.value)}><option value="short-drama-asset-recognition-framework">默认资产提取</option><option value="short-drama-asset-recognition-live-action">仿真人短剧资产提取</option></select></label>,
+  default: ({ value, onChange, storyboard }: any) => storyboard ? <select aria-label="分镜方案" value={value} onChange={(event) => onChange(event.target.value)}><option value="V1">原分镜</option><option value="V2">分镜技能2.0</option></select> : <label>资产提取方案<select aria-label="资产提取方案" value={value} onChange={(event) => onChange(event.target.value)}><option value="short-drama-asset-recognition-framework">默认资产提取</option><option value="short-drama-asset-recognition-live-action">仿真人短剧资产提取</option></select></label>,
 }));
 vi.mock('@umijs/max', () => ({
   history: {
@@ -969,8 +969,7 @@ describe('ShortDramaCreationPage', () => {
     );
     await waitFor(() => expect(mocks.queryStyleLibrary).toHaveBeenCalled());
     fireEvent.click(screen.getByRole('button', { name: '更多设置' }));
-    fireEvent.mouseDown(screen.getByRole('combobox', { name: '分镜技能' }));
-    fireEvent.click(await screen.findByText('分镜技能2.0'));
+    fireEvent.change(screen.getByRole('combobox', { name: '分镜方案' }), { target: { value: 'V2' } });
     fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: /开始创作/ }));
     await waitFor(() =>

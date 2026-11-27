@@ -20,7 +20,15 @@ public class AssetExtractionSkillController {
 
     @GetMapping("/api/projects/asset-extraction-skills")
     public ApiResponse<List<AssetExtractionSkillService.Option>> list(HttpServletRequest request) {
-        contexts.requireActiveMember(TenantRequestSupport.tenantId(request));
-        return ApiResponse.success(skills.list());
+        Long tenant = TenantRequestSupport.tenantId(request);
+        contexts.requireActiveMember(tenant);
+        return ApiResponse.success(skills.options(tenant, false));
+    }
+
+    @GetMapping("/api/projects/storyboard-skills")
+    public ApiResponse<List<AssetExtractionSkillService.Option>> storyboards(HttpServletRequest request) {
+        Long tenant = TenantRequestSupport.tenantId(request);
+        contexts.requireActiveMember(tenant);
+        return ApiResponse.success(skills.options(tenant, true));
     }
 }

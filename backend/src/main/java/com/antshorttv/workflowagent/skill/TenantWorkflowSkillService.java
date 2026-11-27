@@ -51,7 +51,7 @@ public class TenantWorkflowSkillService {
 
     public WorkflowSkillView detail(Long tenantId, String code) {
         contexts.requireActiveMember(tenantId);
-        requireEditable(code);
+        if (!code.startsWith("variant-")) requireEditable(code);
         return repository.find(tenantId, code).orElseThrow(() ->
             new BusinessException(ErrorCode.WORKFLOW_SKILL_NOT_FOUND, "当前团队尚未创建此 Skill。"));
     }
@@ -76,13 +76,22 @@ public class TenantWorkflowSkillService {
 
     @Transactional
     public WorkflowSkillView save(Long tenantId, String code, String content, String expectedRevision) {
+        return persist(tenantId, code, code.startsWith("variant-") ? repository.base(requireManager(tenantId).tenantId(), code, false) : code, content, expectedRevision);
+    }
+
+    @Transactional
+    public WorkflowSkillView create(Long tenantId, String template, String content) {
+        return persist(tenantId, "variant-" + UUID.randomUUID(), template, content, NEW_REVISION);
+    }
+
+    private WorkflowSkillView persist(Long tenantId, String code, String base, String content, String expectedRevision) {
         TenantContext actor = requireManager(tenantId);
-        requireEditable(code);
+        requireEditable(base);
         if (content == null || content.getBytes(StandardCharsets.UTF_8).length > properties.getMaxSkillFileBytes()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "SKILL.md 超出允许的文件大小。");
         }
         SkillDocument document = parser.parse(code, content);
-        SkillDocument system = parser.parse(code, systemSkills.detail(code).content());
+        SkillDocument system = parser.parse(base, systemSkills.detail(base).content());
         if (AssetExtractionSkillService.selectable(system)) {
             TenantAssetExtractionSkillPolicy.validateContract(system, document);
         }
@@ -93,9 +102,8 @@ public class TenantWorkflowSkillService {
         String revision = UUID.randomUUID().toString();
         if (current == null) {
             if (!Objects.equals(NEW_REVISION, expectedRevision)) throw conflict();
-            systemSkills.detail(code);
             try {
-                repository.insert(tenantId, document, revision, actor.userId());
+                repository.insert(tenantId, document, revision, actor.userId(), base);
             } catch (DuplicateKeyException exception) {
                 throw conflict();
             }
@@ -108,7 +116,9 @@ public class TenantWorkflowSkillService {
     @Transactional
     public void restore(Long tenantId, String code, String expectedRevision) {
         requireManager(tenantId);
-        requireEditable(code);
+        repository.base(tenantId, code, true);
+        var projects = repository.usingProjects(tenantId, code);
+        if (!projects.isEmpty()) throw new BusinessException(ErrorCode.WORKFLOW_SKILL_IN_USE, "请先更换以下项目使用的方案：" + String.join("、", projects));
         if (!repository.delete(tenantId, code, expectedRevision)) throw conflict();
     }
 
@@ -121,6 +131,6 @@ public class TenantWorkflowSkillService {
     }
 
     private BusinessException conflict() {
-        return new BusinessException(ErrorCode.WORKFLOW_SKILL_CONFLICT, "Skill 已被修改，请重新加载后再保存或恢复默认。");
+        return new BusinessException(ErrorCode.WORKFLOW_SKILL_CONFLICT, "Skill 已被修改，请重新加载后再保存或删除。");
     }
 }

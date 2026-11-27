@@ -290,7 +290,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
       }
       message.success(
         tenantMode
-          ? '团队 Skill 已保存，将与系统规则共同生效，团队规则优先'
+          ? '团队 Skill 已保存，可在项目中选择'
           : 'Skill 已保存并立即生效',
       );
       setMode(undefined);
@@ -419,8 +419,8 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
             )}
             {tenantMode && canEditRow(record) && record.scope === 'TENANT' && (
               <Popconfirm
-                title="恢复系统默认？当前团队的定制内容将被移除。"
-                okText="恢复默认"
+                title="删除此团队 Skill？此操作无法撤销。"
+                okText="确认删除"
                 cancelText="取消"
                 onConfirm={async () => {
                   if (tenantId === undefined) return;
@@ -430,14 +430,14 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
                       record.code,
                       record.revision,
                     );
-                    message.success('已恢复系统默认');
+                    message.success('团队 Skill 已删除');
                     await load(search);
                   } catch (caught) {
-                    message.error(errorMessage(caught, '恢复默认失败'));
+                    message.error(errorMessage(caught, '删除失败'));
                   }
                 }}
               >
-                <Button type="link">恢复系统默认</Button>
+                <Button type="link" danger>删除</Button>
               </Popconfirm>
             )}
             {editable && !tenantMode && record.scope !== 'TENANT' && (
@@ -477,7 +477,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
           title={tenantMode ? '团队 Skill' : 'Skill 管理'}
           description={
             tenantMode
-              ? '团队规则优先级 200，系统规则优先级 100；未冲突的系统规则、素材标签与占位方式继续生效。'
+              ? '维护本团队的资产提取和分镜方案。项目在更多设置中选用后生效。'
               : '管理完整 SKILL.md 创作规则，保存后由引用的 Agent 立即读取；团队版本由所属团队所有者或管理员维护。'
           }
         />
@@ -552,7 +552,6 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
                 <TenantSkillTemplatePicker
                   key={tenantId}
                   tenantId={tenantId}
-                  existingCodes={skills.map((skill) => skill.code)}
                   loading={templateLoading}
                   onCreate={createTenantSkill}
                 />
@@ -600,7 +599,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
         extra={
           mode !== 'view' && (
             <Button type="primary" loading={saving} onClick={save}>
-              保存并立即生效
+              {tenantMode ? "保存团队方案" : "保存并立即生效"}
             </Button>
           )
         }
@@ -610,7 +609,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
           showIcon
           title={
             tenantMode
-              ? '仅编辑本团队规则，不修改系统 Skill。两者共同生效，创作规则冲突时以本团队规则为准，可恢复系统默认。'
+              ? '在 name 中填写方案名称。保存后，仅选用此方案的项目在新任务中使用本规则。'
               : '保存后立即生效；修改会影响所有引用该 Skill 的 Agent。'
           }
           description={

@@ -104,7 +104,9 @@ public class StoryboardToolDataService {
         LockedMaterialSnapshot lockedMaterials = loadLockedMaterials(context);
         boolean materialOverwrite = Boolean.TRUE.equals(
             context.runState().get("materialOverwrite", Boolean.class));
-        StoryboardSkillVersion skillVersion = StoryboardSkillVersion.resolve(jdbc.queryForObject(
+        // A project can switch schemes while this queued run is executing.
+        Boolean frozenV2 = context.runState().get("storyboardSkillV2", Boolean.class);
+        StoryboardSkillVersion skillVersion = frozenV2 != null ? (frozenV2 ? StoryboardSkillVersion.V2 : StoryboardSkillVersion.V1) : StoryboardSkillVersion.resolve(jdbc.queryForObject(
             "select storyboard_skill_version from project where id=? and tenant_id=? and deleted_at is null",
             String.class, context.projectId(), context.tenantId()));
         StoryboardNormalizer.Result normalization = new StoryboardNormalizer(json).normalize(submitted, segments, skillVersion);
