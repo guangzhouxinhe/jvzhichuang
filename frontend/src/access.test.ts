@@ -84,7 +84,7 @@ describe('access', () => {
       tenantPermissions: ['MENU:AI_MANAGEMENT'],
     };
     expect(access(state).canManageTenantWorkflowSkills).toBe(false);
-    expect(access(state).canViewTenantWorkflowSkills).toBe(true);
+    expect(access(state).canViewTenantWorkflowSkills).toBe(false);
     expect(access(state).canEditWorkflowSkills).toBe(false);
     expect(access({ ...state, tenantPermissions: [] }).canManageTenantWorkflowSkills).toBe(false);
     expect(access({ ...state, selectedTenant: null }).canManageTenantWorkflowSkills).toBe(false);

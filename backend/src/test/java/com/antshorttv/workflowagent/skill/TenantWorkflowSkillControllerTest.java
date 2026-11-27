@@ -140,6 +140,10 @@ class TenantWorkflowSkillControllerTest extends RegistrationTestSupport {
         Long memberId = jdbc.queryForObject("select id from tenant_member where tenant_id=? and user_id=?",
             Long.class, owner.tenantId(), member.userId());
         Actor inTeam = new Actor(member.credential(), member.userId(), owner.tenantId());
+        mvc.perform(get(path(inTeam)).with(SessionTestSupport.authenticated(member.credential())))
+            .andExpect(status().isForbidden());
+        jdbc.update("insert into member_role(member_id,role_id,created_at) select ?,id,now() from `role` where tenant_id=? and code='MEMBER'", memberId, owner.tenantId());
+        jdbc.update("insert into role_permission(role_id,permission_id,created_at) select r.id,p.id,now() from `role` r join permission p on p.code='MENU:TENANT_WORKFLOW_SKILLS' where r.tenant_id=? and r.code='MEMBER'", owner.tenantId());
         mvc.perform(get(path(inTeam) + "/" + PLANNING + "/template")
                 .with(SessionTestSupport.authenticated(member.credential())))
             .andExpect(status().isForbidden());
@@ -168,6 +172,9 @@ class TenantWorkflowSkillControllerTest extends RegistrationTestSupport {
             .andExpect(status().isForbidden());
         mvc.perform(get(path(inTeam) + "/" + PLANNING).with(SessionTestSupport.authenticated(member.credential())))
             .andExpect(status().isOk());
+        jdbc.update("delete from role_permission where role_id=(select id from `role` where tenant_id=? and code='MEMBER') and permission_id=(select id from permission where code='MENU:TENANT_WORKFLOW_SKILLS')", owner.tenantId());
+        mvc.perform(get(path(inTeam) + "/" + PLANNING).with(SessionTestSupport.authenticated(member.credential())))
+            .andExpect(status().isForbidden());
         jdbc.update("update tenant_member set status='REMOVED' where id=?", memberId);
         mvc.perform(get(path(inTeam) + "/" + PLANNING + "/template")
                 .with(SessionTestSupport.authenticated(member.credential())))

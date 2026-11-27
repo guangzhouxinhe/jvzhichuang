@@ -548,6 +548,7 @@ public class RbacService {
             case "MENU_CREATION" -> "菜单 · 创作";
             case "MENU_WORKSPACE" -> "菜单 · 我的";
             case "MENU_MANAGEMENT" -> "菜单 · 管理";
+            case "MENU_MODEL_MANAGEMENT" -> "管理后台 · 大模型管理";
             case "TENANT" -> "团队管理";
             case "MEMBER" -> "成员管理";
             case "ROLE" -> "角色管理";

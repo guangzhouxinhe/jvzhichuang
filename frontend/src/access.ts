@@ -25,6 +25,9 @@ export default function access(
     initialState?.selectedTenant?.membership?.status === 'ACTIVE';
   const hasMenu = (name: string) =>
     hasActiveTenant && tenantPermissions.includes(`MENU:${name}`);
+  const canManageTenantWorkflowSkills = hasActiveTenant &&
+    (initialState?.selectedTenant?.membership?.memberType === 'OWNER' || initialState?.selectedTenant?.roles?.includes('ADMIN') === true);
+  const canViewTenantWorkflowSkills = canManageTenantWorkflowSkills || hasMenu('TENANT_WORKFLOW_SKILLS');
   const canUseProjectFeatures = hasMenu('PROJECTS') || hasMenu('SHORT_DRAMA_CREATION');
   const canUseDramaAdministration =
     hasActiveTenant &&
@@ -41,11 +44,8 @@ export default function access(
     canEditOperationsSettings: hasOperationsPermission('PLATFORM_OPERATIONS_SETTINGS_EDIT'),
     canAdmin: currentUser && currentUser.access === 'admin',
     // Shared team instructions are writable only by owners and active administrators.
-    canManageTenantWorkflowSkills:
-      hasActiveTenant &&
-      (initialState?.selectedTenant?.membership?.memberType === 'OWNER' ||
-        initialState?.selectedTenant?.roles?.includes('ADMIN') === true),
-    canViewTenantWorkflowSkills: hasActiveTenant,
+    canManageTenantWorkflowSkills,
+    canViewTenantWorkflowSkills,
     canManageRoles: currentUser && hasMenu('TEAM_MANAGEMENT'),
     canUseProjectCenter: hasMenu('PROJECTS'),
     canUseShortDramaCreation: hasMenu('SHORT_DRAMA_CREATION'),
@@ -77,7 +77,7 @@ export default function access(
     canViewAiManagement:
       hasOperationsPermission('PLATFORM_OPERATIONS_VIEW') ||
       currentUser &&
-      (hasActiveTenant ||
+      (canViewTenantWorkflowSkills || hasMenu('AI_MANAGEMENT') ||
         platformPermissions.includes('PLATFORM_AI_PROVIDER_VIEW') ||
         platformPermissions.includes('PLATFORM_AI_MODEL_VIEW') ||
         platformPermissions.includes('PLATFORM_AI_ACCOUNTING_VIEW') ||

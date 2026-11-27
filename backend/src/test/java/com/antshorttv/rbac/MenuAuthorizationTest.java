@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 class MenuAuthorizationTest {
     @Test
     void onlyMenuGrantsAuthorizeOperations() {
-        assertThat(MenuAuthorization.MENUS).hasSize(10);
+        assertThat(MenuAuthorization.MENUS).hasSize(11);
         assertThat(MenuAuthorization.allows(Set.of("ROLE:EDIT"), "ROLE:EDIT")).isFalse();
         assertThat(MenuAuthorization.allows(Set.of("PROJECT:EDIT_ALL"), "PROJECT:EDIT")).isFalse();
         assertThat(MenuAuthorization.allows(Set.of("MENU:PROJECTS"), "UNKNOWN")).isFalse();
@@ -33,7 +33,7 @@ class MenuAuthorizationTest {
     void defaultMemberMenusDoNotGrantTeamAdministration() {
         assertThat(RbacMenuPermissions.defaultsFor("MEMBER"))
             .contains("MENU:PROJECTS", "MENU:FREE_CREATION")
-            .doesNotContain("MENU:TEAM_MANAGEMENT", "MENU:AI_MANAGEMENT", "MENU:DRAMA_LIBRARY");
-        assertThat(RbacMenuPermissions.defaultsFor("ADMIN")).hasSize(10);
+            .doesNotContain("MENU:TEAM_MANAGEMENT", "MENU:AI_MANAGEMENT", "MENU:DRAMA_LIBRARY", "MENU:TENANT_WORKFLOW_SKILLS");
+        assertThat(RbacMenuPermissions.defaultsFor("ADMIN")).hasSize(11);
     }
 }

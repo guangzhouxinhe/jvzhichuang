@@ -79,7 +79,7 @@ class RbacControllerTest extends com.antshorttv.support.RegistrationTestSupport 
         mockMvc.perform(get("/api/tenants/%d/roles".formatted(tenant))
                 .with(com.antshorttv.support.SessionTestSupport.authenticated(member)))
             .andExpect(status().isForbidden());
-        assertThat(permissionMapper.selectList(null)).hasSize(10)
+        assertThat(permissionMapper.selectList(null)).hasSize(11)
             .allSatisfy(permission -> assertThat(permission.getType()).isEqualTo("MENU"));
         mockMvc.perform(post("/api/tenants/%d/roles".formatted(tenant))
                 .with(com.antshorttv.support.SessionTestSupport.authenticated(owner))
@@ -111,7 +111,7 @@ class RbacControllerTest extends com.antshorttv.support.RegistrationTestSupport 
         mockMvc.perform(get("/api/projects/" + other + "/metadata").header("X-Tenant-Id", tenant)
                 .with(com.antshorttv.support.SessionTestSupport.authenticated(member)))
             .andExpect(status().isForbidden());
-        assertThat(permissionMapper.selectList(null)).hasSize(10);
+        assertThat(permissionMapper.selectList(null)).hasSize(11);
     }
 
     private Long createMenuProject(String token, Long tenant, Long user, String code) throws Exception {
@@ -124,12 +124,12 @@ class RbacControllerTest extends com.antshorttv.support.RegistrationTestSupport 
     }
 
     @Test
-    void exposesTenTypedMenuPermissionsMatchingTheDatabaseCatalog() throws Exception {
+    void exposesTypedMenuPermissionsMatchingTheDatabaseCatalog() throws Exception {
         String token = registerUser("13800009016", "Menu Owner");
         mockMvc.perform(get("/api/permissions/tree")
                 .with(com.antshorttv.support.SessionTestSupport.authenticated(token)))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.data[*].children[?(@.type=='MENU')]", hasSize(10)))
+            .andExpect(jsonPath("$.data[*].children[?(@.type=='MENU')]", hasSize(11)))
             .andExpect(jsonPath("$.data[*].children[?(@.type=='MENU')].permissionCode",
                 containsInAnyOrder(RbacMenuPermissions.ALL.stream().map(RbacPermissionDefinition::code).toArray())));
         for (RbacPermissionDefinition definition : RbacMenuPermissions.ALL) {

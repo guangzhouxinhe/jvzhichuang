@@ -11,7 +11,10 @@ describe('team Skill role boundary', () => {
     tenantPermissions: ['MENU:AI_MANAGEMENT'],
   };
   it('allows members to read without granting editing or platform rights', () => {
-    const result = access({ ...member, tenantPermissions: [] });
+    expect(access(member).canViewTenantWorkflowSkills).toBe(false);
+    expect(access({ ...member, tenantPermissions: [] }).canViewAiManagement).toBe(false);
+    const result = access({ ...member, tenantPermissions: ['MENU:TENANT_WORKFLOW_SKILLS'] });
+    expect(result.canViewAiCallLogs).toBe(false);
     expect(result.canViewAiManagement).toBe(true);
     expect(result.canViewTenantWorkflowSkills).toBe(true);
     expect(result.canManageTenantWorkflowSkills).toBe(false);
