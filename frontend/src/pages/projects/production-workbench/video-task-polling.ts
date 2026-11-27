@@ -1,5 +1,6 @@
 import type { AiVideoTask } from './service';
 import { pollingDelay } from '@/utils/polling';
+import { refreshPoints } from '@/utils/point-refresh';
 
 /** Follow the logical task: its provider execution may change during avatar preparation. */
 export async function pollVideoTask(
@@ -14,7 +15,10 @@ export async function pollVideoTask(
     const task = await read(taskId, signal);
     signal?.throwIfAborted();
     onUpdate(task);
-    if (['SUCCEEDED', 'FAILED', 'CANCELED'].includes(task.status)) return task;
+    if (['SUCCEEDED', 'FAILED', 'CANCELED'].includes(task.status)) {
+      refreshPoints();
+      return task;
+    }
     await sleep(signal);
   }
 }

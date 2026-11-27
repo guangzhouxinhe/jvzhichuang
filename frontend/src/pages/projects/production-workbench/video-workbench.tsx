@@ -16,6 +16,7 @@ import ShotProductionWorkspace from './ShotProductionWorkspace';
 import StableImage from './StableImage';
 import {
   type AiVideoTask,
+  type AiVideoResult,
   createEpisodeComposeTask,
   downloadEpisodeStoryboardVideos,
   downloadEpisodeVideoVersion,
@@ -78,6 +79,7 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
   );
   const [workspace, setWorkspace] = useState<StoryboardWorkspacePage>();
   const [videoTasks, setVideoTasks] = useState<AiVideoTask[]>([]);
+  const [videoResults, setVideoResults] = useState<AiVideoResult[]>([]);
   const [versions, setVersions] = useState<EpisodeVideoVersion[]>([]);
   const [composeTasks, setComposeTasks] = useState<EpisodeComposeTask[]>([]);
   const [versionId, setVersionId] = useState<number>();
@@ -150,10 +152,13 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
       ]);
       if (obsolete()) return;
       const [media, versionResponse, taskResponse] = results;
-      if (media.status === 'fulfilled')
+      if (media.status === 'fulfilled') {
+        setVideoResults(media.value.flatMap((response) =>
+          (response.data.videoHistory || []).flatMap((page) => page.data)));
         setVideoTasks(
           media.value.flatMap((response) => response.data.videoTasks || []),
         );
+      }
       if (versionResponse.status === 'fulfilled') {
         const nextVersions = versionResponse.value.data.data.filter(
           (version) => !!version.videoUrl,
@@ -202,12 +207,14 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
   const selectedIndex = shots.findIndex((shot) => shot.id === selectedId);
   const selected = shots[selectedIndex];
   const selectedState = selected
-    ? getShotState(selected, videoTasks)
+    ? getShotState(selected, videoTasks, videoResults)
     : undefined;
   const version = versions.find((item) => item.id === versionId);
   const playableCount = shots.filter(
-    (shot) => !!getShotState(shot, videoTasks).src,
+    (shot) => !!getShotState(shot, videoTasks, videoResults).src,
   ).length;
+  // Composition and storyboard downloads use the explicitly selected version.
+  const selectedVideoCount = shots.filter((shot) => shot.currentShotVideoUrl || shot.currentVideoUrl).length;
   const busy = composeTasks.some((task) => runningStatuses.has(task.status));
   const shouldPoll =
     busy || videoTasks.some((task) => runningStatuses.has(task.status));
@@ -264,7 +271,7 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
   const canCompose =
     canEdit &&
     !!shots.length &&
-    playableCount === shots.length &&
+    selectedVideoCount === shots.length &&
     metadataReady &&
     !loading &&
     !refreshing &&
@@ -310,8 +317,8 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
   const download = async (kind: string) => {
     if (downloading || loading) return;
     if (kind === 'merged' && !version) return;
-    if (kind === 'shot' && (!selected || !selectedState?.src)) return;
-    if (kind === 'all' && (!activeEpisode || !playableCount)) return;
+    if (kind === 'shot' && (!selected || !(selected.currentShotVideoUrl || selected.currentVideoUrl))) return;
+    if (kind === 'all' && (!activeEpisode || !selectedVideoCount)) return;
     if (!['merged', 'shot', 'all'].includes(kind)) return;
     setDownloading(true);
     try {
@@ -339,7 +346,7 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
   );
   const visibleShots = shots.filter(
     (shot) =>
-      filter === 'all' || getShotState(shot, videoTasks).kind === filter,
+      filter === 'all' || getShotState(shot, videoTasks, videoResults).kind === filter,
   );
   const totalDuration = shots.reduce(
     (total, shot) => total + Math.max(0, shot.durationSeconds || 0),
@@ -453,14 +460,14 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
                   {
                     key: 'shot',
                     label: '下载分镜视频',
-                    disabled: !selectedState?.src || loading || downloading,
+                    disabled: !(selected?.currentShotVideoUrl || selected?.currentVideoUrl) || loading || downloading,
                   },
                   {
                     key: 'all',
                     label: '下载所有视频',
                     disabled:
                       !activeEpisode ||
-                      !playableCount ||
+                      !selectedVideoCount ||
                       loading ||
                       downloading,
                   },
@@ -486,8 +493,8 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
               title={
                 !canEdit
                   ? '当前账号无编辑权限'
-                  : playableCount < shots.length
-                    ? '本集所有分镜视频就绪后可合成'
+                  : selectedVideoCount < shots.length
+                    ? '请在分镜页为本集所有分镜选用视频后合成'
                     : undefined
               }
               onClick={() => setComposeOpen(true)}
@@ -536,7 +543,7 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
               poster={
                 mode === 'episode'
                   ? version?.coverUrl || undefined
-                  : selected?.firstFrameUrl || undefined
+                  : selectedState?.cover
               }
               label={
                 mode === 'episode'
@@ -638,7 +645,7 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
               </div>
               <div className="video-shot-cards">
                 {visibleShots.map((shot) => {
-                  const state = getShotState(shot, videoTasks);
+                  const state = getShotState(shot, videoTasks, videoResults);
                   return (
                     <button
                       type="button"
@@ -662,7 +669,7 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
                       <span className="video-shot-thumbnail">
                         <StableImage
                           src={
-                            shot.firstFrameThumbnailUrl || shot.firstFrameUrl
+                            state.cover
                           }
                           alt={`分镜${shot.shotNo}缩略图`}
                           style={{ position: 'absolute', inset: 0 }}

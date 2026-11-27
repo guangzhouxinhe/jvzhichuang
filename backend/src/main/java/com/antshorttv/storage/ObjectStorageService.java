@@ -179,35 +179,59 @@ public class ObjectStorageService {
     }
 
     public void uploadFile(String storagePath, Path file, String contentType) {
-        if (transfers != null) {
-            try {
-                String key = keys.objectKey(storagePath);
-                ObjectMetadata metadata = new ObjectMetadata();
-                metadata.setContentLength(Files.size(file));
-                metadata.setContentType(contentType == null || contentType.isBlank()
-                    ? "application/octet-stream" : contentType);
-                PutObjectRequest request = new PutObjectRequest(properties.getBucket(), key, file.toFile());
-                request.setMetadata(metadata);
-                request.setStorageClass(StorageClass.fromValue(properties.getStorageClass()));
-                metrics.record("MULTIPART_UPLOAD", "upload", Files.size(file), () -> {
-                    transfers.upload(request).waitForUploadResult();
-                    return null;
-                });
-                return;
-            } catch (InterruptedException exception) {
-                Thread.currentThread().interrupt();
-                throw storageFailure("对象存储上传被中断", exception);
-            } catch (Exception exception) {
-                throw storageFailure("对象存储上传失败", exception);
-            }
-        }
-        try (InputStream input = Files.newInputStream(file)) {
-            upload(storagePath, input, Files.size(file), contentType);
-        } catch (BusinessException exception) {
-            throw exception;
+        try {
+            uploadFileOnce(storagePath, file, contentType);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw storageFailure("对象存储上传被中断", exception);
         } catch (Exception exception) {
+            // A previous attempt may have stored the original before publication failed.
+            // Never overwrite it: accept a replay only after comparing every byte.
+            if (isCopyConflict(exception)
+                && verifiedFileReplay(storagePath, file, contentType)) return;
             throw storageFailure("对象存储上传失败", exception);
         }
+    }
+
+    private boolean verifiedFileReplay(String storagePath, Path file, String contentType) {
+        String key = keys.objectKey(storagePath);
+        if (!isImmutableOriginalKey(key)) return false;
+        try (COSObject object = cos.getObject(properties.getBucket(), key);
+             InputStream local = Files.newInputStream(file)) {
+            InputStream remote = object.getObjectContent();
+            ObjectMetadata metadata = object.getObjectMetadata();
+            String expectedType = contentType == null || contentType.isBlank()
+                ? "application/octet-stream" : contentType;
+            if (metadata.getContentLength() != Files.size(file)
+                || !same(expectedType, metadata.getContentType())) return false;
+            byte[] buffer = new byte[64 * 1024];
+            int count;
+            while ((count = local.read(buffer)) != -1) {
+                if (!java.util.Arrays.equals(java.util.Arrays.copyOf(buffer, count), remote.readNBytes(count))) {
+                    return false;
+                }
+            }
+            return remote.read() == -1;
+        } catch (Exception unavailable) {
+            return false;
+        }
+    }
+
+    private void uploadFileOnce(String storagePath, Path file, String contentType) throws Exception {
+        String key = keys.objectKey(storagePath);
+        ObjectMetadata metadata = new ObjectMetadata();
+        metadata.setContentLength(Files.size(file));
+        metadata.setContentType(contentType == null || contentType.isBlank()
+            ? "application/octet-stream" : contentType);
+        PutObjectRequest request = new PutObjectRequest(properties.getBucket(), key, file.toFile());
+        request.setMetadata(metadata);
+        request.setStorageClass(StorageClass.fromValue(properties.getStorageClass()));
+        if (isImmutableOriginalKey(key)) request.putCustomRequestHeader("x-cos-forbid-overwrite", "true");
+        metrics.record("MULTIPART_UPLOAD", "upload", Files.size(file), () -> {
+            if (transfers == null) cos.putObject(request);
+            else transfers.upload(request).waitForUploadResult();
+            return null;
+        });
     }
 
     public StoredObject metadata(String storagePath) {

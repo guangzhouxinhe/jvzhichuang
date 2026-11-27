@@ -4,7 +4,7 @@
 Implement phase one in verified batches, prioritizing new files and minimal existing-file integration.
 
 ## Next Step
-Complete remaining account/grant acceptance coverage and rollback rehearsal; obtain real-environment acceptance prerequisites.
+User requested a checkpoint before continuing. Resume from docs/handoff-20261124.md: verify CAM permission for XinheAssetsCVMRole on the new COS bucket, then restore and verify all 150 cached style display images. Do not mark live acceptance complete.
 
 ## Current Phase
 Phase 13 (Integrated verification and runbook)

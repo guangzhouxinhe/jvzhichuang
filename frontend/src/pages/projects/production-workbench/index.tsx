@@ -12,8 +12,10 @@ import { history, Outlet, useLocation, useParams } from '@umijs/max';
 import { App, Button, Flex, Input, Modal, Result, Spin, Typography } from 'antd';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import DownloadCenterEntry from '@/components/SidebarAccount/DownloadCenterEntry';
 import { getCurrentTenantId } from '@/services/account-team/auth';
 import { queryTeamPointAccount } from '@/services/account-team/points';
+import { subscribePointRefresh } from '@/utils/point-refresh';
 import type { Project } from '@/services/account-team/types';
 import { queryProjectMetadata, updateProject } from '@/services/account-team/project';
 import { formatPoints } from '@/utils/points';
@@ -92,19 +94,26 @@ const ProductionWorkbench = () => {
       return;
     }
     let active = true;
-    queryTeamPointAccount(tenantId)
-      .then((response) => {
-        if (active) {
-          setPointBalance(response.data?.balance);
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setPointBalance(undefined);
-        }
-      });
+    let requestId = 0;
+    const refresh = () => {
+      const currentRequest = ++requestId;
+      return queryTeamPointAccount(tenantId)
+        .then((response) => {
+          if (active && currentRequest === requestId) {
+            setPointBalance(response.data?.balance);
+          }
+        })
+        .catch(() => {
+          if (active && currentRequest === requestId) {
+            setPointBalance(undefined);
+          }
+        });
+    };
+    void refresh();
+    const unsubscribe = subscribePointRefresh(refresh);
     return () => {
       active = false;
+      unsubscribe();
     };
   }, []);
 
@@ -307,6 +316,8 @@ const ProductionWorkbench = () => {
           })}
         </Flex>
 
+        <Flex align="center" gap={12}>
+        <DownloadCenterEntry />
         <button
           type="button"
           aria-label={`团队积分 ${pointBalance == null ? '-' : formatPoints(pointBalance)}，前往充值中心`}
@@ -330,6 +341,7 @@ const ProductionWorkbench = () => {
         >
           ✦ {pointBalance == null ? '-' : formatPoints(pointBalance)}
         </button>
+        </Flex>
       </header>
 
       <main

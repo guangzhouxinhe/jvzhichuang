@@ -440,6 +440,59 @@ class ObjectStorageServiceCosTest {
             .isInstanceOf(BusinessException.class);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void reusesIdenticalFileAfterUploadConflict(boolean multipart) throws Exception {
+        fileReplay(multipart, new byte[] {1, 2, 3}, "video/mp4", true);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void rejectsDifferentFileAfterUploadConflict(boolean multipart) throws Exception {
+        fileReplay(multipart, new byte[] {1, 2, 4}, "video/mp4", false);
+        fileReplay(multipart, new byte[] {1, 2, 3, 4}, "video/mp4", false);
+        fileReplay(multipart, new byte[] {1, 2, 3}, "image/jpeg", false);
+    }
+
+    private void fileReplay(boolean multipart, byte[] stored, String type, boolean accepted) throws Exception {
+        COS cos = mock(COS.class);
+        TransferManager transfers = multipart ? mock(TransferManager.class) : null;
+        var conflict = new com.qcloud.cos.exception.CosServiceException("already exists");
+        conflict.setStatusCode(409);
+        conflict.setErrorCode("FileAlreadyExists");
+        if (multipart) {
+            Upload upload = mock(Upload.class);
+            when(transfers.upload(any(PutObjectRequest.class))).thenReturn(upload);
+            when(upload.waitForUploadResult()).thenThrow(conflict);
+        } else {
+            when(cos.putObject(any(PutObjectRequest.class))).thenThrow(conflict);
+        }
+        String key = "materials/1/2/videos/202611/3/result/original.mp4";
+        COSObject object = new COSObject();
+        ObjectMetadata metadata = new ObjectMetadata();
+        metadata.setContentLength(stored.length);
+        metadata.setContentType(type);
+        object.setObjectMetadata(metadata);
+        var input = org.mockito.Mockito.spy(new ByteArrayInputStream(stored));
+        object.setObjectContent(new com.qcloud.cos.model.COSObjectInputStream(input,
+            mock(org.apache.http.client.methods.HttpRequestBase.class)));
+        when(cos.getObject("antv-1418200553", key)).thenReturn(object);
+        Path file = Files.createTempFile("video-replay-", ".mp4");
+        try {
+            Files.write(file, new byte[] {1, 2, 3});
+            var storage = service(cos, transfers);
+            if (accepted) {
+                storage.uploadFile(key, file, "video/mp4");
+                verify(input).close();
+            } else {
+                assertThatThrownBy(() -> storage.uploadFile(key, file, "video/mp4"))
+                    .isInstanceOf(BusinessException.class).hasMessageContaining("already exists");
+            }
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
     private final class CopyReplayFixture {
         private final COS cos = mock(COS.class);
         private final String targetKey = "materials/11/uploads/202610/session-replay/v1/original.mp4";

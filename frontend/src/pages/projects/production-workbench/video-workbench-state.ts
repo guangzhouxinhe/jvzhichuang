@@ -1,5 +1,6 @@
 import {
   type AiVideoTask,
+  type AiVideoResult,
   queryStoryboardWorkspace,
   type StoryboardShot,
   type StoryboardWorkspacePage,
@@ -63,8 +64,13 @@ export async function loadVideoEpisode(
   return { ...data, storyboards: shots };
 }
 
-export function getShotState(shot: StoryboardShot, tasks: AiVideoTask[]) {
-  const src = shot.currentShotVideoUrl || shot.currentVideoUrl || undefined;
+export function getShotState(shot: StoryboardShot, tasks: AiVideoTask[], history: AiVideoResult[] = []) {
+  const results = [...history, ...tasks.filter((task) => task.storyboardId === shot.id).flatMap((task) => task.results || [])]
+    .filter((result) => result.storyboardId === shot.id && result.status === 'ACTIVE' && result.videoUrl)
+    .sort((a, b) => b.id - a.id);
+  const result = results.find((item) => item.id === shot.currentVideoResultId)
+    || results.find((item) => item.isSelected) || results[0];
+  const src = shot.currentShotVideoUrl || shot.currentVideoUrl || result?.videoUrl || undefined;
   const task = tasks
     .filter((item) => item.storyboardId === shot.id)
     .sort((a, b) => b.id - a.id)[0];
@@ -83,6 +89,7 @@ export function getShotState(shot: StoryboardShot, tasks: AiVideoTask[]) {
   };
   return {
     src,
+    cover: result?.coverUrl || shot.firstFrameThumbnailUrl || shot.firstFrameUrl || undefined,
     kind,
     label: kind === 'generating' && task?.executionPhase === 'AVATAR_PREPARING' ? '智能虚拟化中' : labels[kind],
     error: task?.errorMessage,

@@ -63,6 +63,16 @@ afterEach(() => {
 });
 
 describe('live button point estimates', () => {
+  it.each(['focus', 'visibilitychange'])('recovers an insufficient quote on %s', async (event) => {
+    mocks.request.mockResolvedValue(response(10, false));
+    render(<PointEstimateButton operations={operations()}>生成视频</PointEstimateButton>);
+    await advance();
+    expect(screen.getByRole('button', { name: /生成视频/ })).toBeDisabled();
+    mocks.request.mockResolvedValue(response(10, true));
+    await settle(() => (event === 'focus' ? window : document).dispatchEvent(new Event(event)));
+    await advance();
+    expect(screen.getByRole('button', { name: /生成视频/ })).toBeEnabled();
+  });
   it('shows only rounded points and preserves the provided icon in points mode', async () => {
     mocks.request.mockResolvedValue(response(127.2, false));
     render(

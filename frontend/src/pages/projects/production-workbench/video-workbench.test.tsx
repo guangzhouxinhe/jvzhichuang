@@ -108,6 +108,15 @@ beforeEach(() => {
 });
 
 describe('video preview workbench', () => {
+  it('shows generated history as ready with video covers without creating placeholder cards', async () => {
+    mocks.queryStoryboardWorkspace.mockResolvedValue(page(1, shots.map(({ firstFrameUrl: _frame, currentVideoUrl: _video, currentShotVideoUrl: _shot, ...shot }) => shot) as any));
+    mocks.queryStoryboardMedia.mockResolvedValue({ data: { videoTasks: [], videoHistory: shots.map((shot) => ({ storyboardId: shot.id, data: [{ id: shot.id, storyboardId: shot.id, status: 'ACTIVE', videoUrl: `/video-${shot.id}.mp4`, coverUrl: `/cover-${shot.id}.jpg` }] })) } });
+    render(<VideoWorkbench projectId={44} />);
+    await screen.findByRole('button', { name: '分镜2，已就绪' });
+    expect(screen.getByAltText('分镜1缩略图')).toHaveAttribute('src', '/cover-31.jpg');
+    expect(screen.getByAltText('分镜2缩略图')).toHaveAttribute('src', '/cover-32.jpg');
+    expect(document.querySelectorAll('.video-shot-card')).toHaveLength(2);
+  });
   it('plays missing and real clips in sequence and stops at the final storyboard', async () => {
     mocks.queryStoryboardWorkspace.mockResolvedValue(page(1, [
       { ...shots[1], durationSeconds: 1 },

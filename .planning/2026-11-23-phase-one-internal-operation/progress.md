@@ -131,4 +131,10 @@
 - Third consecutive real-environment blocker audit: env/backend env and required process configuration still absent, no user-selected test deployment. Local evidence index finalized; live browser/COS/CI/AI/config recovery cannot proceed without external environment. Goal to be marked blocked after evidence commit; unfinished requirements retained.
 
 ## 2026-11-24 deployment
+ 
 - User authorized deployment to 106.52.2.124. Installed isolated MySQL/Java application; preserved existing domain sites. Flyway applied 172 migrations, latest 178, zero failed. Public HTTP frontend/capabilities and authenticated login/team query passed. Removed bootstrap password and verified restart login. Initial database snapshot saved server-side. See docs/deployment-20261124.md for paths, artifact hashes, rollback and remaining acceptance. No business source/governance changes.
+
+## 2026-11-24 checkpoint requested by user
+- AI provider configured through audited application API; default TEXT gpt-6.1-sol and IMAGE gpt-image-2. Both upstream smoke calls succeeded; application billing/media end-to-end pending.
+- Recovered 150 public style display images on server, all decoded successfully. New COS List/Put denied for CVM role; no successful upload or media registration. User has not confirmed CAM update.
+- Full sanitized resume details: docs/handoff-20261124.md. Stop online mutations at this checkpoint; resume with permission verification and existing cached assets.

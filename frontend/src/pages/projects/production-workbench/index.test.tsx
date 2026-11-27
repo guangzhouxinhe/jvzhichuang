@@ -97,6 +97,7 @@ vi.mock('@ant-design/icons', () => ({
   ArrowRightOutlined: () => <span>next</span>,
   BookOutlined: () => <span>book</span>,
   CheckCircleFilled: () => <span>checked</span>,
+  DownloadOutlined: () => <span>download</span>,
   EditOutlined: () => <span>edit</span>,
   PictureOutlined: () => <span>picture</span>,
   RobotOutlined: () => <span>robot</span>,
@@ -107,6 +108,38 @@ vi.mock('@ant-design/icons', () => ({
 }));
 
 describe('ProductionWorkbench shell', () => {
+  it('shows download feedback and opens the download center without the global sidebar', async () => {
+    render(<ProductionWorkbench />);
+    await screen.findByTestId('outlet');
+    fireEvent(window, new CustomEvent('download-center-created'));
+    expect(mocks.app.message.success).toHaveBeenCalledWith(
+      expect.objectContaining({ content: expect.anything() }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: '下载中心' }));
+    expect(mocks.historyPush).toHaveBeenCalledWith('/downloads');
+  });
+  it('ignores an older balance response and removes refresh listeners on unmount', async () => {
+    let resolveOld!: (value: { data: { balance: number } }) => void;
+    mocks.queryTeamPointAccount.mockReturnValueOnce(new Promise((resolve) => { resolveOld = resolve; }));
+    const view = render(<ProductionWorkbench />);
+    mocks.queryTeamPointAccount.mockResolvedValue({ data: { balance: 50 } });
+    fireEvent(window, new Event('point-estimate-invalidated'));
+    await screen.findByRole('button', { name: '团队积分 50，前往充值中心' });
+    resolveOld({ data: { balance: 88 } });
+    await waitFor(() => expect(screen.getByRole('button', { name: '团队积分 50，前往充值中心' })).toBeInTheDocument());
+    view.unmount();
+    mocks.queryTeamPointAccount.mockClear();
+    fireEvent(window, new Event('focus'));
+    fireEvent(window, new Event('point-estimate-invalidated'));
+    expect(mocks.queryTeamPointAccount).not.toHaveBeenCalled();
+  });
+  it.each(['point-estimate-invalidated', 'focus'])('refreshes the header balance on %s', async (event) => {
+    render(<ProductionWorkbench />);
+    await screen.findByRole('button', { name: '团队积分 88，前往充值中心' });
+    mocks.queryTeamPointAccount.mockResolvedValue({ data: { balance: 50 } });
+    fireEvent(window, new Event(event));
+    await screen.findByRole('button', { name: '团队积分 50，前往充值中心' });
+  });
   it('loads metadata for the shell without fetching the project script body', async () => {
     render(<ProductionWorkbench />);
     await screen.findByTestId('outlet');

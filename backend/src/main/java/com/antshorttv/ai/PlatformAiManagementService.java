@@ -198,19 +198,29 @@ public class PlatformAiManagementService {
                         .eq(AiModelEntity::getStatus, "ENABLED")
                         .orderByDesc(AiModelEntity::getSort))
                     .stream()
+                    .sorted(java.util.Comparator.comparing(candidate -> !"TEXT".equals(candidate.getServiceType())))
                     .filter(candidate -> capabilityMapper.selectList(new LambdaQueryWrapper<AiModelCapabilityEntity>()
                         .eq(AiModelCapabilityEntity::getModelId, candidate.getId())
-                        .eq(AiModelCapabilityEntity::getStatus, "ENABLED")).stream().anyMatch(capability -> "TEXT_GENERATION".equals(capability.getCapability()) || ("Gemini".equals(provider.getCode()) && "IMAGE".equals(candidate.getServiceType()) && "IMAGE_GENERATION".equals(capability.getCapability()))))
+                        .eq(AiModelCapabilityEntity::getStatus, "ENABLED")).stream().anyMatch(capability ->
+                            ("TEXT".equals(candidate.getServiceType()) && "TEXT_GENERATION".equals(capability.getCapability()))
+                              || ("Gemini".equals(provider.getCode()) && "IMAGE".equals(candidate.getServiceType())
+                                  && "IMAGE_GENERATION".equals(capability.getCapability()))
+                            || ("VIDEO".equals(candidate.getServiceType()) && "VIDEO_GENERATION".equals(capability.getCapability())
+                                && (VolcengineProviderCodes.isArk(provider.getCode()) || "火山".equals(provider.getCode())))))
                     .findFirst()
                     .orElseThrow(() -> new AiGatewayException(ErrorCode.AI_MODEL_NOT_FOUND, "服务商没有启用的模型能力。"));
                 if ("Gemini".equals(provider.getCode()) && "IMAGE".equals(model.getServiceType())) {
-                    // 只查询模型列表，不在连接测试中触发付费生图。
+                    // 连接测试只查模型列表，避免按钮测试产生生图费用。
                     new GeminiNativeImageClient(aiSecretCodec, new com.fasterxml.jackson.databind.ObjectMapper()).testConnection(config, model);
-                    message = "Gemini 连接、鉴权及模型可见性通过；未发起生图。";
+                    message = "Gemini 连接、鉴权及模型可见性通过；未发起生图，生成能力仍需实际验证。";
+                } else if ("VIDEO".equals(model.getServiceType())) {
+                    new com.antshorttv.video.SeedanceArkVideoProviderAdapter(aiSecretCodec, new com.fasterxml.jackson.databind.ObjectMapper())
+                        .testConnection(config, model);
+                    message = "视频服务连接及鉴权通过，未验证模型生成权限；未创建视频任务。";
                 } else {
-                AiModelRoute route = aiModelRouter.route(model.getId(), AiCapability.TEXT.modelServiceType());
-                route.adapter().text(provider, config, model, new AiTextRequest(null, "连接测试", 0.0, 8, null));
-                message = "服务配置可用。";
+                    AiModelRoute route = aiModelRouter.route(model.getId(), AiCapability.TEXT.modelServiceType());
+                    route.adapter().text(provider, config, model, new AiTextRequest(null, "连接测试", 0.0, 8, null));
+                    message = "服务配置可用。";
                 }
                 status = "SUCCESS";
             } catch (Exception exception) {

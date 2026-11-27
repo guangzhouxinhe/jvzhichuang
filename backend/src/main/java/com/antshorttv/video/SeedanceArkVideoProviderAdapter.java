@@ -263,6 +263,17 @@ public class SeedanceArkVideoProviderAdapter extends AiProviderAdapter {
         return content;
     }
 
+    public void testConnection(AiProviderConfigEntity config, AiModelEntity model) throws Exception {
+        requireEndpointId(model);
+        HttpRequest request = baseRequest(config, TASKS_PATH + "?page_size=1", "connectivity-test")
+            .timeout(Duration.ofSeconds(15))
+            .GET().build();
+        JsonNode body = response(httpClient.send(request, HttpResponse.BodyHandlers.ofString()));
+        if (!body.path("items").isArray()) {
+            throw new IllegalStateException("火山方舟连接测试未返回有效的视频任务列表。");
+        }
+    }
+
     private JsonNode post(AiProviderConfigEntity config, String path, Map<String, Object> payload, String idempotencyKey) throws Exception {
         HttpRequest request = baseRequest(config, path, idempotencyKey)
             .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(payload)))

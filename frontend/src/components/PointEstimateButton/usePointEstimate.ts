@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { subscribePointRefresh } from '@/utils/point-refresh';
 import {
   fetchPointEstimate,
   type PointEstimate,
@@ -47,9 +48,7 @@ export default function usePointEstimate(
       setState(undefined);
       setRevision((value) => value + 1);
     };
-    window.addEventListener('point-estimate-invalidated', invalidate);
-    return () =>
-      window.removeEventListener('point-estimate-invalidated', invalidate);
+    return subscribePointRefresh(invalidate);
   }, []);
 
   useEffect(() => {

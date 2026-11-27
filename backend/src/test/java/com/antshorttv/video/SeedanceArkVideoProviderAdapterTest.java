@@ -25,6 +25,32 @@ class SeedanceArkVideoProviderAdapterTest {
     private final AiSecretCodec secretCodec = new AiSecretCodec("seedance-test-secret");
 
     @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {401, 403, 500})
+    void connectionTestRejectsProviderHttpErrors(int status) throws Exception {
+        HttpServer server = server(exchange -> writeJson(exchange, status,
+            "{\"error\":{\"message\":\"connection denied\"}}"));
+        try {
+            var adapter = new SeedanceArkVideoProviderAdapter(secretCodec, objectMapper);
+            assertThatThrownBy(() -> adapter.testConnection(config(server), model("ep-configured")))
+                .hasMessageContaining("HTTP " + status);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void connectionTestRejectsUnrelatedSuccessfulResponse() throws Exception {
+        HttpServer server = server(exchange -> writeJson(exchange, 200, "{}"));
+        try {
+            var adapter = new SeedanceArkVideoProviderAdapter(secretCodec, objectMapper);
+            assertThatThrownBy(() -> adapter.testConnection(config(server), model("ep-configured")))
+                .hasMessageContaining("有效的视频任务列表");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings={"InputVideoSensitiveContentDetected","InputAudioSensitiveContentDetected","OutputVideoSensitiveContentDetected","InputTextSensitiveContentDetected"})
     void structuredNonImagePrivacyRejectionsCannotTriggerAvatarRecovery(String code) throws Exception {
         HttpServer server=server(exchange->writeJson(exchange,200,

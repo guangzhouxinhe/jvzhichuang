@@ -292,9 +292,7 @@ describe('WorkflowSkillsPage', () => {
     expect(mocks.queryTenantSkill).not.toHaveBeenCalled();
     expect(mocks.querySkill).not.toHaveBeenCalled();
     expect(mocks.querySkills).not.toHaveBeenCalled();
-    expect(
-      screen.queryByLabelText('新增团队 Skill 类型'),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByLabelText('新增团队 Skill 类型')).not.toBeInTheDocument());
   });
 
   it('keeps the editor closed on template failure and allows retry', async () => {

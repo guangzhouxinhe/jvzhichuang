@@ -1124,7 +1124,7 @@ describe('ProductionWorkbench script page', () => {
       ...response.data.storyboards[0], id: 301, visualDescription: '新生成的分镜正文',
     }] } });
     mocks.queryAssetSettingsSummary.mockReturnValue(new Promise(() => {}));
-    fireEvent.click(screen.getByRole('button', { name: /生成本集分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
     await waitFor(() => expect((screen.getByLabelText('分镜1剧本原文') as HTMLTextAreaElement).value).toContain('新生成的分镜正文'));
   });
 
@@ -1141,7 +1141,7 @@ describe('ProductionWorkbench script page', () => {
       ...response.data.storyboards[0], videoPrompt: '重新生成的提示词',
       promptDocument: { version: 2, nodes: [{ type: 'text', text: '重新生成的提示词' }] },
     }] } });
-    fireEvent.click(screen.getByRole('button', { name: /生成本集分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
     await waitFor(() => expect(screen.getByLabelText('分镜1视频提示词')).toHaveTextContent('重新生成的提示词'));
   });
 
@@ -1186,7 +1186,7 @@ describe('ProductionWorkbench script page', () => {
     await waitFor(() => expect(mocks.queryStoryboardEditorPage).toHaveBeenLastCalledWith(1, {
       episodeNo: 2, current: 3, pageSize: 20,
     }));
-    fireEvent.click(screen.getByRole('button', { name: /生成本集分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
     await waitFor(() => expect(mocks.queryStoryboardEditorPage).toHaveBeenCalledTimes(3));
     expect(mocks.queryStoryboardEditorPage).toHaveBeenLastCalledWith(1, { episodeNo: 2, current: 2, pageSize: 20 });
     expect(mocks.queryStoryboardWorkspace).not.toHaveBeenCalled();
@@ -1232,7 +1232,7 @@ describe('ProductionWorkbench script page', () => {
     mocks.queryStoryboardEditorPage.mockResolvedValue({ data: { ...response.data,
       storyboardNavigation: [{ id: 101, shotNo: 1, hasVideo: false }, { id: 141, shotNo: 41, hasVideo: true }],
     } });
-    fireEvent.click(screen.getByRole('button', { name: /生成本集分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
     expect(await screen.findByRole('button', { name: '跳转到分镜41' })).toHaveAttribute('title', '分镜41 · 已有视频');
     expect(mocks.queryStoryboardWorkspace).not.toHaveBeenCalled();
   });
@@ -3165,9 +3165,9 @@ describe('ProductionWorkbench script page', () => {
 
   it('submits only the selected active episode and refreshes after completion', async () => {
     render(<ProductionWorkbench />);
-    await waitFor(() => expect(screen.getByRole('button', { name: /生成本集分镜/ })).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: /重生本集分镜提示词/ })).not.toBeDisabled());
 
-    fireEvent.click(screen.getByRole('button', { name: /生成本集分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
 
     await waitFor(() => {
       expect(mocks.breakdownStoryboards).toHaveBeenCalledWith(1, {
@@ -3213,7 +3213,7 @@ describe('ProductionWorkbench script page', () => {
       mocks.pollExecution.mockReturnValueOnce(task.promise);
       const view = render(<ProductionWorkbench />);
       await screen.findByRole('textbox', { name: '分镜1视频提示词' });
-      fireEvent.click(screen.getByRole('button', { name: /生成本集分镜/ }));
+      fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
       await waitFor(() => expect(mocks.pollExecution).toHaveBeenCalled());
       return { task, view };
     };
@@ -3523,7 +3523,7 @@ describe('ProductionWorkbench script page', () => {
     render(<ProductionWorkbench />);
     await screen.findByText('分镜1');
 
-    fireEvent.click(screen.getByRole('button', { name: /生成本集分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
 
     expect(await screen.findByText('生成成功，有 1 条质量告警')).toBeInTheDocument();
     expect(screen.queryByText('后端规范化 5 项')).not.toBeInTheDocument();
@@ -4304,7 +4304,7 @@ describe('ProductionWorkbench script page', () => {
     render(<ProductionWorkbench />);
 
     expect(await screen.findByText(text)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /生成本集分镜/ }).hasAttribute('disabled'))
+    expect(screen.getByRole('button', { name: /重生本集分镜提示词/ }).hasAttribute('disabled'))
       .toBe(['PENDING', 'RUNNING'].includes(status));
     fireEvent.click(screen.getByRole('button', { name: '2' }));
     expect(await screen.findByText('请先完成分镜视频生成')).toBeInTheDocument();
@@ -4322,7 +4322,7 @@ describe('ProductionWorkbench script page', () => {
     });
     render(<ProductionWorkbench />);
     await screen.findByText('请先完成分镜视频生成');
-    fireEvent.click(screen.getByRole('button', { name: /生成本集分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
     expect(await screen.findByText('等待生成分镜')).toBeInTheDocument();
 
     act(() => updateExecution({ id: 7100, status: 'RUNNING' }));

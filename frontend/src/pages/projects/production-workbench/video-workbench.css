@@ -350,7 +350,8 @@
 }
 .video-shot-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(0, 145px));
+  justify-content: center;
   align-content: start;
   flex: 1;
   gap: 10px;

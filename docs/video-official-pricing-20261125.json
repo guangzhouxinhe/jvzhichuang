@@ -1,0 +1,357 @@
+{
+  "operation": "volcengine-official-video-pricing-20261125",
+  "source": "https://docs.volcengine.com/docs/ark/model-pricing?lang=zh",
+  "sourceUpdated": "2026-11-24 15:16:01",
+  "pointMultiplier": 210,
+  "unpublishTestVersions": [],
+  "models": [
+    {
+      "id": 1,
+      "code": "SEEDANCE_2_0_FAST",
+      "expectedCostVersion": null,
+      "expectedPointVersion": null,
+      "components": [
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "37",
+          "pointRate": "7770",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "480p",
+            "referenceVideo": "false"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "22",
+          "pointRate": "4620",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "480p",
+            "referenceVideo": "true"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "37",
+          "pointRate": "7770",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "720p",
+            "referenceVideo": "false"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "22",
+          "pointRate": "4620",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "720p",
+            "referenceVideo": "true"
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "code": "SEEDANCE_2_0_STANDARD",
+      "expectedCostVersion": null,
+      "expectedPointVersion": null,
+      "components": [
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "46",
+          "pointRate": "9660",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "480p",
+            "referenceVideo": "false"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "28",
+          "pointRate": "5880",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "480p",
+            "referenceVideo": "true"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "46",
+          "pointRate": "9660",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "720p",
+            "referenceVideo": "false"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "28",
+          "pointRate": "5880",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "720p",
+            "referenceVideo": "true"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "51",
+          "pointRate": "10710",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "1080p",
+            "referenceVideo": "false"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "31",
+          "pointRate": "6510",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "1080p",
+            "referenceVideo": "true"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "26",
+          "pointRate": "5460",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "4k",
+            "referenceVideo": "false"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "16",
+          "pointRate": "3360",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "4k",
+            "referenceVideo": "true"
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "code": "SEEDANCE_2_5",
+      "expectedCostVersion": null,
+      "expectedPointVersion": null,
+      "components": [
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "70",
+          "pointRate": "14700",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "480p",
+            "referenceVideo": "false"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "42",
+          "pointRate": "8820",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "480p",
+            "referenceVideo": "true"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "70",
+          "pointRate": "14700",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "720p",
+            "referenceVideo": "false"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "42",
+          "pointRate": "8820",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "720p",
+            "referenceVideo": "true"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "77",
+          "pointRate": "16170",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "1080p",
+            "referenceVideo": "false"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "46",
+          "pointRate": "9660",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "1080p",
+            "referenceVideo": "true"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "31",
+          "pointRate": "6510",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "4k",
+            "referenceVideo": "false"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "19",
+          "pointRate": "3990",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "4k",
+            "referenceVideo": "true"
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "code": "SEEDANCE_2_0_MINI",
+      "expectedCostVersion": null,
+      "expectedPointVersion": null,
+      "components": [
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "23",
+          "pointRate": "4830",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "480p",
+            "referenceVideo": "false"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "14",
+          "pointRate": "2940",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "480p",
+            "referenceVideo": "true"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "23",
+          "pointRate": "4830",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "720p",
+            "referenceVideo": "false"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "14",
+          "pointRate": "2940",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "720p",
+            "referenceVideo": "true"
+          }
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "code": "SEEDANCE_2_0_FLASH",
+      "expectedCostVersion": null,
+      "expectedPointVersion": null,
+      "components": [
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "46",
+          "pointRate": "9660",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "480p",
+            "referenceVideo": "false"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "28",
+          "pointRate": "5880",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "480p",
+            "referenceVideo": "true"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "46",
+          "pointRate": "9660",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "720p",
+            "referenceVideo": "false"
+          }
+        },
+        {
+          "metric": "OUTPUT_TOKEN",
+          "unitSize": 1000000,
+          "unitPrice": "28",
+          "pointRate": "5880",
+          "currency": "CNY",
+          "dimensions": {
+            "resolution": "720p",
+            "referenceVideo": "true"
+          }
+        }
+      ]
+    }
+  ]
+}

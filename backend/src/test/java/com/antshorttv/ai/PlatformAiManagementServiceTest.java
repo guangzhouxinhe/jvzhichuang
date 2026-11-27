@@ -60,6 +60,48 @@ class PlatformAiManagementServiceTest {
         }
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"VOLCENGINE_ARK", "VOLCENGINE_ARK_XINJI", "火山"})
+    void videoProviderTestQueriesTasksWithoutGeneratingVideo(String providerCode) throws Exception {
+        AtomicReference<String> method = new AtomicReference<>();
+        AtomicReference<String> authorization = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v3/contents/generations/tasks", exchange -> {
+            method.set(exchange.getRequestMethod());
+            authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            byte[] response = "{\"items\":[],\"total\":0}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        server.start();
+        try {
+            preparePrincipalAndProvider();
+            AiProviderEntity provider = arkProvider();
+            provider.setCode(providerCode);
+            AiModelEntity model = seedanceModel("ep-configured-mini");
+            model.setStatus("ENABLED");
+            AiProviderConfigEntity config = config("http://127.0.0.1:%d/api/v3".formatted(server.getAddress().getPort()));
+            when(providerMapper.selectById(1L)).thenReturn(provider);
+            when(configMapper.selectOne(any())).thenReturn(config);
+            when(modelMapper.selectList(any())).thenReturn(List.of(model));
+            AiModelCapabilityEntity capability = new AiModelCapabilityEntity();
+            capability.setCapability("VIDEO_GENERATION");
+            capability.setStatus("ENABLED");
+            when(capabilityMapper.selectList(any())).thenReturn(List.of(capability));
+
+            AiServiceTestResponse response = service.testProvider(1L, null);
+
+            assertThat(response.status()).isEqualTo("SUCCESS");
+            assertThat(response.message()).contains("未验证模型生成权限");
+            assertThat(method.get()).isEqualTo("GET");
+            assertThat(authorization.get()).isEqualTo("Bearer sk-real-platform-test");
+            verify(configMapper).updateById(config);
+        } finally {
+            server.stop(0);
+        }
+    }
+
     @Test
     void providerTestRecordsAuthenticationFailure() throws Exception {
         HttpServer server = server(401, new AtomicReference<>(), new AtomicReference<>());

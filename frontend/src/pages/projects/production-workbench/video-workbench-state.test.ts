@@ -17,6 +17,14 @@ const shot = {
 } as StoryboardShot;
 
 describe('video workbench state', () => {
+  it('previews an active generated result and its cover before it is selected', () => {
+    const result = { id: 9, storyboardId: shot.id, status: 'ACTIVE', videoUrl: '/generated.mp4', coverUrl: '/cover.jpg' };
+    const state = getShotState(shot, [], [result as any]);
+    expect(state.kind).toBe('ready');
+    expect(state.src).toBe('/generated.mp4');
+    expect(state.cover).toBe('/cover.jpg');
+    expect(getShotState(shot, [], [{ ...result, status: 'DELETED' } as any]).kind).toBe('pending');
+  });
   beforeEach(() => vi.clearAllMocks());
   it('loads every page using the actual server page size', async () => {
     mocks.query

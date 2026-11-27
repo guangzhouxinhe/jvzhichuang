@@ -2,6 +2,17 @@ import { expect, it, vi } from 'vitest';
 import type { AiVideoTask } from './service';
 import { pollVideoTask } from './video-task-polling';
 
+it.each(['SUCCEEDED', 'FAILED', 'CANCELED'])('refreshes points when video ends with %s', async (status) => {
+  const listener = vi.fn();
+  window.addEventListener('point-estimate-invalidated', listener);
+  try {
+    await pollVideoTask(62, async () => ({ id: 62, status }) as AiVideoTask, vi.fn());
+    expect(listener).toHaveBeenCalledTimes(1);
+  } finally {
+    window.removeEventListener('point-estimate-invalidated', listener);
+  }
+});
+
 it('follows one business task through avatar preparation and the replacement execution', async () => {
   const read = vi
     .fn()

@@ -564,12 +564,9 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
                 </Button>
               )}
               {editable && tenantMode && (
-                <TenantSkillTemplatePicker
-                  key={tenantId}
-                  tenantId={tenantId}
-                  loading={templateLoading}
-                  onCreate={createTenantSkill}
-                />
+                <Button type="primary" aria-label="新增团队 Skill" loading={templateLoading} onClick={() => createTenantSkill('short-drama-storyboard-production')}>
+                  新增团队 Skill
+                </Button>
               )}
             </Space>
           </div>
@@ -609,11 +606,11 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
         }
         open={Boolean(mode)}
         size="large"
-        onClose={() => setMode(undefined)}
+        onClose={() => { templateRequestId.current += 1; setTemplateLoading(false); setMode(undefined); }}
         destroyOnHidden
         extra={
           mode !== 'view' && (
-            <Button type="primary" loading={saving} onClick={save}>
+            <Button type="primary" loading={saving} disabled={templateLoading} onClick={save}>
               {tenantMode ? "保存团队方案" : "保存并立即生效"}
             </Button>
           )
@@ -669,8 +666,17 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
               disabled={mode === 'edit' || mode === 'view' || tenantMode}
             />
           </Form.Item>
+          {tenantId !== undefined && mode === 'create' && source && (
+            <Space wrap style={{ marginBottom: 16 }}>
+              <TenantSkillTemplatePicker tenantId={tenantId} value={source.code} loading={templateLoading || saving}
+                onCreate={(code) => {
+                  if (form.getFieldValue('content') !== source.content && !window.confirm('切换模板会替换当前草稿，是否继续？')) return;
+                  void createTenantSkill(code);
+                }} />
+            </Space>
+          )}
           {tenantMode && mode === 'create' && (
-            <SkillFileImport disabled={saving}
+            <SkillFileImport disabled={saving || templateLoading}
               getDraft={() => source?.content || ''}
               onImport={(content) => form.setFieldValue('content', content)} />
           )}
@@ -681,7 +687,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
             extra={tenantMode && mode === 'create' ? '可以只填写正文，缺少的名称和描述会沿用所选模板。' : '需要 YAML frontmatter（name、description）和 Markdown 正文。'}
           >
             <Input.TextArea
-              readOnly={mode === 'view'}
+              readOnly={mode === 'view' || templateLoading}
               autoSize={{ minRows: 22, maxRows: 36 }}
               spellCheck={false}
               style={{

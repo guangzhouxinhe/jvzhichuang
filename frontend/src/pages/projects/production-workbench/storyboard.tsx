@@ -1645,6 +1645,7 @@ const ProductionWorkbenchStoryboard = () => {
         content: (
           <>
             <p>以下分镜引用的图片尚未生成或已不可用：</p>
+            <p>若图片已生成，可刷新页面后重试。</p>
             <ul>
               {missing.map(({ storyboard, names }) => (
                 <li key={storyboard.id}>
@@ -2617,7 +2618,7 @@ const ProductionWorkbenchStoryboard = () => {
                 disabled={Boolean(activeGenerationStatus)}
                 onClick={generateEpisodeStoryboards}
               >
-                生成本集分镜
+                重生本集分镜提示词
               </PointEstimateButton>
             </Flex>
             <div className="storyboard-episode-summary-row">

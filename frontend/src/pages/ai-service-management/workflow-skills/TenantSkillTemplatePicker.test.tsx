@@ -19,17 +19,15 @@ it('creates an available asset scheme and allows creating several variants from 
   render(
     <TenantSkillTemplatePicker
       tenantId={7}
+      value="short-drama-storyboard-production"
       loading={false}
       onCreate={create}
     />,
   );
-  const button = screen.getByRole('button', { name: '新增团队 Skill' });
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '适用 Agent' })).toBeEnabled());
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '适用 Agent' }));
   fireEvent.click(await screen.findByText('资产提取'));
-  await waitFor(() => expect(button).toBeEnabled());
-  fireEvent.click(button);
-  fireEvent.click(button);
-  expect(create.mock.calls).toEqual([['asset'], ['asset']]);
+  expect(create.mock.calls).toEqual([['asset']]);
   expect(request).toHaveBeenCalledWith(
     '/api/tenants/7/workflow-skills/templates',
   );
@@ -48,15 +46,14 @@ it('ignores the previous team response and recovers a failed request', async () 
     data: [{ code: 'short-drama-storyboard-production-v2', name: '当前团队模板' }],
   });
   const create = vi.fn();
-  const props = { loading: false, onCreate: create };
+  const props = { value: 'short-drama-storyboard-production-v2', loading: false, onCreate: create };
   const view = render(<TenantSkillTemplatePicker {...props} tenantId={7} />);
   view.rerender(<TenantSkillTemplatePicker {...props} tenantId={8} />);
   fireEvent.click(
     await screen.findByRole('button', { name: '模板加载失败，点击重试' }),
   );
-  const button = await screen.findByRole('button', { name: '新增团队 Skill' });
-  await waitFor(() => expect(button).toBeEnabled());
+  await screen.findByText('当前团队模板');
   resolveOld({ data: [{ code: 'old', name: '旧团队模板' }] });
-  fireEvent.click(button);
-  expect(create).toHaveBeenCalledWith('short-drama-storyboard-production-v2');
+  await waitFor(() => expect(screen.getByText('当前团队模板')).toBeInTheDocument());
+  expect(screen.queryByText('旧团队模板')).not.toBeInTheDocument();
 });
