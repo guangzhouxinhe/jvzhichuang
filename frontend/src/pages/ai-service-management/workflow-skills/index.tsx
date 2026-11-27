@@ -53,6 +53,7 @@ const builtinAgentNames = new Map([
 ]);
 
 import TenantSkillTemplatePicker from './TenantSkillTemplatePicker';
+import SkillFileImport, { importedSkill } from './SkillFileImport';
 
 const starter = `---
 name: my-skill
@@ -275,6 +276,14 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
   };
 
   const save = async () => {
+    if (tenantMode && mode === 'create' && source) {
+      try {
+        form.setFieldValue('content', importedSkill(form.getFieldValue('content') || '', source.content));
+      } catch (error) {
+        setEditorError(error instanceof Error ? error.message : '无法补全文档头');
+        return;
+      }
+    }
     const values = await form.validateFields();
     setSaving(true);
     setEditorError(undefined);
@@ -660,11 +669,16 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
               disabled={mode === 'edit' || mode === 'view' || tenantMode}
             />
           </Form.Item>
+          {tenantMode && mode === 'create' && (
+            <SkillFileImport disabled={saving}
+              getDraft={() => source?.content || ''}
+              onImport={(content) => form.setFieldValue('content', content)} />
+          )}
           <Form.Item
             name="content"
             label="完整 SKILL.md"
             rules={[{ validator: validateContent }]}
-            extra="需要 YAML frontmatter（name、description）和 Markdown 正文。"
+            extra={tenantMode && mode === 'create' ? '可以只填写正文，缺少的名称和描述会沿用所选模板。' : '需要 YAML frontmatter（name、description）和 Markdown 正文。'}
           >
             <Input.TextArea
               readOnly={mode === 'view'}
