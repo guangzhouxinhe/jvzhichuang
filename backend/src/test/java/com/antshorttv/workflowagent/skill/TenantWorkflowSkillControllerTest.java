@@ -155,6 +155,13 @@ class TenantWorkflowSkillControllerTest extends RegistrationTestSupport {
         mvc.perform(delete(path(inTeam) + "/" + PLANNING).with(SessionTestSupport.authenticated(member.credential()))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"expectedRevision\":\"x\"}"))
             .andExpect(status().isForbidden());
+        jdbc.update("insert into role_permission(role_id,permission_id,created_at) select r.id,p.id,now() from `role` r join permission p on p.code='MENU:TENANT_WORKFLOW_SKILLS_MANAGE' where r.tenant_id=? and r.code='MEMBER'", owner.tenantId());
+        String created = save(inTeam, PLANNING, "团队维护员新增", TenantWorkflowSkillService.NEW_REVISION);
+        String edited = save(inTeam, PLANNING, "团队维护员编辑", created);
+        mvc.perform(delete(path(inTeam) + "/" + PLANNING).with(SessionTestSupport.authenticated(member.credential()))
+                .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("expectedRevision", edited))))
+            .andExpect(status().isOk());
+        jdbc.update("delete from role_permission where role_id=(select id from `role` where tenant_id=? and code='MEMBER') and permission_id=(select id from permission where code='MENU:TENANT_WORKFLOW_SKILLS_MANAGE')", owner.tenantId());
         jdbc.update("""
             insert into member_role(member_id,role_id,created_at)
             select ?, id, now() from `role` where tenant_id=? and code='ADMIN'

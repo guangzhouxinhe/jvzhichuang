@@ -21,7 +21,14 @@ describe('team Skill role boundary', () => {
     expect(result.canEditWorkflowSkills).toBe(false);
     expect(access(member).canManageTenantWorkflowSkills).toBe(false);
   });
-  it('allows only active owners or team admins to edit', () => {
+  it('grants team maintenance without platform skill editing or call logs', () => {
+    const result = access({ ...member, tenantPermissions: ['MENU:TENANT_WORKFLOW_SKILLS_MANAGE'] });
+    expect(result.canManageTenantWorkflowSkills).toBe(true);
+    expect(result.canViewTenantWorkflowSkills).toBe(true);
+    expect(result.canEditWorkflowSkills).toBe(false);
+    expect(result.canViewAiCallLogs).toBe(false);
+  });
+  it('retains active owner and team admin access', () => {
     expect(
       access({
         ...member,

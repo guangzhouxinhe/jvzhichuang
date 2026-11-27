@@ -35,10 +35,15 @@ public class TenantWorkflowSkillService {
         this.properties = properties;
     }
 
+    private boolean canMaintain(TenantContext context) {
+        return "OWNER".equals(context.memberType()) || permissions.roleCodes(context).contains("ADMIN")
+            || permissions.hasPermission(context, "MENU:TENANT_WORKFLOW_SKILLS_MANAGE");
+    }
+
     private TenantContext requireManager(Long tenantId) {
         TenantContext context = contexts.requireActiveMember(tenantId);
-        // Menu grants alone must not allow ordinary members to change shared team instructions.
-        if (!"OWNER".equals(context.memberType()) && !permissions.roleCodes(context).contains("ADMIN")) {
+        // The dedicated grant applies only after membership in this specific team is verified.
+        if (!canMaintain(context)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问团队 Skill 管理。");
         }
         return context;
@@ -47,7 +52,7 @@ public class TenantWorkflowSkillService {
     // Full instructions require a grant; project scheme options remain available independently.
     private void requireReader(Long tenantId) {
         TenantContext context = contexts.requireActiveMember(tenantId);
-        if (!"OWNER".equals(context.memberType()) && !permissions.roleCodes(context).contains("ADMIN")
+        if (!canMaintain(context)
             && !permissions.hasPermission(context, "MENU:TENANT_WORKFLOW_SKILLS")) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权查看本团队 Skill。");
         }

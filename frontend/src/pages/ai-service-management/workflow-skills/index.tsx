@@ -478,7 +478,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
           description={
             tenantMode
               ? '维护本团队的资产提取和分镜方案。项目在更多设置中选用后生效。'
-              : '管理完整 SKILL.md 创作规则，保存后由引用的 Agent 立即读取；团队版本由所属团队所有者或管理员维护。'
+              : '管理完整 SKILL.md 创作规则，保存后由引用的 Agent 立即读取；团队版本由所属团队的授权成员维护。'
           }
         />
         <div className={styles.surface}>

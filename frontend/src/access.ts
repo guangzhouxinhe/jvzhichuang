@@ -26,7 +26,7 @@ export default function access(
   const hasMenu = (name: string) =>
     hasActiveTenant && tenantPermissions.includes(`MENU:${name}`);
   const canManageTenantWorkflowSkills = hasActiveTenant &&
-    (initialState?.selectedTenant?.membership?.memberType === 'OWNER' || initialState?.selectedTenant?.roles?.includes('ADMIN') === true);
+    (initialState?.selectedTenant?.membership?.memberType === 'OWNER' || initialState?.selectedTenant?.roles?.includes('ADMIN') === true || hasMenu('TENANT_WORKFLOW_SKILLS_MANAGE'));
   const canViewTenantWorkflowSkills = canManageTenantWorkflowSkills || hasMenu('TENANT_WORKFLOW_SKILLS');
   const canUseProjectFeatures = hasMenu('PROJECTS') || hasMenu('SHORT_DRAMA_CREATION');
   const canUseDramaAdministration =
@@ -43,7 +43,6 @@ export default function access(
     canManageOperationsAlerts: hasOperationsPermission('PLATFORM_OPERATIONS_ALERT_MANAGE'),
     canEditOperationsSettings: hasOperationsPermission('PLATFORM_OPERATIONS_SETTINGS_EDIT'),
     canAdmin: currentUser && currentUser.access === 'admin',
-    // Shared team instructions are writable only by owners and active administrators.
     canManageTenantWorkflowSkills,
     canViewTenantWorkflowSkills,
     canManageRoles: currentUser && hasMenu('TEAM_MANAGEMENT'),
