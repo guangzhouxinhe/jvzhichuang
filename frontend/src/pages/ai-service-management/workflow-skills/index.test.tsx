@@ -313,6 +313,7 @@ describe('WorkflowSkillsPage', () => {
     await screen.findByText('系统模板加载失败');
     expect(screen.queryByLabelText('完整 SKILL.md')).not.toBeInTheDocument();
     expect(mocks.updateTenantSkill).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole('button', { name: '新增团队 Skill' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: '新增团队 Skill' }));
     expect(await screen.findByLabelText('完整 SKILL.md')).toHaveValue(
       systemTemplate.content,
@@ -353,6 +354,7 @@ describe('WorkflowSkillsPage', () => {
       ),
     );
     expect(screen.queryByLabelText('完整 SKILL.md')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: '新增团队 Skill' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: '新增团队 Skill' }));
     expect(await screen.findByLabelText('完整 SKILL.md')).toHaveValue(
       systemTemplate.content,
@@ -368,7 +370,7 @@ describe('WorkflowSkillsPage', () => {
     );
   });
 
-  it('lets ordinary members view only tenant content without editing controls', async () => {
+  it('shows maintenance controls after the server authorizes the team list even with stale client access', async () => {
     mocks.access.canManageTenantWorkflowSkills = false;
     render(
       <App>
@@ -377,14 +379,9 @@ describe('WorkflowSkillsPage', () => {
     );
     expect(await screen.findByText('甲团队（7）')).toBeInTheDocument();
     expect(screen.getByText('200')).toBeInTheDocument();
-    expect(
-      screen.queryByRole('button', { name: /编辑|新增|删除/ }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '查看' }));
-    expect(await screen.findByLabelText('完整 SKILL.md')).toHaveValue(
-      planning.content,
-    );
-    expect(screen.getByLabelText('完整 SKILL.md')).toHaveAttribute('readonly');
+    expect(screen.getByRole('button', { name: /编辑/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /删除/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新增团队 Skill' })).toBeInTheDocument();
   });
 
   it('restores only the selected tenant override', async () => {

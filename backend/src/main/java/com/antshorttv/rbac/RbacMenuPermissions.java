@@ -15,7 +15,6 @@ final class RbacMenuPermissions {
         menu("DRAMA_LIBRARY", "剧集管理", "MENU_MANAGEMENT"),
         menu("TEAM_MANAGEMENT", "团队管理", "MENU_MANAGEMENT"),
         menu("AI_MANAGEMENT", "管理后台", "MENU_MANAGEMENT"),
-        menu("TENANT_WORKFLOW_SKILLS", "查看团队 Skill", "MENU_MODEL_MANAGEMENT"),
         menu("TENANT_WORKFLOW_SKILLS_MANAGE", "维护团队 Skill（增删改查）", "MENU_MODEL_MANAGEMENT")
     );
 
@@ -26,7 +25,7 @@ final class RbacMenuPermissions {
     static List<String> defaultsFor(String roleCode) {
         return ALL.stream().map(RbacPermissionDefinition::code)
             .filter(code -> !"MEMBER".equals(roleCode) || !List.of(
-                "MENU:TEAM_MANAGEMENT", "MENU:AI_MANAGEMENT", "MENU:DRAMA_LIBRARY", "MENU:TENANT_WORKFLOW_SKILLS", "MENU:TENANT_WORKFLOW_SKILLS_MANAGE").contains(code))
+                "MENU:TEAM_MANAGEMENT", "MENU:AI_MANAGEMENT", "MENU:DRAMA_LIBRARY", "MENU:TENANT_WORKFLOW_SKILLS_MANAGE").contains(code))
             .toList();
     }
 

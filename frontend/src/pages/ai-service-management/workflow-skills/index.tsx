@@ -78,9 +78,10 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
   const { styles } = useAdminStyles();
   const access = useAccess();
   const tenantMode = tenantId !== undefined;
+  const [authorizedTenant, setAuthorizedTenant] = useState<number>();
   const editable = Boolean(
     tenantMode
-      ? access.canManageTenantWorkflowSkills
+      ? authorizedTenant === tenantId
       : access.canEditWorkflowSkills,
   );
   const canViewAgents = !tenantMode && Boolean(access.canViewWorkflowAgents);
@@ -123,6 +124,8 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
               )
             : await queryWorkflowSkills(search || undefined, filters);
         if (currentRequest !== requestId.current) return;
+        // The team list enforces the same grant as writes; use its live decision for these buttons.
+        setAuthorizedTenant(tenantId);
         setSkills(response.data ?? []);
         setTenantNames(
           (previous) =>
@@ -137,13 +140,16 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
             ]),
         );
       } catch (caught) {
-        if (currentRequest === requestId.current)
+        if (currentRequest === requestId.current) {
+          setAuthorizedTenant(undefined);
+          if (tenantMode) { setSkills([]); setSource(undefined); setMode(undefined); }
           message.error(errorMessage(caught, '加载 Skill 失败'));
+        }
       } finally {
         if (currentRequest === requestId.current) setLoading(false);
       }
     },
-    [message, tenantId, agentFilter, scopeFilter, tenantFilter],
+    [message, tenantId, tenantMode, agentFilter, scopeFilter, tenantFilter],
   );
 
   useEffect(() => {

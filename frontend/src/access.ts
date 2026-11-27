@@ -27,7 +27,7 @@ export default function access(
     hasActiveTenant && tenantPermissions.includes(`MENU:${name}`);
   const canManageTenantWorkflowSkills = hasActiveTenant &&
     (initialState?.selectedTenant?.membership?.memberType === 'OWNER' || initialState?.selectedTenant?.roles?.includes('ADMIN') === true || hasMenu('TENANT_WORKFLOW_SKILLS_MANAGE'));
-  const canViewTenantWorkflowSkills = canManageTenantWorkflowSkills || hasMenu('TENANT_WORKFLOW_SKILLS');
+  const canViewTenantWorkflowSkills = canManageTenantWorkflowSkills;
   const canUseProjectFeatures = hasMenu('PROJECTS') || hasMenu('SHORT_DRAMA_CREATION');
   const canUseDramaAdministration =
     hasActiveTenant &&

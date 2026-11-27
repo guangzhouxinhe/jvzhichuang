@@ -49,22 +49,13 @@ public class TenantWorkflowSkillService {
         return context;
     }
 
-    // Full instructions require a grant; project scheme options remain available independently.
-    private void requireReader(Long tenantId) {
-        TenantContext context = contexts.requireActiveMember(tenantId);
-        if (!canMaintain(context)
-            && !permissions.hasPermission(context, "MENU:TENANT_WORKFLOW_SKILLS")) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "无权查看本团队 Skill。");
-        }
-    }
-
     public List<WorkflowSkillView> list(Long tenantId, String query, String agentCode, String scope) {
-        requireReader(tenantId);
+        requireManager(tenantId);
         return WorkflowSkillCatalogService.filter(repository.listForTenant(tenantId), query, agentCode, scope, null);
     }
 
     public WorkflowSkillView detail(Long tenantId, String code) {
-        requireReader(tenantId);
+        requireManager(tenantId);
         if (!code.startsWith("variant-")) requireEditable(code);
         return repository.find(tenantId, code).orElseThrow(() ->
             new BusinessException(ErrorCode.WORKFLOW_SKILL_NOT_FOUND, "当前团队尚未创建此 Skill。"));
