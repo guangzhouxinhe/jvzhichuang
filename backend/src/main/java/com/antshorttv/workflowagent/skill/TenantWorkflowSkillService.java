@@ -40,7 +40,7 @@ public class TenantWorkflowSkillService {
             || permissions.hasPermission(context, "MENU:TENANT_WORKFLOW_SKILLS_MANAGE");
     }
 
-    private TenantContext requireManager(Long tenantId) {
+    TenantContext requireManager(Long tenantId) {
         TenantContext context = contexts.requireActiveMember(tenantId);
         // The dedicated grant applies only after membership in this specific team is verified.
         if (!canMaintain(context)) {
@@ -81,22 +81,35 @@ public class TenantWorkflowSkillService {
 
     @Transactional
     public WorkflowSkillView save(Long tenantId, String code, String content, String expectedRevision) {
-        return persist(tenantId, code, code.startsWith("variant-") ? repository.base(requireManager(tenantId).tenantId(), code, false) : code, content, expectedRevision);
+        return save(tenantId,code,content,expectedRevision,null);
+    }
+
+    @Transactional
+    public WorkflowSkillView save(Long tenantId,String code,String content,String expectedRevision,String templateRevision) {
+        return persist(tenantId, code, code.startsWith("variant-") ? repository.base(requireManager(tenantId).tenantId(), code, false) : code, content, expectedRevision,templateRevision);
     }
 
     @Transactional
     public WorkflowSkillView create(Long tenantId, String template, String content) {
-        return persist(tenantId, "variant-" + UUID.randomUUID(), template, content, NEW_REVISION);
+        return create(tenantId,template,content,null);
     }
 
-    private WorkflowSkillView persist(Long tenantId, String code, String base, String content, String expectedRevision) {
+    @Transactional
+    public WorkflowSkillView create(Long tenantId,String template,String content,String templateRevision) {
+        return persist(tenantId, "variant-" + UUID.randomUUID(), template, content, NEW_REVISION,templateRevision);
+    }
+
+    private WorkflowSkillView persist(Long tenantId, String code, String base, String content, String expectedRevision,String templateRevision) {
         TenantContext actor = requireManager(tenantId);
         requireEditable(base);
         if (content == null || content.getBytes(StandardCharsets.UTF_8).length > properties.getMaxSkillFileBytes()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "SKILL.md 超出允许的文件大小。");
         }
         SkillDocument document = parser.parse(code, content);
-        SkillDocument system = parser.parse(base, systemSkills.detail(base).content());
+        var template = systemSkills.detail(base);
+        if (templateRevision != null && !templateRevision.equals(template.revision())) throw V1SkillLayout.invalid("系统模板已修改，请重新预览。");
+        SkillDocument system = parser.parse(base, template.content());
+        if (V1SkillLayout.CODE.equals(base)) new V1SkillLayout(system, document).requireAligned();
         if (AssetExtractionSkillService.selectable(system)) {
             TenantAssetExtractionSkillPolicy.validateContract(system, document);
         }

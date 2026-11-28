@@ -235,6 +235,20 @@ describe('WorkflowSkillsPage', () => {
     );
   });
 
+  it('saves an organized existing variant as a separate candidate using its base template', async () => {
+    const original = { ...planning, code: 'variant-original', templateCode: planning.code };
+    mocks.queryTenantSkill.mockResolvedValue({ data: original });
+    const candidate = `${planning.content}\n候选内容`;
+    mocks.queryTemplates.mockResolvedValueOnce({ data: { content: candidate, templateRevision: 'system-v1', placements: [], conflicts: [], addedSections: ['字段映射与正式保存'] } });
+    render(<App><WorkflowSkillsPage tenantId={7} /></App>);
+    fireEvent.click(await screen.findByRole('button', { name: /编辑/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '按系统模板整理' }));
+    fireEvent.click(await screen.findByRole('button', { name: '另存为候选草稿' }));
+    expect(mocks.updateTenantSkill).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '保存团队方案' }));
+    await waitFor(() => expect(mocks.updateTenantSkill.mock.calls).toEqual([[7, planning.code, candidate, 'NEW', 'system-v1']]));
+  });
+
   it('edits only its own tenant Skill using its tenant revision', async () => {
     render(
       <App>

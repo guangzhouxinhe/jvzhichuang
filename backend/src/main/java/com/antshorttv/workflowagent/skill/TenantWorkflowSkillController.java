@@ -38,14 +38,14 @@ public class TenantWorkflowSkillController {
 
     @PostMapping("/{code}")
     public ApiResponse<WorkflowSkillView> create(@PathVariable Long tenantId, @PathVariable String code,
-        @Valid @RequestBody WorkflowSkillController.UpdateSkillRequest body) {
-        return ApiResponse.success(service.create(tenantId, code, body.content()));
+        @Valid @RequestBody TenantUpdate body) {
+        return ApiResponse.success(service.create(tenantId, code, body.content(),body.templateRevision()));
     }
 
     @PutMapping("/{code}")
     public ApiResponse<WorkflowSkillView> save(@PathVariable Long tenantId, @PathVariable String code,
-        @Valid @RequestBody WorkflowSkillController.UpdateSkillRequest body) {
-        return ApiResponse.success(service.save(tenantId, code, body.content(), body.expectedRevision()));
+        @Valid @RequestBody TenantUpdate body) {
+        return ApiResponse.success(service.save(tenantId, code, body.content(), body.expectedRevision(),body.templateRevision()));
     }
 
     @DeleteMapping("/{code}")
@@ -55,5 +55,6 @@ public class TenantWorkflowSkillController {
         return ApiResponse.success(null);
     }
 
+    public record TenantUpdate(@NotBlank String content, @NotBlank String expectedRevision, String templateRevision) {}
     public record RestoreRequest(@NotBlank String expectedRevision) { }
 }

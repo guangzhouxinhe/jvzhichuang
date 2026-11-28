@@ -29,6 +29,7 @@ export type WorkflowAgentPayload = Omit<
 >;
 
 export type WorkflowSkill = {
+  templateCode?: string;
   code: string;
   name: string;
   description: string;
@@ -236,10 +237,11 @@ export const updateTenantWorkflowSkill = async (
   code: string,
   content: string,
   expectedRevision: string,
+  templateRevision?: string,
 ) =>
   request<ApiResponse<WorkflowSkill>>(
     `/api/tenants/${tenantId}/workflow-skills/${code}`,
-    jsonOptions(expectedRevision === 'NEW' ? 'POST' : 'PUT', { content, expectedRevision }),
+    jsonOptions(expectedRevision === 'NEW' ? 'POST' : 'PUT', { content, expectedRevision, ...(templateRevision && { templateRevision }) }),
   );
 
 export const restoreTenantWorkflowSkill = async (

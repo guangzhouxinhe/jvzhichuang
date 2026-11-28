@@ -326,7 +326,24 @@ class TenantWorkflowSkillControllerTest extends RegistrationTestSupport {
     }
 
     private String payload(String body, String revision) throws Exception {
-        return json.writeValueAsString(Map.of("content", "---\nname: 团队分镜规则\ndescription: 团队定制\n---\n" + body, "expectedRevision", revision));
+        return json.writeValueAsString(Map.of("content", skills.detail(PLANNING).content() + "\n\n" + body, "expectedRevision", revision));
+    }
+
+    @Test
+    void organizerRequiresMembershipAndCannotReadAnotherTenantsVariant() throws Exception {
+        Actor owner = actor(null), other = actor(null);
+        String body = payload("", "NEW");
+        String saved = mvc.perform(post(path(owner) + "/" + PLANNING).with(SessionTestSupport.authenticated(owner.credential()))
+            .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        var item = json.readTree(saved).path("data");
+        String suffix = "/" + item.path("code").asText() + "/organize-preview";
+        String draft = payload("", item.path("revision").asText());
+        mvc.perform(post(path(owner) + suffix).with(SessionTestSupport.authenticated(owner.credential()))
+            .contentType(MediaType.APPLICATION_JSON).content(draft)).andExpect(status().isOk()).andExpect(jsonPath("$.data.unchanged", is(true)));
+        mvc.perform(post(path(other) + suffix).with(SessionTestSupport.authenticated(other.credential()))
+            .contentType(MediaType.APPLICATION_JSON).content(draft)).andExpect(status().isNotFound());
+        mvc.perform(post(path(owner) + suffix).with(SessionTestSupport.authenticated(other.credential()))
+            .contentType(MediaType.APPLICATION_JSON).content(draft)).andExpect(status().isForbidden());
     }
 
     private String path(Actor actor) { return "/api/tenants/" + actor.tenantId() + "/workflow-skills"; }

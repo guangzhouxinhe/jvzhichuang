@@ -53,6 +53,7 @@ const builtinAgentNames = new Map([
 ]);
 
 import TenantSkillTemplatePicker from './TenantSkillTemplatePicker';
+import SkillOrganizePreview from './SkillOrganizePreview';
 import SkillFileImport, { importedSkill } from './SkillFileImport';
 
 const starter = `---
@@ -102,6 +103,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [mode, setMode] = useState<EditorMode>();
+  const organizedRevision = useRef<string | undefined>(undefined);
   const [source, setSource] = useState<WorkflowSkill>();
   const [editorError, setEditorError] = useState<string>();
   const [conflict, setConflict] = useState(false);
@@ -204,6 +206,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
   );
 
   const openEditor = (editorMode: EditorMode, record?: WorkflowSkill) => {
+    organizedRevision.current = undefined;
     setMode(editorMode);
     setSource(record);
     setEditorError(undefined);
@@ -295,6 +298,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
           source.code,
           values.content,
           source.revision,
+          ...(organizedRevision.current ? [organizedRevision.current] as const : []),
         );
       } else if (mode === 'edit' && source) {
         await updateWorkflowSkill(source.code, values.content, source.revision);
@@ -695,6 +699,18 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
               }}
             />
           </Form.Item>
+          {tenantId !== undefined && source && (mode === 'create' || mode === 'edit') && (source.templateCode ?? source.code) === 'short-drama-storyboard-production' && (
+            <SkillOrganizePreview key={`${tenantId}:${mode}:${source.code}:${source.revision}`} tenant={tenantId} code={source.code} revision={source.revision}
+              disabled={saving || templateLoading} draft={() => form.getFieldValue('content') || ''}
+              apply={(text, revision) => {
+                // An existing project's selected Skill must survive a candidate trial unchanged.
+                if (mode === 'edit') {
+                  openEditor('create', { ...source, code: source.templateCode ?? source.code, revision: 'NEW' });
+                }
+                form.setFieldValue('content', text);
+                organizedRevision.current = revision;
+              }} />
+          )}
         </Form>
       </Drawer>
     </>

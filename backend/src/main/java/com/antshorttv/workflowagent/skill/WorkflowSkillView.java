@@ -12,11 +12,16 @@ public record WorkflowSkillView(
     String scope,
     Long tenantId,
     String tenantName,
-    boolean tenantEditable
+    boolean tenantEditable,
+    String templateCode
 ) {
     @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
     public int priority() {
         return "TENANT".equals(scope) ? 200 : 100;
+    }
+
+    public WorkflowSkillView(String code,String name,String description,String content,String revision,List<String> refs,String scope,Long tenant,String tenantName,boolean editable) {
+        this(code,name,description,content,revision,refs,scope,tenant,tenantName,editable,code);
     }
 
     public WorkflowSkillView(String code, String name, String description, String content,
