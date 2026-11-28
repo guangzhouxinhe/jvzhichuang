@@ -346,6 +346,37 @@ class TenantWorkflowSkillControllerTest extends RegistrationTestSupport {
             .contentType(MediaType.APPLICATION_JSON).content(draft)).andExpect(status().isForbidden());
     }
 
+    @Test
+    void preflightChecksPrivateVariantWithoutWritingOrBilling() throws Exception {
+        Actor owner = actor(null), other = actor(null);
+        var created = mvc.perform(post(path(owner) + "/" + PLANNING).with(SessionTestSupport.authenticated(owner.credential()))
+            .contentType(MediaType.APPLICATION_JSON).content(payload("", "NEW"))).andReturn();
+        var row = json.readTree(created.getResponse().getContentAsByteArray()).path("data");
+        String suffix = "/" + row.get("code").asText() + "/format-check";
+        String original = row.get("content").asText(), revision = row.get("revision").asText();
+        String missing = original.substring(0, original.indexOf("## 7.")) + original.substring(original.indexOf("## 8."));
+        String draft = json.writeValueAsString(Map.of("content", missing, "expectedRevision", revision));
+        int calls = jdbc.queryForObject("select count(*) from ai_call_log", Integer.class);
+        int ledger = jdbc.queryForObject("select count(*) from point_ledger", Integer.class);
+        for (int retry = 0; retry < 2; retry++) {
+            mvc.perform(post(path(owner) + suffix).with(SessionTestSupport.authenticated(owner.credential()))
+                .contentType(MediaType.APPLICATION_JSON).content(draft)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.valid", is(false))).andExpect(jsonPath("$.data.canOrganize", is(true)))
+                .andExpect(jsonPath("$.data.issues[0].code", is("MISSING")));
+        }
+        mvc.perform(post(path(owner) + suffix).with(SessionTestSupport.authenticated(owner.credential()))
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("content", original, "expectedRevision", revision, "templateRevision", "obsolete"))))
+            .andExpect(status().isConflict());
+        mvc.perform(post(path(other) + suffix).with(SessionTestSupport.authenticated(other.credential()))
+            .contentType(MediaType.APPLICATION_JSON).content(draft)).andExpect(status().isNotFound());
+        mvc.perform(post(path(owner) + suffix).with(SessionTestSupport.authenticated(other.credential()))
+            .contentType(MediaType.APPLICATION_JSON).content(draft)).andExpect(status().isForbidden());
+        assertThat(jdbc.queryForObject("select count(*) from ai_call_log", Integer.class)).isEqualTo(calls);
+        assertThat(jdbc.queryForObject("select count(*) from point_ledger", Integer.class)).isEqualTo(ledger);
+        mvc.perform(get(path(owner) + "/" + row.get("code").asText()).with(SessionTestSupport.authenticated(owner.credential())))
+            .andExpect(jsonPath("$.data.content", is(original))).andExpect(jsonPath("$.data.revision", is(revision)));
+    }
+
     private String path(Actor actor) { return "/api/tenants/" + actor.tenantId() + "/workflow-skills"; }
 
     private Actor actor(String fixedMobile) throws Exception {
