@@ -13,6 +13,7 @@ final class V1SkillLayout {
     private final String template, draft, header;
     private final List<String> blocks = new ArrayList<>(), missing = new ArrayList<>(), paragraphs = new ArrayList<>();
     private final List<Integer> starts = new ArrayList<>();
+    private final List<SkillFormatIssue> issues = new ArrayList<>();
     private final boolean aligned;
 
     V1SkillLayout(SkillDocument system, SkillDocument team) {
@@ -27,13 +28,30 @@ final class V1SkillLayout {
         }
         if (starts.size() != TITLES.size()) throw invalid("系统模板缺少必需章节");
         var draftHeadings = H2.matcher(draft); var locations = new HashMap<String,List<Integer>>();
-        while (draftHeadings.find()) locations.computeIfAbsent(draftHeadings.group(1).strip(), k -> new ArrayList<>()).add(draftHeadings.start());
+        var fences = Pattern.compile("(?ms)^ {0,3}(`{3,}|~{3,})[^\\n]*\\n.*?(?:^ {0,3}\\1[ \\t]*$|\\z)").matcher(draft);
+        boolean fenced = fences.find();
+        while (draftHeadings.find()) {
+            while (fenced && fences.end() <= draftHeadings.start()) fenced = fences.find();
+            if (!fenced || draftHeadings.start() < fences.start()) locations.computeIfAbsent(draftHeadings.group(1).strip(), k -> new ArrayList<>()).add(draftHeadings.start());
+        }
+        int offset = team.content().indexOf(draft, header.length());
         String remaining = draft; int last = -1;
         for (int i=0; i<TITLES.size(); i++) {
             String block = template.substring(starts.get(i), i==7 ? template.length() : starts.get(i+1)).strip(); blocks.add(block);
             var loc = locations.getOrDefault(TITLES.get(i), List.of());
-            if (loc.size()!=1 || loc.get(0)<=last || !draft.startsWith(block,loc.get(0))) missing.add(TITLES.get(i));
-            else last = loc.get(0);
+            String title = TITLES.get(i);
+            String kind = loc.isEmpty() ? "MISSING" : loc.size()>1 ? "DUPLICATE" : loc.get(0)<=last ? "ORDER" : !draft.startsWith(block,loc.get(0)) ? "CHANGED" : null;
+            if (kind != null) {
+                missing.add(title);
+                int next = draft.length();
+                for (String later : TITLES.subList(i+1,8)) for(int pos:locations.getOrDefault(later,List.of())) if(loc.isEmpty() || pos>loc.get(0)) next=Math.min(next,pos);
+                String message = switch(kind) { case "MISSING" -> "缺少章节"; case "DUPLICATE" -> "标题重复"; case "ORDER" -> "章节顺序不对"; default -> "系统原文不完整或已改动"; };
+                Integer line = loc.isEmpty()?null:lineAt(team.content(),offset+loc.get(loc.size()>1?1:0));
+                issues.add(new SkillFormatIssue(kind,message+"："+title,line,line==null?null:1,title,
+                    kind.equals("CHANGED")?block:null,kind.equals("CHANGED")?draft.substring(loc.get(0),next).strip():null,
+                    loc.isEmpty()?block:null,loc.isEmpty() && next<draft.length()?lineAt(team.content(),offset+next):null));
+            }
+            if (!loc.isEmpty()) last=Math.max(last,loc.get(0));
             remaining = remaining.replace(block, "");
         }
         aligned = missing.isEmpty();
@@ -44,6 +62,8 @@ final class V1SkillLayout {
         }
     }
     boolean unchanged() { return aligned; }
+    List<SkillFormatIssue> issues() { return List.copyOf(issues); }
+    private static int lineAt(String text,int offset) { return 1+(int)text.substring(0,offset).chars().filter(c->c=='\n').count(); }
     List<String> paragraphs() { return List.copyOf(paragraphs); }
     List<String> addedSections() { return List.copyOf(missing); }
     void requireAligned() { if (!aligned) throw invalid("请按系统模板补齐或恢复：" + String.join("、", missing)); }

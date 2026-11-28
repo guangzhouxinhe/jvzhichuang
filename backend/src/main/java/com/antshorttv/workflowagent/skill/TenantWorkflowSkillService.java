@@ -6,7 +6,7 @@ import com.antshorttv.rbac.RbacPermissionService;
 import com.antshorttv.security.TenantContext;
 import com.antshorttv.security.TenantContextResolver;
 import com.antshorttv.workflowagent.WorkflowAgentProperties;
-import java.nio.charset.StandardCharsets;
+
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -99,23 +99,18 @@ public class TenantWorkflowSkillService {
         return persist(tenantId, "variant-" + UUID.randomUUID(), template, content, NEW_REVISION,templateRevision);
     }
 
+    SkillFormatCheck.Checked inspect(WorkflowSkillView template, String code, String content) {
+        return SkillFormatCheck.inspect(parser, template, code, content, properties.getMaxSkillFileBytes());
+    }
+
     private WorkflowSkillView persist(Long tenantId, String code, String base, String content, String expectedRevision,String templateRevision) {
         TenantContext actor = requireManager(tenantId);
         requireEditable(base);
-        if (content == null || content.getBytes(StandardCharsets.UTF_8).length > properties.getMaxSkillFileBytes()) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "SKILL.md 超出允许的文件大小。");
-        }
-        SkillDocument document = parser.parse(code, content);
         var template = systemSkills.detail(base);
         if (templateRevision != null && !templateRevision.equals(template.revision())) throw V1SkillLayout.invalid("系统模板已修改，请重新预览。");
-        SkillDocument system = parser.parse(base, template.content());
-        if (V1SkillLayout.CODE.equals(base)) new V1SkillLayout(system, document).requireAligned();
-        if (AssetExtractionSkillService.selectable(system)) {
-            TenantAssetExtractionSkillPolicy.validateContract(system, document);
-        }
-        if (document.name().length() > 200 || document.description().length() > 2000) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Skill 名称最多 200 字，描述最多 2000 字。");
-        }
+        var checked = inspect(template, code, content);
+        if (!checked.result().valid()) throw V1SkillLayout.invalid(checked.result().issues().get(0).message());
+        SkillDocument document = checked.document();
         WorkflowSkillView current = repository.find(tenantId, code).orElse(null);
         String revision = UUID.randomUUID().toString();
         if (current == null) {

@@ -82,7 +82,7 @@ describe('WorkflowSkillsPage', () => {
     mocks.access.canManageTenantWorkflowSkills = true;
     mocks.access.canViewTenantWorkflowSkills = true;
     mocks.currentTenantId = 7;
-    mocks.queryTemplates.mockResolvedValue({ data: [{ code: planning.code, name: planning.name }] });
+    mocks.queryTemplates.mockImplementation(async (url: string) => url.endsWith('/format-check') ? {data:{valid:true,canOrganize:true,issues:[],scope:'分镜 V1',templateRevision:'system-v1'}} : { data: [{ code: planning.code, name: planning.name }] });
     mocks.queryTenantSkills.mockResolvedValue({
       data: [planning],
     });
@@ -239,11 +239,12 @@ describe('WorkflowSkillsPage', () => {
     const original = { ...planning, code: 'variant-original', templateCode: planning.code };
     mocks.queryTenantSkill.mockResolvedValue({ data: original });
     const candidate = `${planning.content}\n候选内容`;
-    mocks.queryTemplates.mockResolvedValueOnce({ data: { content: candidate, templateRevision: 'system-v1', placements: [], conflicts: [], addedSections: ['字段映射与正式保存'] } });
+    mocks.queryTemplates.mockImplementation(async (url: string) => url.endsWith('/organize-preview') ? { data: { content: candidate, templateRevision: 'system-v1', placements: [], conflicts: [], addedSections: ['字段映射与正式保存'] } } : url.endsWith('/format-check') ? { data: { valid: true, issues: [], templateRevision: 'system-v1' } } : {data: []});
     render(<App><WorkflowSkillsPage tenantId={7} /></App>);
     fireEvent.click(await screen.findByRole('button', { name: /编辑/ }));
     fireEvent.click(await screen.findByRole('button', { name: '按系统模板整理' }));
     fireEvent.click(await screen.findByRole('button', { name: '另存为候选草稿' }));
+    await waitFor(() => expect(screen.getByLabelText('完整 SKILL.md')).toHaveValue(candidate));
     expect(mocks.updateTenantSkill).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '保存团队方案' }));
     await waitFor(() => expect(mocks.updateTenantSkill.mock.calls).toEqual([[7, planning.code, candidate, 'NEW', 'system-v1']]));
@@ -267,6 +268,7 @@ describe('WorkflowSkillsPage', () => {
         planning.code,
         `${planning.content}\n团队规则`,
         'tenant-rev',
+        'system-v1',
       ),
     );
     expect(mocks.updateSkill).not.toHaveBeenCalled();
@@ -301,6 +303,7 @@ describe('WorkflowSkillsPage', () => {
         planning.code,
         draft,
         'NEW',
+        'system-v1',
       ),
     );
     expect(mocks.queryTenantSkill).not.toHaveBeenCalled();
@@ -378,6 +381,7 @@ describe('WorkflowSkillsPage', () => {
         planning.code,
         systemTemplate.content,
         'NEW',
+        'system-v1',
       ),
     );
   });

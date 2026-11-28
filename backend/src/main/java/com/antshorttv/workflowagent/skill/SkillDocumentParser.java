@@ -37,6 +37,9 @@ public class SkillDocumentParser {
             frontmatter = map;
         } catch (BusinessException exception) {
             throw exception;
+        } catch (org.yaml.snakeyaml.error.MarkedYAMLException exception) {
+            if (exception.getProblemMark() != null) throw new SkillHeaderSyntaxError(exception.getProblemMark());
+            throw invalid("SKILL.md frontmatter 不是合法 YAML。");
         } catch (RuntimeException exception) {
             throw invalid("SKILL.md frontmatter 不是合法 YAML。");
         }

@@ -36,10 +36,10 @@ public class SkillOrganizeController {
         if (!V1SkillLayout.CODE.equals(base)) throw V1SkillLayout.invalid("目前仅支持分镜 V1 模板");
         var system=skills.template(tenantId,base);
         var template = parser.parse(base,system.content());
-        String raw = input.content().stripLeading();
-        // Hand-typed TXT has no frontmatter; use the same trusted header as file import.
-        if (!raw.startsWith("---")) raw = template.content().substring(0, template.content().indexOf("\n---\n", 4) + 5) + "\n" + raw;
-        var layout=new V1SkillLayout(template,parser.parse(base,raw));
+        // Missing chapters can be organized; an unreadable draft must never reach the model.
+        var checked = skills.inspect(system, code, input.content());
+        if (!checked.result().canOrganize()) throw V1SkillLayout.invalid(checked.result().issues().get(0).message());
+        var layout = new V1SkillLayout(template, checked.document());
         var parts=layout.paragraphs(); var destinations=new ArrayList<Integer>(); var placements=new ArrayList<Placement>(); var conflicts=new ArrayList<String>();
         if (!parts.isEmpty()) {
             if(parts.size()>120 || input.content().length()+system.content().length()>24000) throw V1SkillLayout.invalid("内容超出整理上限，请缩短后重试；草稿已保留");
@@ -58,7 +58,8 @@ public class SkillOrganizeController {
             }
         }
         String content=layout.render(destinations);
-        new V1SkillLayout(parser.parse(base,system.content()),parser.parse(base,content)).requireAligned();
+        var candidate = skills.inspect(system, code, content).result();
+        if (!candidate.valid()) throw V1SkillLayout.invalid(candidate.issues().get(0).message());
         return ApiResponse.success(new Preview(content,base,system.revision(),layout.unchanged(),placements,layout.addedSections(),conflicts));
     }
 }

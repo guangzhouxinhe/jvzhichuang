@@ -53,8 +53,9 @@ const builtinAgentNames = new Map([
 ]);
 
 import TenantSkillTemplatePicker from './TenantSkillTemplatePicker';
+import SkillFormatPanel, { checkSkill } from './SkillFormatPanel';
 import SkillOrganizePreview from './SkillOrganizePreview';
-import SkillFileImport, { importedSkill } from './SkillFileImport';
+import SkillFileImport from './SkillFileImport';
 
 const starter = `---
 name: my-skill
@@ -89,6 +90,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
   const canViewAgents = !tenantMode && Boolean(access.canViewWorkflowAgents);
   const { message } = App.useApp();
   const [form] = Form.useForm<SkillForm>();
+  const formatDraft = Form.useWatch('content',form);
   const [skills, setSkills] = useState<WorkflowSkill[]>([]);
   const [agentNames, setAgentNames] = useState(builtinAgentNames);
   const [query, setQuery] = useState('');
@@ -105,6 +107,9 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
   const [mode, setMode] = useState<EditorMode>();
   const organizedRevision = useRef<string | undefined>(undefined);
   const [source, setSource] = useState<WorkflowSkill>();
+  const editorIdentity = `${tenantId}:${mode}:${source?.code}:${source?.revision}`;
+  const activeEditor = useRef(editorIdentity);
+  activeEditor.current = editorIdentity;
   const [editorError, setEditorError] = useState<string>();
   const [conflict, setConflict] = useState(false);
 
@@ -265,6 +270,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
 
   const validateContent = (_: unknown, value?: string) => {
     if (!value?.trim()) return Promise.reject(new Error('请输入完整 SKILL.md'));
+    if (tenantMode) return Promise.resolve(); // Team drafts may use the system header for plain TXT.
     const match = value.match(/^---\s*\n([\s\S]*?)\n---(?:\s*\n|$)/);
     if (
       !match ||
@@ -279,26 +285,21 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
   };
 
   const save = async () => {
-    if (tenantMode && mode === 'create' && source) {
-      try {
-        form.setFieldValue('content', importedSkill(form.getFieldValue('content') || '', source.content));
-      } catch (error) {
-        setEditorError(error instanceof Error ? error.message : '无法补全文档头');
-        return;
-      }
-    }
     const values = await form.validateFields();
     setSaving(true);
     setEditorError(undefined);
     setConflict(false);
     try {
       if (tenantId !== undefined && source) {
+        const checked = await checkSkill(tenantId, source.code, source.revision, values.content, organizedRevision.current);
+        if (activeEditor.current !== editorIdentity || values.content !== form.getFieldValue('content')) return;
+        if (!checked.valid) throw new Error(checked.issues.map(issue => issue.message).join('；'));
         await updateTenantWorkflowSkill(
           tenantId,
           source.code,
           values.content,
           source.revision,
-          ...(organizedRevision.current ? [organizedRevision.current] as const : []),
+          checked.templateRevision,
         );
       } else if (mode === 'edit' && source) {
         await updateWorkflowSkill(source.code, values.content, source.revision);
@@ -699,6 +700,10 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
               }}
             />
           </Form.Item>
+          {tenantId !== undefined && source && (mode === 'create' || mode === 'edit') && (
+            <SkillFormatPanel key={`${tenantId}:${source.code}:${source.revision}`} tenant={tenantId} code={source.code} revision={source.revision}
+              text={formatDraft ?? ''} disabled={saving || templateLoading} change={text=>form.setFieldValue('content',text)} />
+          )}
           {tenantId !== undefined && source && (mode === 'create' || mode === 'edit') && (source.templateCode ?? source.code) === 'short-drama-storyboard-production' && (
             <SkillOrganizePreview key={`${tenantId}:${mode}:${source.code}:${source.revision}`} tenant={tenantId} code={source.code} revision={source.revision}
               disabled={saving || templateLoading} draft={() => form.getFieldValue('content') || ''}
