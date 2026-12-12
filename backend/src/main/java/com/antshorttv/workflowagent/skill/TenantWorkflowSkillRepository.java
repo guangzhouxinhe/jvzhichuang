@@ -41,7 +41,7 @@ public class TenantWorkflowSkillRepository {
                         rs.getString("template_code"), rs.getString("content")))
                         ? AssetExtractionSkillService.AGENT : StoryboardAgentBootstrap.AGENT_CODE),
                     "TENANT", rs.getLong("tenant_id"),
-                    rs.getString("tenant_name"), true, rs.getString("template_code")), args);
+                    rs.getString("tenant_name"), true, rs.getString("template_code"), rs.getTimestamp("updated_at").toLocalDateTime().atZone(java.time.ZoneId.of("Asia/Shanghai")).toInstant().toString()), args);
     }
 
     public String base(Long tenantId, String code, boolean lock) {

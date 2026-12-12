@@ -58,7 +58,7 @@ final class DownloadFileNames {
         }
         return requested;
     }
-    private String project(Long tenant,Long project) {
+    String project(Long tenant,Long project) {
         if(project==null)return "";
         var rows=jdbc.queryForList("select name from project where tenant_id=? and id=?",String.class,tenant,project);
         return rows.isEmpty()?"项目"+project:rows.get(0);

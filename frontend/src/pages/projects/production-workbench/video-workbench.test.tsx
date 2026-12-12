@@ -108,6 +108,23 @@ beforeEach(() => {
 });
 
 describe('video preview workbench', () => {
+  it('applies a cross-shot seek after the destination video loads', async () => {
+    mocks.queryStoryboardWorkspace.mockResolvedValue(page(1, [
+      shots[0],
+      { ...shots[1], currentShotVideoUrl: '', currentVideoUrl: '/second.mp4' },
+    ]));
+    render(<VideoWorkbench projectId={44} />);
+    const slider = await screen.findByRole('slider', { name: '本集时间 0.0 秒' });
+    fireEvent.change(slider, { target: { value: '11' } });
+    expect(screen.getByRole('button', { name: '分镜2，已就绪' })).toHaveAttribute('aria-pressed', 'true');
+    const video = screen.getByLabelText('当前视频') as HTMLVideoElement;
+    expect(video).toHaveAttribute('src', '/second.mp4');
+    Object.defineProperty(video, 'duration', { configurable: true, value: 6 });
+    fireEvent.loadedMetadata(video);
+    expect(video.currentTime).toBe(3);
+    expect(slider).toHaveAccessibleName('本集时间 11.0 秒');
+  });
+
   it('shows generated history as ready with video covers without creating placeholder cards', async () => {
     mocks.queryStoryboardWorkspace.mockResolvedValue(page(1, shots.map(({ firstFrameUrl: _frame, currentVideoUrl: _video, currentShotVideoUrl: _shot, ...shot }) => shot) as any));
     mocks.queryStoryboardMedia.mockResolvedValue({ data: { videoTasks: [], videoHistory: shots.map((shot) => ({ storyboardId: shot.id, data: [{ id: shot.id, storyboardId: shot.id, status: 'ACTIVE', videoUrl: `/video-${shot.id}.mp4`, coverUrl: `/cover-${shot.id}.jpg` }] })) } });
@@ -139,7 +156,7 @@ describe('video preview workbench', () => {
     expect(screen.queryByLabelText('当前视频')).not.toBeInTheDocument();
     act(() => vi.advanceTimersByTime(1100));
     expect(screen.getByRole('button', { name: '播放' })).toBeEnabled();
-    expect(screen.getByLabelText('播放进度')).toHaveValue('1');
+    expect(screen.getByLabelText('播放进度')).toHaveValue('0');
     expect(mocks.createEpisodeComposeTask).not.toHaveBeenCalled();
   });
 
@@ -203,6 +220,48 @@ describe('video preview workbench', () => {
     expect(
       await screen.findByText('原有语音字幕与单镜头任务'),
     ).toBeInTheDocument();
+  });
+  it('pauses the active preview while the task drawer is open', async () => {
+    render(<VideoWorkbench projectId={44} canEdit />);
+    await screen.findByRole('button', { name: '分镜1，已就绪' });
+    fireEvent.click(screen.getByRole('button', { name: '播放' }));
+    expect(screen.getByRole('button', { name: '暂停' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '任务记录' }));
+    expect(screen.getByRole('button', { name: '播放' })).toBeEnabled();
+  });
+  it('keeps a historical fallback stable while polling changes its URL', async () => {
+    mocks.queryStoryboardWorkspace.mockResolvedValue(page(1, [{ ...shots[0], currentShotVideoUrl: undefined, currentVideoUrl: undefined }]));
+    let mediaUrl = '/historical-a.mp4';
+    mocks.queryStoryboardMedia.mockImplementation(async () => ({
+      data: { videoTasks: [], videoHistory: [{ storyboardId: 31, data: [{ id: 901, storyboardId: 31, status: 'ACTIVE', videoUrl: mediaUrl }] }] },
+    }));
+    render(<VideoWorkbench projectId={44} canEdit />);
+    await screen.findByRole('button', { name: '分镜1，已就绪' });
+    fireEvent.click(screen.getByRole('button', { name: '播放' }));
+    expect(screen.getByLabelText('当前视频')).toHaveAttribute('src', '/historical-a.mp4');
+    mediaUrl = '/historical-b.mp4';
+    fireEvent.click(screen.getByRole('button', { name: '刷新视频状态' }));
+    await waitFor(() => expect(mocks.queryStoryboardMedia).toHaveBeenCalled());
+    expect(screen.getByLabelText('当前视频')).toHaveAttribute('src', '/historical-a.mp4');
+  });
+  it('renders a 100-shot episode with bounded media batches and one active video', async () => {
+    const hundred = Array.from({ length: 100 }, (_, index) => ({
+      ...shots[index % 2],
+      id: 1000 + index,
+      shotNo: index + 1,
+      currentShotVideoUrl: index % 3 === 0 ? `/clip-${index}.mp4` : undefined,
+      currentVideoUrl: undefined,
+      durationSeconds: index % 4 === 0 ? 0 : 5,
+    }));
+    mocks.queryStoryboardWorkspace.mockResolvedValue(page(1, hundred as any));
+    mocks.queryStoryboardMedia.mockImplementation(async (_projectId, ids: number[]) => ({
+      data: { videoTasks: [], videoHistory: [], requested: ids.length },
+    }));
+    render(<VideoWorkbench projectId={44} canEdit />);
+    await screen.findByRole('button', { name: '分镜1，已就绪' });
+    expect(mocks.queryStoryboardMedia).toHaveBeenCalledTimes(2);
+    expect(mocks.queryStoryboardMedia.mock.calls.every((call) => call[1].length <= 50)).toBe(true);
+    expect(document.querySelectorAll('video')).toHaveLength(1);
   });
   it('previews and downloads persisted episode output, not individual shots', async () => {
     mocks.queryEpisodeVideoVersions.mockResolvedValue({

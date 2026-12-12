@@ -1,6 +1,7 @@
 export { queryTenantMembers } from '@/services/account-team/member';
 export {
   createProject,
+  deleteProject,
   queryProjects,
   updateProject,
   updateProjectStatus,

@@ -123,16 +123,16 @@ class StoryboardSaveTransactionTest {
     }
 
     @TestConfiguration static class ProbeConfiguration {
-        @Bean @Primary ProbeDataService probeDataService(JdbcTemplate jdbc,ObjectMapper json,StoryboardAssetReferenceRepository references) {
-            return new ProbeDataService(jdbc,json,references);
+        @Bean @Primary ProbeDataService probeDataService(JdbcTemplate jdbc,ObjectMapper json,StoryboardAssetReferenceRepository references,VoiceReferenceCatalogService voices) {
+            return new ProbeDataService(jdbc,json,references,voices);
         }
     }
     static class ProbeDataService extends StoryboardToolDataService {
         final JdbcTemplate jdbc;final ObjectMapper json;final AtomicInteger attempts=new AtomicInteger();
         final List<String> fingerprints=new ArrayList<>();final List<Object> resources=new ArrayList<>();
         int failures;RuntimeException failure;boolean interruptOnFailure;
-        ProbeDataService(JdbcTemplate jdbc,ObjectMapper json,StoryboardAssetReferenceRepository references) {
-            super(jdbc,json,references);this.jdbc=jdbc;this.json=json;
+        ProbeDataService(JdbcTemplate jdbc,ObjectMapper json,StoryboardAssetReferenceRepository references,VoiceReferenceCatalogService voices) {
+            super(jdbc,json,references,voices);this.jdbc=jdbc;this.json=json;
         }
         @Override @Transactional public JsonNode saveEpisodeStoryboards(ToolExecutionContext context,JsonNode payload) {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();

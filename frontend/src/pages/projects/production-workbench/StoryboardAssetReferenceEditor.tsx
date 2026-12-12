@@ -311,7 +311,7 @@ function SortableAssetCard({
     failed?: boolean;
   }>();
   useEffect(() => {
-    if (assetType !== 'CHARACTER' || !projectId || !reference.assetId) return;
+    if (assetType !== 'CHARACTER' || !projectId || !reference.assetId || !reference.id) return;
     const controller = new AbortController();
     void queryStoryboardCharacterVoice(
       projectId,
@@ -334,6 +334,7 @@ function SortableAssetCard({
     projectId,
     storyboardId,
     reference.assetId,
+    reference.id,
     reference.variantId,
     voiceKey,
   ]);
@@ -734,7 +735,7 @@ function SortableAssetCard({
               }
               ellipsis={{ tooltip: effectiveVoice?.data?.audio?.name }}
             >
-              {effectiveVoice?.failed
+              {!reference.id ? '音色待绑定保存' : effectiveVoice?.failed
                 ? '音色加载失败'
                 : !effectiveVoice?.data
                   ? '音色加载中…'
@@ -748,7 +749,7 @@ function SortableAssetCard({
             size="small"
             className="storyboard-reference-voice-button"
             icon={<AudioOutlined />}
-            disabled={!reference.assetId}
+            disabled={!reference.assetId || !reference.id}
             aria-label={`分镜${storyboardNo}${reference.assetName || reference.sourceName || '角色'}${reference.variantName ? ` ${reference.variantName}` : ''}配置音色`}
             onClick={() => onConfigureVoice(reference)}
           >
@@ -807,6 +808,7 @@ export default function StoryboardAssetReferenceEditor({
   onGenerateImage,
   generatingReferenceKeys,
   onLoadVariants,
+  onGenerateMissing,
 }: {
   projectId?: number;
   storyboardId: number;
@@ -829,6 +831,7 @@ export default function StoryboardAssetReferenceEditor({
     current?: number,
     pageSize?: number,
   ) => Promise<void>;
+  onGenerateMissing?: () => Promise<void>;
 }) {
   const [voiceTarget, setVoiceTarget] = useState<StoryboardAssetReference>();
   const [voiceRevision, setVoiceRevision] = useState(0);
@@ -847,6 +850,9 @@ export default function StoryboardAssetReferenceEditor({
     SCENE: scenes,
     PROP: props,
   };
+  const hasMissing = references.some((reference) =>
+    reference.id && reference.assetId && reference.resolutionStatus === 'ASSET_PENDING',
+  );
 
   const replace = (
     target: StoryboardAssetReference,
@@ -1033,6 +1039,13 @@ export default function StoryboardAssetReferenceEditor({
           </section>
         );
       })}
+      {onGenerateMissing && hasMissing ? (
+        <Flex justify="end" style={{ gridColumn: '1 / -1' }}>
+          <Button size="small" onClick={() => void onGenerateMissing()}>
+            一键勾选缺图资产
+          </Button>
+        </Flex>
+      ) : null}
       {projectId && voiceTarget?.assetId ? (
         <Suspense fallback={null}>
           <CharacterVoiceModal

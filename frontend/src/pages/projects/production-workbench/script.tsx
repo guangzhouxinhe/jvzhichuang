@@ -666,9 +666,9 @@ const ProductionWorkbenchScript = () => {
       message.error(error instanceof Error ? error.message : '分析重试失败');
     }
   };
-  const reanalyzeCurrent = async () => {
+  const reanalyzeCurrent = async (expectedModelId?: number) => {
     try {
-      const response = await reanalyzeScript(projectId);
+      const response = await reanalyzeScript(projectId, expectedModelId);
       await followExecution(response.data);
       message.success('已重新发起分析');
     } catch (error) {
@@ -837,7 +837,7 @@ const ProductionWorkbenchScript = () => {
         <PointEstimateModal open={reanalyzeOpen} title="重新AI分析" okText="确认重分析" cancelText="取消"
           operations={[{ url: `/api/projects/${projectId}/script-analysis/current/reanalyze` }]}
           okButtonProps={{ danger: true }} onCancel={() => setReanalyzeOpen(false)}
-          onOk={() => { setReanalyzeOpen(false); void reanalyzeCurrent(); }}>
+          onOk={(_, estimate) => { setReanalyzeOpen(false); void reanalyzeCurrent(estimate?.lines[0]?.modelId); }}>
           重新分析会覆盖对应正式数据；用户后续仍可继续编辑。
         </PointEstimateModal>
 

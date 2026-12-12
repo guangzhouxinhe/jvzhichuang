@@ -110,13 +110,10 @@ assetScope范围外数组保持为空。默认FILL_EMPTY保留已有非空提示
 8. 提示词正文不混入资产编号、证据、原文明示/推断/补充标签、待确认注释或未填变量；相关说明放在独立设定字段。
 
 
-【八、平台结构化保存】
+【八、完整提示词与身份延续】
 
-保存characters、characterLooks、scenes、sceneVariants、props、propVariants。基础身份与形态分开，不因日夜、换装或完损创建重复身份。
-每条记录的prompt承载一段完整中文正向提示词；negativePrompt承载该记录专用负向提示词；aspectRatio为角色/场景16:9、道具4:3；promptMode固定FULL。
-角色characterLooks引用characterLocalKey，场景sceneVariants引用sceneLocalKey，道具propVariants引用propLocalKey；name为自然状态名称，资产原名不拼接“版/四视图”等制作词。
-角色主体额外提交visualIdentity对象，使用字符串字段：face（轮廓比例、眉眼、鼻部、嘴唇）、hair、body、gender、age、clothing、fixedSides。这些字段用于跨集延续，缺失视觉细节须具体设计；事实不能确定的性别年龄用中性设计并在artSupplement注明，不随机伪造原文身份。
-artSupplement记录美术补充与有依据的推断，不能混入evidence。evidence/evidenceRef只引用当前剧集逐字原文。不得提交Schema未声明的字段或把梗概伪装成当前正文。
+基础身份与形态分开，不因日夜、换装或完损创建重复身份。角色/场景比例16:9，道具4:3；采用完整提示词方案（FULL）。形态名称使用自然状态名称，资产原名不拼接“版/四视图”等制作词。
+角色稳定外观包含脸部、发型、体型、性别、年龄、服装及固定左右侧特征，用于跨集延续。缺失视觉细节须具体设计；事实不能确定的性别年龄用中性设计并注明美术补充，不随机伪造原文身份。
 正向提示词按“具体外观→当前造型状态→真人材质风格→比例背景布局朝向→光照→一致性”写成完整连贯段落，不用字段占位或仅写泛化风格词。
 为已有角色生成新造型或重生成提示词前，必须通过read_asset_details读取结构化visualIdentity；摘要省略的视觉信息不得猜测为已知，必要时缩小读取范围获取详情。
 同批新角色先比较面部结构再分别设计；同一角色跨集优先复用visualIdentity与已有主体设定，只有有依据的造型变化才改变服装、妆发或持续状态。

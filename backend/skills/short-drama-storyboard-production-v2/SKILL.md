@@ -111,20 +111,7 @@ description: 按参考短剧的信息组织与切镜节奏，将当前集可信�
 - 只有实际入画者需要人物图像，画外发声者在站位/表演中交代。无法确定的素材写入 unmatchedMaterials；身份已确定而图未就绪允许 ASSET_PENDING，未匹配允许 UNRESOLVED，不因此漏掉剧情。
 - 系统自动生成富文本标签和约束，模型不提交HTML、mention或占位图片。
 
-严格调用 save_episode_storyboards，schemaVersion: 3。根对象只含 schemaVersion、episodeFingerprint、storyboards。一次提交当前整集；不以Markdown文章代替正式保存，不增加统计、解释或自创协议字段。
-
-| 位置 | 字段 | 内容 |
-|---|---|---|
-| 分镜 | storyboardNo、sourceTo | 顺序编号、该叙事片段结束的可信原文ID |
-| 分镜 | time、lighting | 当前场次时段；画面美学与主辅光影，符合项目画风 |
-| 分镜 | usedAssetKeys、unmatchedMaterials | 实际使用的可信素材与待匹配名称 |
-| 内部镜头 | shotNo、durationSeconds、sourceAnchor | 顺序、可执行时长及本镜负责范围的累计截止段；每镜显式提交锚点 |
-| 内部镜头 | positioning | 实际入画/现场画外人物、锚点、方向、距离、持物和开始状态 |
-| 内部镜头 | action | 景别、主要动作及结果；必要动作声意图 |
-| 内部镜头 | performance、emotion | 可见表演、口型与声音关系；本镜情绪变化 |
-| 内部镜头 | camera | 机位关系、一个主要运镜及目的 |
-
-不提交 sourceFrom、soundSegmentIds、dialogue、narration、innerOs，可信原文与声音由服务端派生。保存失败只修正反馈的问题，原文变化时停止；成功后停止，不再次保存。
+每镜显式提交 sourceAnchor，明确本镜负责的来源范围；字段映射与正式保存由平台协议自动追加。
 
 保存前静默核对：全段覆盖无重演；每条/每镜都有必要信息；数量无机械膨胀；所有台词顺序与声源正确；时间算式成立；轴线、服装和道具状态连续；素材真实；字幕配乐无冲突。
 

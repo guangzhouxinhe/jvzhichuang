@@ -7,6 +7,15 @@
   font-size: 18px;
   font-weight: 500;
 }
+.dropZone { position: relative; }
+.dragOver::after {
+  position: absolute;
+  inset: 0;
+  border: 2px dashed var(--app-color-primary, #6554ff);
+  border-radius: 8px;
+  pointer-events: none;
+  content: '';
+}
 .workspace {
   display: grid;
   grid-template-rows: minmax(180px, 1fr) minmax(210px, 0.6fr);
@@ -111,7 +120,21 @@
   gap: 12px;
   color: var(--app-color-text-secondary, #73778b);
 }
-.reference { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.references { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin: 0; border: 0; padding: 0; }
+.reference { position: relative; display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.reference span { display: inline-flex; align-items: center; gap: 4px; }
+.reference .removeReference {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 24px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: var(--app-color-bg-container, white);
+}
+.references .uploadReference { width: 44px; height: 44px; padding: 0; border-style: dashed; }
+.referenceCount { font-size: 12px; color: var(--app-color-text-secondary, #73778b); }
 .composer .prompt {
   flex: 1;
   min-height: 60px;

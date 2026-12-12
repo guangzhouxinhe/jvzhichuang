@@ -67,6 +67,10 @@ public class VideoReferenceSubsetSelector {
                 default -> omitted.add(omitted(value, "UNSUPPORTED_MEDIA_TYPE"));
             }
         }
+        // The provider numbers each media type by attachment order, not binding priority.
+        kept.sort(Comparator
+            .comparingInt((VideoTaskReferenceResolver.ResolvedReference value) -> mediaRank(value.reference().mediaType()))
+            .thenComparingInt(value -> value.reference().mediaIndex()));
         return new Selection(List.copyOf(kept), List.copyOf(omitted));
     }
 
@@ -80,6 +84,15 @@ public class VideoReferenceSubsetSelector {
         VideoTaskReferenceResolver.ResolvedReference value, String reason
     ) {
         var reference = value.reference();
+        if ("CONTINUATION".equals(reference.bindingRole()) && !"DUPLICATE_MEDIA".equals(reason)) {
+            throw new com.antshorttv.common.BusinessException(com.antshorttv.common.ErrorCode.VALIDATION_ERROR,
+                "Required continuation video exceeds model reference limits.");
+        }
+        if (!"DUPLICATE_MEDIA".equals(reason)) {
+            throw new com.antshorttv.common.BusinessException(com.antshorttv.common.ErrorCode.VALIDATION_ERROR,
+                "已引用素材「" + reference.displayName()
+                    + "」超出所选模型的媒体数量、时长或类型限制，请减少引用或更换模型后再提交。");
+        }
         return new OmittedReference(reference.mediaType(), reference.sourceType(),
             reference.sourceId(), reference.variantId(), reference.assetType(), reference.assetId(),
             reference.displayName(), reference.bindingRole(), reference.sortOrder(), reason);
@@ -87,6 +100,7 @@ public class VideoReferenceSubsetSelector {
 
     private int roleRank(String role) {
         return switch (role == null ? "" : role) {
+            case "CONTINUATION" -> -1;
             case "MAIN" -> 0;
             case "VISIBLE" -> 1;
             case "SUPPORTING" -> 2;

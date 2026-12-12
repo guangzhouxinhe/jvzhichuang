@@ -19,6 +19,14 @@ record CreateAiImageTaskRequest(
     @NotNull @Min(1) @Max(4) Integer imageCount,
     String style,
     String quality,
-    String seed
+    String seed,
+    Boolean usePrimaryReference,
+    List<Long> uploadedReferenceIds
 ) {
+    CreateAiImageTaskRequest(String taskType, String targetType, Long targetId, Long modelId, String prompt,
+        String negativePrompt, List<String> referenceImages, String aspectRatio, Integer imageCount,
+        String style, String quality, String seed) {
+        this(taskType, targetType, targetId, modelId, prompt, negativePrompt, referenceImages, aspectRatio,
+            imageCount, style, quality, seed, null, null);
+    }
 }

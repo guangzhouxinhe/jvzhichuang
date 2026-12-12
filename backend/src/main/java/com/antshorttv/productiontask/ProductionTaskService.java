@@ -21,6 +21,7 @@ public class ProductionTaskService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.querycache.QueryResultCache queryCache = com.antshorttv.querycache.QueryResultCache.disabled();
     private static final Map<String,String> OPERATION_PERMISSIONS=Map.ofEntries(
+        Map.entry("STORYBOARD_PROMPT_OPTIMIZE","PROMPT:AI_GENERATE"),
         Map.entry("SCRIPT_GENERATE","SCRIPT:AI_GENERATE"), Map.entry("SCRIPT_REWRITE","SCRIPT:AI_REWRITE"),
         Map.entry("ASSET_NORMALIZATION","ELEMENT:AI_EXTRACT"), Map.entry("ELEMENT_EXTRACT","ELEMENT:AI_EXTRACT"),
         Map.entry("SCOPED_ASSET_REEXTRACTION","ELEMENT:AI_EXTRACT"), Map.entry("STORYBOARD_BREAKDOWN","STORYBOARD:AI_BREAKDOWN"),
@@ -28,6 +29,7 @@ public class ProductionTaskService {
         Map.entry("SCRIPT_EPISODE_SUMMARY","SCRIPT:EDIT"), Map.entry("SCRIPT_EPISODE_ASSETS","SCRIPT:EDIT"),
         Map.entry("CHARACTER_PROMPT_SIMILARITY","ELEMENT:AI_EXTRACT"));
     private static final Map<String,String> OPERATION_NAMES=Map.ofEntries(
+        Map.entry("STORYBOARD_PROMPT_OPTIMIZE","分镜提示词优化"),
         Map.entry("ASSET_NORMALIZATION","资产自动归一"), Map.entry("SCRIPT_GENERATE","剧本生成"),
         Map.entry("SCRIPT_REWRITE","剧本改写"), Map.entry("ELEMENT_EXTRACT","资产提取"),
         Map.entry("SCOPED_ASSET_REEXTRACTION","范围资产重提取"), Map.entry("STORYBOARD_BREAKDOWN","分镜生成"),
@@ -310,7 +312,7 @@ public class ProductionTaskService {
     }
 
     private Set<String> projectPermissions(Access a,long project) {
-        if(permissions.canAccessAllProjects(a.context)) return a.permissions;
+        if(permissions.canAccessTeamProjects(a.context)) return a.permissions;
         Set<String> codes=new HashSet<>();
         sql.query("""
             select p.code from project_member pm
@@ -600,7 +602,7 @@ public class ProductionTaskService {
         rows.forEach(r->{if(number(r,"project_id")!=null) projectIds.add(number(r,"project_id"));userIds.add(number(r,"created_by"));});
         Map<Long,String> projectNames=new HashMap<>(),userNames=new HashMap<>();
         Map<Long,Set<String>> projectPermissions=new HashMap<>();
-        boolean wide = permissions.canAccessAllProjects(a.context);
+        boolean wide = permissions.canAccessTeamProjects(a.context);
         Map<String,Object> params=new HashMap<>();params.put("tenant",a.context.tenantId());params.put("user",a.context.userId());
         if(!projectIds.isEmpty()) {
             params.put("projects",projectIds);

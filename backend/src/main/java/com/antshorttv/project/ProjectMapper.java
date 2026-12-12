@@ -146,6 +146,19 @@ public interface ProjectMapper extends BaseMapper<ProjectEntity> {
             .isNull("deleted_at"));
     }
 
+    @Select("""
+        select count(*) from library_episode
+         where tenant_id = #{tenantId} and source_project_id = #{projectId} and deleted_at is null
+        """)
+    long countActiveLibraryEpisodes(@Param("tenantId") Long tenantId, @Param("projectId") Long projectId);
+
+    @Select("""
+        select count(*) from ai_execution_task
+         where tenant_id = #{tenantId} and project_id = #{projectId}
+           and status in ('PENDING', 'RUNNING')
+        """)
+    long countActiveExecutions(@Param("tenantId") Long tenantId, @Param("projectId") Long projectId);
+
     default List<ProjectEntity> selectByTenantId(Long tenantId) {
         return selectList(new QueryWrapper<ProjectEntity>()
             .select(ProjectEntity.class, field -> !"initialScriptContent".equals(field.getProperty()))

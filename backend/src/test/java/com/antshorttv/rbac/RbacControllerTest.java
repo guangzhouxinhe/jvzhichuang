@@ -90,9 +90,11 @@ class RbacControllerTest extends com.antshorttv.support.RegistrationTestSupport 
     }
 
     @Test
-    void projectMenuAllowsActionsWithoutGrantingOtherProjects() throws Exception {
+    void projectMenuIncludesExistingAndFutureTeamProjectsWithoutGrantingOtherTeams() throws Exception {
         String owner = registerUser("13800009023", "Project Menu Owner");
         Long tenant = createTenant(owner, "项目菜单隔离团队");
+        Long ownerUser = userMapper.selectByMobile("13800009023").getId();
+        Long existing = createMenuProject(owner, tenant, ownerUser, "MENU_EXISTING_PROJECT");
         String member = registerUser("13800009024", "Project Menu Member");
         Long memberId = addMember(tenant, "13800009024");
         Long role = createRole(owner, tenant, "MENU_PROJECT", "项目菜单", List.of("MENU:PROJECTS"));
@@ -101,7 +103,6 @@ class RbacControllerTest extends com.antshorttv.support.RegistrationTestSupport 
                 .contentType(MediaType.APPLICATION_JSON).content("{\"roleIds\":[%d]}".formatted(role)))
             .andExpect(status().isOk());
         Long memberUser = userMapper.selectByMobile("13800009024").getId();
-        Long ownerUser = userMapper.selectByMobile("13800009023").getId();
         Long mine = createMenuProject(member, tenant, memberUser, "MENU_MY_PROJECT");
         Long other = createMenuProject(owner, tenant, ownerUser, "MENU_OTHER_PROJECT");
         mockMvc.perform(put("/api/projects/" + mine).header("X-Tenant-Id", tenant)
@@ -109,6 +110,30 @@ class RbacControllerTest extends com.antshorttv.support.RegistrationTestSupport 
                 .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"菜单直接编辑项目\"}"))
             .andExpect(status().isOk());
         mockMvc.perform(get("/api/projects/" + other + "/metadata").header("X-Tenant-Id", tenant)
+                .with(com.antshorttv.support.SessionTestSupport.authenticated(member)))
+            .andExpect(status().isOk());
+        mockMvc.perform(get("/api/projects/" + existing + "/metadata").header("X-Tenant-Id", tenant)
+                .with(com.antshorttv.support.SessionTestSupport.authenticated(member)))
+            .andExpect(status().isOk());
+        mockMvc.perform(get("/api/projects").header("X-Tenant-Id", tenant)
+                .with(com.antshorttv.support.SessionTestSupport.authenticated(member)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.data[*].id", containsInAnyOrder(mine.intValue(), other.intValue(), existing.intValue())));
+        Long foreignTenant = createTenant(owner, "Other team");
+        Long foreignProject = createMenuProject(owner, foreignTenant, ownerUser, "MENU_FOREIGN_PROJECT");
+        mockMvc.perform(get("/api/projects/" + foreignProject + "/metadata").header("X-Tenant-Id", tenant)
+                .with(com.antshorttv.support.SessionTestSupport.authenticated(member)))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/projects").header("X-Tenant-Id", foreignTenant)
+                .with(com.antshorttv.support.SessionTestSupport.authenticated(member)))
+            .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/tenants/%d/roles".formatted(tenant))
+                .with(com.antshorttv.support.SessionTestSupport.authenticated(member)))
+            .andExpect(status().isForbidden());
+        TenantMemberEntity removed = tenantMemberMapper.selectById(memberId);
+        removed.setStatus(MemberStatus.REMOVED.name());
+        tenantMemberMapper.updateById(removed);
+        mockMvc.perform(get("/api/projects").header("X-Tenant-Id", tenant)
                 .with(com.antshorttv.support.SessionTestSupport.authenticated(member)))
             .andExpect(status().isForbidden());
         assertThat(permissionMapper.selectList(null)).hasSize(11);

@@ -68,6 +68,80 @@ class StoryboardEditorQueryServiceTest {
     }
 
     @Test
+    void generationResultReturnsOnlyCountsForTheRequestedSuccessfulExecution() throws Exception {
+        generationResultFixture();
+        var result = json.valueToTree(service.generationResult(10L, 33L, 501L));
+        assertThat(result.path("episodeId").asLong()).isEqualTo(71L);
+        assertThat(result.path("storyboardCount").asInt()).isEqualTo(4);
+        assertThat(result.path("preservedStoryboardCount").asInt()).isEqualTo(2);
+        assertThat(result.size()).isEqualTo(3);
+        verify(permissions).require(10L, 33L, "STORYBOARD:VIEW");
+        assertThatThrownBy(() -> service.generationResult(99L, 33L, 501L)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.generationResult(10L, 99L, 501L)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.generationResult(10L, 33L, 502L)).isInstanceOf(BusinessException.class);
+        jdbc.update("update ai_execution_task set status='FAILED'");
+        assertThatThrownBy(() -> service.generationResult(10L, 33L, 501L)).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void generationResultDoesNotInventCountsFromLegacyMalformedOrWrongEpisodeOutput() throws Exception {
+        generationResultFixture();
+        for (String output : List.of("{\"saved\":true,\"episodeId\":71,\"storyboardCount\":4}",
+            "null", "", "{\"saved\":false,\"episodeId\":71,\"storyboardCount\":4,\"preservedStoryboardCount\":2}",
+            "{\"saved\":true,\"episodeId\":\"71\",\"storyboardCount\":4,\"preservedStoryboardCount\":2}",
+            "{\"saved\":true,\"episodeId\":71,\"storyboardCount\":4,\"preservedStoryboardCount\":2.5}",
+            "{\"saved\":true,\"episodeId\":71,\"storyboardCount\":2147483648,\"preservedStoryboardCount\":2}",
+            "{truncated", "{\"saved\":true,\"episodeId\":72,\"storyboardCount\":4,\"preservedStoryboardCount\":2}",
+            "{\"saved\":true,\"episodeId\":71,\"storyboardCount\":1,\"preservedStoryboardCount\":2}",
+            "{\"saved\":true,\"episodeId\":71,\"storyboardCount\":4,\"preservedStoryboardCount\":-1}")) {
+            jdbc.update("update ai_workflow_agent_run set final_output=? where id=601", output);
+            assertThat(service.generationResult(10L, 33L, 501L)).isNull();
+        }
+        doThrow(new BusinessException(com.antshorttv.common.ErrorCode.FORBIDDEN, "denied"))
+            .when(permissions).require(10L, 33L, "STORYBOARD:VIEW");
+        assertThatThrownBy(() -> service.generationResult(10L, 33L, 501L)).isInstanceOf(BusinessException.class);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+        "update ai_execution_task set business_type='OTHER'",
+        "update script_ai_operation set tenant_id=99",
+        "update script_ai_operation set project_id=99",
+        "update script_ai_operation set execution_id=999",
+        "update script_ai_operation set operation_type='PROMPT_GENERATE'",
+        "update script_ai_operation set status='FAILED'",
+        "update script_ai_operation set result_type='OTHER'"
+    })
+    void generationResultRejectsMismatchedOperation(String mutation) {
+        generationResultFixture();
+        jdbc.update(mutation);
+        assertThatThrownBy(() -> service.generationResult(10L, 33L, 501L)).isInstanceOf(BusinessException.class);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+        "tenant_id=99", "project_id=99", "task_id=999", "episode_id=72",
+        "agent_code='other'", "run_type='DEBUG'", "status='FAILED'", "final_output=null"
+    })
+    void generationResultDoesNotUseAnUnrelatedOrIncompleteRun(String mutation) {
+        generationResultFixture();
+        jdbc.update("update ai_workflow_agent_run set " + mutation + " where id=601");
+        assertThat(service.generationResult(10L, 33L, 501L)).isNull();
+    }
+
+    private void generationResultFixture() {
+        jdbc.execute("create table ai_execution_task(id bigint,tenant_id bigint,project_id bigint,business_type varchar(50),business_id bigint,status varchar(30))");
+        jdbc.execute("create table script_ai_operation(id bigint,tenant_id bigint,project_id bigint,execution_id bigint,operation_type varchar(50),status varchar(30),result_type varchar(30),result_id bigint)");
+        jdbc.execute("create table ai_workflow_agent_run(id bigint,tenant_id bigint,project_id bigint,episode_id bigint,task_id bigint,agent_code varchar(50),run_type varchar(30),status varchar(30),final_output clob)");
+        jdbc.update("insert into ai_execution_task values (501,10,33,'SCRIPT_AI_OPERATION',401,'SUCCEEDED')");
+        jdbc.update("insert into script_ai_operation values (401,10,33,501,'STORYBOARD_BREAKDOWN','SUCCEEDED','STORYBOARD_SET',71)");
+        jdbc.update("insert into ai_workflow_agent_run values (601,10,33,71,401,'short-drama-storyboard','FORMAL','SUCCESS',?)",
+            "{\"saved\":true,\"episodeId\":71,\"storyboardCount\":4,\"preservedStoryboardCount\":2,\"privatePrompt\":\"not returned\"}");
+        jdbc.update("insert into ai_workflow_agent_run values (602,10,33,72,402,'short-drama-storyboard','FORMAL','SUCCESS',?)",
+            "{\"saved\":true,\"episodeId\":72,\"storyboardCount\":9,\"preservedStoryboardCount\":9}");
+    }
+
+    @Test
     void focusedEditorReadRestoresStoredVideoParametersWithoutChangingScriptDuration() throws Exception {
         shot(1L,1,1);
         jdbc.update("update storyboard set duration_seconds=5,video_generation_settings_json=? where id=1",

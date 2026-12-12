@@ -11,6 +11,8 @@ import org.springframework.stereotype.Service;
 /** Advances a durable upstream task once; waiting releases the execution worker. */
 @Service
 public class AsyncImageCoordinator {
+    @org.springframework.beans.factory.annotation.Autowired
+    private AgCloudAsyncImageStorage agcloudStorage;
     private final AsyncImageTaskStore store;
     private final AiModelRouter router;
     private final AsyncImageHttpClient http;
@@ -43,7 +45,10 @@ public class AsyncImageCoordinator {
 
     public boolean handles(Long executionId, Long modelId) {
         if (store.find(executionId)!=null) return true;
-        return enabled && providerId.equals(router.route(modelId,AiCapability.IMAGE).provider().getId());
+        if (!enabled && agcloudStorage == null) return false;
+        var route = router.route(modelId, AiCapability.IMAGE);
+        return AgCloudAsyncImageProtocol.matches(route.provider().getCode(), route.model().getModelCode())
+            || enabled && providerId.equals(route.provider().getId());
     }
 
     public AsyncImageTaskStore.State state(Long executionId) { return store.find(executionId); }
@@ -52,11 +57,16 @@ public class AsyncImageCoordinator {
         claims.requireActive(context.claim());
         var state=store.find(context.task().id);
         if(state==null) {
-            if(!enabled) throw failure("异步生图尚未启用。",null);
             var route=router.route(request.modelId(),AiCapability.IMAGE);
-            if(!providerId.equals(route.provider().getId())) throw failure("此服务商未启用异步生图。",null);
-            var source=new AsyncImageSource(bucket,region,prefix);
-            new AsyncImageProtocol(json).body(route.model().getModelCode(),request.imageRequest());
+            boolean agcloud = AgCloudAsyncImageProtocol.matches(route.provider().getCode(), route.model().getModelCode());
+            if (!agcloud && (!enabled || !providerId.equals(route.provider().getId())))
+                throw failure("此服务商未启用异步生图。",null);
+            var source = agcloud ? agcloudStorage.source(context.task().id) : new AsyncImageSource(bucket,region,prefix);
+            if (agcloud) {
+                new AgCloudAsyncImageProtocol(json).body(route.model().getModelCode(),request.imageRequest());
+                agcloudStorage.validateReferences(request.imageRequest().referenceImages());
+            }
+            else new AsyncImageProtocol(json).body(route.model().getModelCode(),request.imageRequest());
             String key=secrets.requireDecrypted(route.providerConfig().getApiKeyCipher());
             var snapshot=new AsyncImageTaskStore.Snapshot(route.providerConfig().getBaseUrl(),
                 route.providerConfig().getApiKeyCipher(),route.model().getId(),route.provider().getId(),
@@ -71,36 +81,57 @@ public class AsyncImageCoordinator {
             store.correlate(context.task().id);
             claims.requireActive(context.claim());
             try {
-                var accepted=http.submit(snapshot.origin(),key,snapshot.modelCode(),request.imageRequest());
+                var accepted = agcloud ? http.submit(snapshot.origin(), key, snapshot.modelCode(), request.imageRequest(),
+                    snapshot.providerCode(), "antv-image-" + context.task().id)
+                    : http.submit(snapshot.origin(),key,snapshot.modelCode(),request.imageRequest());
                 // Save receipt even if the lease expired during HTTP; a new worker must not resubmit.
                 store.accept(context.task().id,accepted.taskId(),Instant.ofEpochSecond(accepted.expiresAt()),Instant.now().plusSeconds(3));
                 store.correlate(context.task().id);
             } catch(AiGatewayException error) {
                 store.fail(context.task().id,error.getMessage());
+                if (error.getErrorCode() == ErrorCode.AI_PROVIDER_TIMEOUT) throw ImageGenerationTimeout.failure(logId);
                 throw failure(error.getMessage(),logId);
             }
             throw new AiExecutionDeferredException("图片异步任务已受理，正在生成。");
         }
         if("COMPLETED".equals(state.status())) { store.correlate(state.executionId()); return state; }
+        if (ImageGenerationTimeout.MESSAGE.equals(state.error())) throw ImageGenerationTimeout.failure(state.callLogId());
+        if (!"FAILED".equals(state.status()) && store.generationTimedOut(state.executionId())) {
+            store.fail(state.executionId(), ImageGenerationTimeout.MESSAGE);
+            throw ImageGenerationTimeout.failure(state.callLogId());
+        }
         if("SUBMITTING".equals(state.status())) throw failure("上次异步提交结果不明，已暂停重提，请核对网关任务。",state.callLogId());
         if("FAILED".equals(state.status())) throw failure(state.error(),state.callLogId());
         if(state.expiresAt()==null || !Instant.now().isBefore(state.expiresAt())) {
-            store.fail(state.executionId(),"异步任务已超过查询期限，请核对供应商结果与费用。");
-            throw failure("异步任务已超过查询期限，请核对供应商结果与费用。",state.callLogId());
+            store.fail(state.executionId(), ImageGenerationTimeout.MESSAGE);
+            throw ImageGenerationTimeout.failure(state.callLogId());
         }
         if(state.nextPollAt()!=null && Instant.now().isBefore(state.nextPollAt()))
             throw new AiExecutionDeferredException("等待下一次异步图片查询。");
         try {
-            var poll=http.poll(state.snapshot().origin(),secrets.requireDecrypted(state.snapshot().keyCipher()),state.taskId());
+            var snapshot = state.snapshot();
+            boolean agcloud = AgCloudAsyncImageProtocol.matches(snapshot.providerCode(), snapshot.modelCode());
+            String secret = secrets.requireDecrypted(snapshot.keyCipher());
+            int remaining = store.remainingGenerationSeconds(state.executionId());
+            var poll = agcloud ? http.poll(snapshot.origin(), secret, state.taskId(), snapshot.providerCode(), remaining)
+                : http.poll(snapshot.origin(), secret, state.taskId(), remaining);
+            if (store.generationTimedOut(state.executionId())) throw ImageGenerationTimeout.failure(state.callLogId());
             if(poll.result()==null || "processing".equals(poll.result().status())) {
                 store.defer(state.executionId(),Instant.now().plusSeconds(poll.retryAfterSeconds()));
                 throw new AiExecutionDeferredException("图片仍在生成，稍后继续查询同一任务。");
             }
-            if("failed".equals(poll.result().status())) throw failure(
-                com.antshorttv.storage.SensitiveValueRedactor.redact(poll.result().error()),state.callLogId());
+            if("failed".equals(poll.result().status())) {
+                if (agcloud && ImageGenerationTimeout.MESSAGE.equals(poll.result().error()))
+                    throw ImageGenerationTimeout.failure(state.callLogId());
+                throw failure(com.antshorttv.storage.SensitiveValueRedactor.redact(poll.result().error()),state.callLogId());
+            }
             var canonicalUrls=new java.util.ArrayList<String>();
             for(int i=0;i<poll.result().urls().size();i++) {
                 var source=state.snapshot().source();
+                if (agcloud) {
+                    canonicalUrls.add(agcloudStorage.stage(source, state.taskId(), i, poll.result().urls().get(i)));
+                    continue;
+                }
                 String key=source.key(poll.result().urls().get(i),state.taskId(),i);
                 canonicalUrls.add("https://"+source.bucket()+".cos."+source.region()+".myqcloud.com/"+key);
             }
@@ -112,6 +143,7 @@ public class AsyncImageCoordinator {
         catch(Exception error) {
             String message=error instanceof AiGatewayException ? error.getMessage() : "异步结果校验失败，请核对任务产物。";
             store.fail(state.executionId(),message);
+            if (error instanceof AiGatewayException gateway && gateway.getErrorCode() == ErrorCode.AI_PROVIDER_TIMEOUT) throw gateway;
             throw failure(message,state.callLogId());
         }
     }

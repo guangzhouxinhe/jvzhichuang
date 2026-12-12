@@ -66,8 +66,12 @@ record UpdateScriptElementRequest(
 
 record StoryboardBreakdownRequest(
     @NotNull Long episodeId,
-    Boolean overwriteMaterials
+    Boolean overwriteMaterials,
+    Boolean overwritePrompts
 ) {
+    StoryboardBreakdownRequest(Long episodeId, Boolean overwriteMaterials) {
+        this(episodeId, overwriteMaterials, false);
+    }
     StoryboardBreakdownRequest(Long episodeId) {
         this(episodeId, false);
     }
@@ -103,6 +107,18 @@ record SaveStoryboardRequest(
     com.fasterxml.jackson.databind.JsonNode promptDocument,
     @Size(max = 32) String status
 ) {
+}
+
+record InsertStoryboardRequest(
+    @jakarta.validation.constraints.NotNull Long anchorStoryboardId,
+    @NotBlank String insertPosition,
+    @jakarta.validation.Valid @jakarta.validation.constraints.NotNull SaveStoryboardRequest values,
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    Boolean copyAssetBindings
+) {
+    InsertStoryboardRequest(Long anchorStoryboardId, String insertPosition, SaveStoryboardRequest values) {
+        this(anchorStoryboardId, insertPosition, values, null);
+    }
 }
 
 record MoveStoryboardRequest(

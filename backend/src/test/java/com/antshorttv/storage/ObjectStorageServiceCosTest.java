@@ -28,6 +28,58 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 class ObjectStorageServiceCosTest {
+    @Test
+    void tailUploadDeadlineAbortsWithoutPublishingMetadata() throws Exception {
+        COS cos = mock(COS.class);
+        TransferManager transfers = mock(TransferManager.class);
+        Upload upload = mock(Upload.class);
+        when(transfers.upload(any(PutObjectRequest.class))).thenReturn(upload);
+        Path file = Files.createTempFile("cos-deadline-", ".mp4");
+        try {
+            Files.write(file, new byte[] {1});
+            assertThatThrownBy(() -> service(cos, transfers).uploadOriginal(
+                "materials/1/2/uploads/202611/clip-7-v1/v1/original.mp4", file, "video/mp4", Duration.ofMillis(10)))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("timed out");
+            verify(upload).abort();
+            org.mockito.Mockito.verifyNoInteractions(cos);
+        } finally { Files.deleteIfExists(file); }
+    }
+
+    @Test
+    void interruptedFileUploadAbortsTransferAndPreservesInterrupt() throws Exception {
+        COS cos = mock(COS.class);
+        TransferManager transfers = mock(TransferManager.class);
+        Upload upload = mock(Upload.class);
+        when(transfers.upload(any(PutObjectRequest.class))).thenReturn(upload);
+        when(upload.waitForUploadResult()).thenThrow(new InterruptedException("stop"));
+        Path file = Files.createTempFile("cos-interrupted-", ".mp4");
+        try {
+            Files.write(file, new byte[] {1});
+            assertThatThrownBy(() -> service(cos, transfers).uploadFile(
+                "materials/1/2/uploads/202611/clip-7-v1/v1/original.mp4", file, "video/mp4"))
+                .isInstanceOf(BusinessException.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            verify(upload).abort();
+        } finally {
+            Thread.interrupted();
+            Files.deleteIfExists(file);
+        }
+    }
+
+    @Test
+    void onlyTreatsAnExplicit404AsAMissingObject() {
+        COS cos = mock(COS.class);
+        var missing = new com.qcloud.cos.exception.CosServiceException("missing");
+        missing.setStatusCode(404);
+        when(cos.getObjectMetadata(any(String.class), any(String.class))).thenThrow(missing);
+        assertThat(service(cos).isObjectMissing("materials/1/2/video.mp4")).isTrue();
+        var forbidden = new com.qcloud.cos.exception.CosServiceException("forbidden");
+        forbidden.setStatusCode(403);
+        when(cos.getObjectMetadata(any(String.class), any(String.class))).thenThrow(forbidden);
+        assertThatThrownBy(() -> service(cos).isObjectMissing("materials/1/2/video.mp4"))
+            .isInstanceOf(BusinessException.class);
+    }
+
     @Test void downloadSignaturesCarryReadableNamesAndExactExpiry() throws Exception {
         COS cos=mock(COS.class);
         when(cos.generatePresignedUrl(any(com.qcloud.cos.model.GeneratePresignedUrlRequest.class),eq(true)))
@@ -116,13 +168,15 @@ class ObjectStorageServiceCosTest {
         ));
     }
 
-    @Test
-    void uploadsOriginalPathWithoutSynchronousProcessingAndReturnsHeadMetadata() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void uploadsOriginalPathWithoutSynchronousProcessingAndReturnsHeadMetadata(boolean bounded) throws Exception {
         COS cos = mock(COS.class);
         TransferManager transfers = mock(TransferManager.class);
         Upload upload = mock(Upload.class);
         when(transfers.upload(any(PutObjectRequest.class))).thenReturn(upload);
         when(upload.waitForUploadResult()).thenReturn(new UploadResult());
+        when(upload.isDone()).thenReturn(true);
         String key = "materials/0/inspiration_creation/202610/44/external-44/original.png";
         ObjectMetadata metadata = new ObjectMetadata();
         metadata.setContentLength(3);
@@ -135,14 +189,18 @@ class ObjectStorageServiceCosTest {
         try {
             ObjectStorageService service = service(cos, transfers);
 
-            StoredObject stored = service.uploadOriginal(key, file, "image/png");
+            StoredObject stored = bounded
+                ? service.uploadOriginal(key, file, "image/png", Duration.ofSeconds(1))
+                : service.uploadOriginal(key, file, "image/png");
 
             ArgumentCaptor<PutObjectRequest> request = ArgumentCaptor.forClass(PutObjectRequest.class);
             verify(transfers).upload(request.capture());
             assertThat(request.getValue().getPicOperations()).isNull();
+            assertThat(request.getValue().getCustomRequestHeaders()).containsEntry("x-cos-forbid-overwrite", "true");
             assertThat(stored).isEqualTo(new StoredObject(
                 key, 3L, "image/png", "head-etag", "INTELLIGENT_TIERING"
             ));
+            org.mockito.Mockito.verify(upload, org.mockito.Mockito.never()).abort();
         } finally {
             Files.deleteIfExists(file);
         }
@@ -414,6 +472,32 @@ class ObjectStorageServiceCosTest {
 
     private CosStorageMetrics metrics() {
         return new CosStorageMetrics(new SimpleMeterRegistry());
+    }
+
+    @Test
+    void reusesStandardCopyWhenCosOmitsStorageClassHeader() {
+        COS cos = mock(COS.class);
+        ObjectStorageProperties properties = new ObjectStorageProperties();
+        properties.setStorageClass("STANDARD");
+        var service = new ObjectStorageService(properties, cos, new ObjectStorageKeyFactory(), metrics());
+        String sourceKey = "materials/1/1/uploads/202611/smoke/v1/original.mp4";
+        String targetKey = "materials/1/1/video-clips/202611/1/v1/original.mp4";
+        var metadata = new ObjectMetadata();
+        metadata.setContentLength(10);
+        metadata.setContentType("video/mp4");
+        metadata.setETag("same-etag");
+        when(cos.getObjectMetadata(properties.getBucket(), sourceKey)).thenReturn(metadata);
+        when(cos.getObjectMetadata(properties.getBucket(), targetKey)).thenReturn(metadata);
+        var conflict = new com.qcloud.cos.exception.CosServiceException("already exists");
+        conflict.setStatusCode(409);
+        conflict.setErrorCode("FileAlreadyExists");
+        when(cos.copyObject(any(CopyObjectRequest.class))).thenThrow(conflict);
+
+        var result = service.copyCompletedUploadOriginal(
+            new StoredObject(sourceKey, 10, "video/mp4", "same-etag", "STANDARD"), targetKey);
+
+        assertThat(result.storageClass()).isEqualTo("STANDARD");
+        assertThat(result.key()).isEqualTo(targetKey);
     }
 
     @Test

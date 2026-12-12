@@ -357,7 +357,15 @@ public class AiExecutionService {
 
     @Transactional
     public AiExecutionCancellation cancelWithDisposition(Long id) {
-        requireTask(id);
+        AiExecutionTaskEntity task = requireTask(id);
+        Long variantId = null;
+        if ("AI_IMAGE_TASK".equals(task.businessType) && task.businessId != null && task.projectId != null) {
+            Long target = taskMapper.findImageVariantId(id, task.businessId, task.tenantId, task.projectId);
+            if (target != null) {
+                // Match replacement and publication: acquire the variant lock before the execution lock.
+                variantId = taskMapper.lockImageVariant(target, task.tenantId, task.projectId);
+            }
+        }
         LocalDateTime now = LocalDateTime.now();
         UpdateWrapper<AiExecutionTaskEntity> cancellation = new UpdateWrapper<AiExecutionTaskEntity>()
             .set("status", AiExecutionStatus.CANCELED.name())
@@ -369,13 +377,11 @@ public class AiExecutionService {
             .eq("id", id);
         int pending = taskMapper.update(null, cancellation.clone()
             .eq("status", AiExecutionStatus.PENDING.name()));
-        if (pending == 1) {
-            return new AiExecutionCancellation(requireTask(id), true);
-        }
-        int running = taskMapper.update(null, cancellation
-            .eq("status", AiExecutionStatus.RUNNING.name()));
-        if (running == 1) {
-            return new AiExecutionCancellation(requireTask(id), false);
+        if (pending == 1 || taskMapper.update(null, cancellation.eq("status", AiExecutionStatus.RUNNING.name())) == 1) {
+            if (variantId != null) {
+                taskMapper.finishCanceledImageVariant(variantId, task.businessId, task.tenantId, task.projectId);
+            }
+            return new AiExecutionCancellation(requireTask(id), pending == 1);
         }
         AiExecutionTaskEntity latest = requireTask(id);
         throw invalidStatus("Execution cannot be canceled from status " + latest.status);

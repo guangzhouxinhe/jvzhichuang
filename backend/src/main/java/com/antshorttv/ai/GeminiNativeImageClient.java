@@ -13,10 +13,15 @@ final class GeminiNativeImageClient {
     private static final int MAX_IMAGE_BYTES = 20 * 1024 * 1024;
     private final AiSecretCodec secrets;
     private final ObjectMapper json;
+    private final String provider;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
     GeminiNativeImageClient(AiSecretCodec secrets, ObjectMapper json) {
-        this.secrets = secrets; this.json = json;
+        this(secrets, json, "Gemini");
+    }
+
+    GeminiNativeImageClient(AiSecretCodec secrets, ObjectMapper json, String provider) {
+        this.secrets = secrets; this.json = json; this.provider = provider;
     }
 
     AiImageResponse generate(AiProviderConfigEntity config, AiModelEntity model,
@@ -37,7 +42,7 @@ final class GeminiNativeImageClient {
             generation.put("imageConfig", image);
             if (input.count() != null && input.count() > 1) generation.put("candidateCount", input.count());
             var payload = Map.of("contents", List.of(Map.of("role", "user", "parts", parts)), "generationConfig", generation);
-            var request = authorized(config, "/models/" + modelCode(model) + ":generateContent")
+            var request = authorized(config, "/v1beta", "/models/" + modelCode(model) + ":generateContent")
                 .timeout(Duration.ofSeconds(Math.max(1, timeoutSeconds)))
                 .header("Content-Type", "application/json")
                 .header("Idempotency-Key", idempotencyKey == null || idempotencyKey.isBlank() ? UUID.randomUUID().toString() : idempotencyKey)
@@ -53,23 +58,29 @@ final class GeminiNativeImageClient {
                 validateImage(mime, data);
                 images.add("data:" + mime + ";base64," + data);
             }
-            if (images.isEmpty()) throw invalid("Gemini 响应未包含有效图片。");
+            if (images.isEmpty()) throw invalid(provider + " 响应未包含有效图片。");
             return new AiImageResponse(images, root.path("responseId").asText(null),
-                Math.max(1, System.currentTimeMillis() - started), Map.of("provider", "Gemini"));
+                Math.max(1, System.currentTimeMillis() - started), Map.of("provider", provider));
         } catch (AiGatewayException e) { throw e;
-        } catch (HttpTimeoutException e) { throw new AiGatewayException(ErrorCode.AI_PROVIDER_TIMEOUT, "Gemini 生图超时，上游结果未知，请先核查任务，勿重复提交。");
+        } catch (HttpTimeoutException e) { throw ImageGenerationTimeout.failure(null);
         } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new AiGatewayException(ErrorCode.AI_PROVIDER_ERROR, "Gemini 请求已中断。");
         } catch (Exception e) { throw new AiGatewayException(ErrorCode.AI_PROVIDER_ERROR, "Gemini 图片请求失败：" + e.getClass().getSimpleName()); }
     }
 
     void testConnection(AiProviderConfigEntity config, AiModelEntity model) {
         try {
-            String expected = "models/" + modelCode(model);
+            String code = modelCode(model);
+            if (AgCloudImageAdapter.CODE.equals(provider)) {
+                JsonNode root = send(authorized(config, "/v1", "/models").timeout(Duration.ofSeconds(30)).GET().build());
+                for (JsonNode item : root.path("data")) if (code.equals(item.path("id").asText())) return;
+                throw new AiGatewayException(ErrorCode.AI_MODEL_NOT_FOUND, provider + " 模型列表中未找到配置的真实模型编码：" + code);
+            }
+            String expected = "models/" + code;
             String token = "";
             Set<String> seen = new HashSet<>();
             do {
                 String suffix = "/models" + (token.isEmpty() ? "" : "?pageToken=" + java.net.URLEncoder.encode(token, java.nio.charset.StandardCharsets.UTF_8));
-                JsonNode root = send(authorized(config, suffix).timeout(Duration.ofSeconds(30)).GET().build());
+                JsonNode root = send(authorized(config, "/v1beta", suffix).timeout(Duration.ofSeconds(30)).GET().build());
                 for (JsonNode item : root.path("models")) if (expected.equals(item.path("name").asText())) return;
                 token = root.path("nextPageToken").asText("");
             } while (!token.isEmpty() && seen.add(token) && seen.size() < 20);
@@ -85,14 +96,15 @@ final class GeminiNativeImageClient {
         return code;
     }
 
-    private HttpRequest.Builder authorized(AiProviderConfigEntity config, String suffix) {
+    private HttpRequest.Builder authorized(AiProviderConfigEntity config, String version, String suffix) {
         if (config.getApiKeyCipher() == null || config.getApiKeyCipher().isBlank())
-            throw new AiGatewayException(ErrorCode.AI_AUTH_FAILED, "Gemini 未配置 API Key。");
+            throw new AiGatewayException(ErrorCode.AI_AUTH_FAILED, provider + " 未配置 API Key。");
         String base = config.getBaseUrl().replaceAll("/+$", "");
-        if (base.endsWith("/v1")) base = base.substring(0, base.length() - 3);
-        if (!base.endsWith("/v1beta")) base += "/v1beta";
-        return HttpRequest.newBuilder(URI.create(base + suffix))
-            .header("x-goog-api-key", secrets.requireDecrypted(config.getApiKeyCipher()));
+        base = base.replaceFirst("/v1(?:beta)?$", "");
+        var request = HttpRequest.newBuilder(URI.create(base + version + suffix));
+        String key = secrets.requireDecrypted(config.getApiKeyCipher());
+        return AgCloudImageAdapter.CODE.equals(provider) ? request.header("Authorization", "Bearer " + key)
+            : request.header("x-goog-api-key", key);
     }
 
     private JsonNode send(HttpRequest request) throws Exception {
@@ -111,7 +123,7 @@ final class GeminiNativeImageClient {
                     default -> response.statusCode() >= 500 ? ErrorCode.AI_PROVIDER_ERROR : ErrorCode.AI_RESPONSE_INVALID;
                 };
                 // 不回显上游响应正文，避免密钥或图片数据进入日志。
-                throw new AiGatewayException(code, "Gemini 返回 HTTP " + response.statusCode());
+                throw new AiGatewayException(code, provider + " 返回 HTTP " + response.statusCode());
             }
             byte[] bytes = response.body();
             if (bytes.length > 64 * 1024 * 1024) throw invalid("Gemini 响应过大。");

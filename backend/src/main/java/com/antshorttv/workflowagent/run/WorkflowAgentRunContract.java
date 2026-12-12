@@ -65,6 +65,19 @@ public record WorkflowAgentRunContract(
     }
 
     public void requireNext(WorkflowToolRunState state, String toolCode) {
+        if ("save_episode_storyboards".equals(terminalToolCode)) {
+            var completed = state.successfulToolCodes();
+            var preparation = preparationToolCodes();
+            boolean preparing = completed.size() < preparation.size()
+                && preparation.subList(0, completed.size()).equals(completed)
+                && preparation.get(completed.size()).equals(toolCode);
+            boolean ready = completed.size() >= preparation.size()
+                && completed.subList(0, preparation.size()).equals(preparation)
+                && !completed.contains(terminalToolCode);
+            if (preparing || ready && Set.of("search_project_video_frames", "search_voice_references", terminalToolCode).contains(toolCode)) return;
+            throw new BusinessException(ErrorCode.REQUIRED_TOOL_NOT_CALLED,
+                "必须按顺序读取分镜上下文，再按需检索视频帧，最后保存分镜。");
+        }
         if ("save_asset_normalization".equals(terminalToolCode) && requiredToolSequence.size()>1) {
             var completed=state.successfulToolCodes();
             if (completed.isEmpty() && "read_asset_normalization_inventory".equals(toolCode)) return;
@@ -97,7 +110,8 @@ public record WorkflowAgentRunContract(
 
     public void requireComplete(WorkflowToolRunState state) {
         List<String> sequence = activeSequence(state);
-        boolean incomplete = isReviewContract() || "save_episode_assets".equals(terminalToolCode) || "save_asset_normalization".equals(terminalToolCode)
+        boolean incomplete = isReviewContract() || "save_episode_storyboards".equals(terminalToolCode)
+            || "save_episode_assets".equals(terminalToolCode) || "save_asset_normalization".equals(terminalToolCode)
             ? !new HashSet<>(state.successfulToolCodes()).containsAll(sequence)
             : state.successfulToolCodes().size() < sequence.size();
         if (incomplete) {

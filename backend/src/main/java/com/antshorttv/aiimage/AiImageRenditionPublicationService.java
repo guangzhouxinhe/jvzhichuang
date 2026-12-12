@@ -41,6 +41,10 @@ public class AiImageRenditionPublicationService {
                 || !AiImageResultStatus.PROCESSING.name().equals(result.getStatus()))) {
             throw new IllegalStateException("AI 图片结果集合不满足原子发布条件。");
         }
+        boolean visualVariant = "VISUAL_VARIANT".equals(task.getTargetType());
+        if (visualVariant && executions.lockImageVariant(task.getTargetId(), task.getTenantId(), task.getProjectId()) == null) {
+            throw new AiExecutionClaimLostException(context.task().id);
+        }
         if (executions.lockActiveClaim(
             context.task().id, context.claim().claimToken()
         ) == null) {
@@ -52,7 +56,7 @@ public class AiImageRenditionPublicationService {
         }
 
         AiImageResultEntity first = expected.get(0);
-        if ("VISUAL_VARIANT".equals(task.getTargetType())) {
+        if (visualVariant) {
             boolean published = variants.generationSucceededIfClaimActive(
                 task.getTenantId(), task.getProjectId(), task.getTargetId(), task.getId(),
                 first.getId(), first.getImageUrl(), context.task().id, context.claim().claimToken()

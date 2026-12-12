@@ -30,6 +30,7 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
     private final AiInvocationService invocations;
     private final AiVideoProviderAdapter videoProvider;
     private final SeedanceArkVideoProviderAdapter ark;
+    private final SandAiVideoProviderAdapter sandAi;
     private final AiVideoTaskService videos;
     private final ObjectStorageService storage;
     private final AiExecutionService executions;
@@ -43,12 +44,12 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
     private final org.springframework.transaction.support.TransactionTemplate transactions;
 
     public FreeCreationExecutionHandler(FreeCreationMapper creations,FreeCreationService service,FreeCreationMediaService media,
-        AiInvocationService invocations,AiVideoProviderAdapter videoProvider,SeedanceArkVideoProviderAdapter ark,
+        AiInvocationService invocations,AiVideoProviderAdapter videoProvider,SeedanceArkVideoProviderAdapter ark,SandAiVideoProviderAdapter sandAi,
         AiVideoTaskService videos,ObjectStorageService storage,AiExecutionService executions,AiExecutionTaskMapper executionMapper,
         AiExecutionClaimService claims,AiPointReservationMapper reservations,AiPointSettlementService settlements,
         AiUsageAccountingService accounting,ObjectMapper json,JdbcTemplate jdbc,org.springframework.transaction.PlatformTransactionManager transactionManager) {
         this.creations=creations;this.service=service;this.media=media;this.invocations=invocations;this.videoProvider=videoProvider;
-        this.ark=ark;this.videos=videos;this.storage=storage;this.executions=executions;this.executionMapper=executionMapper;
+        this.ark=ark;this.sandAi=sandAi;this.videos=videos;this.storage=storage;this.executions=executions;this.executionMapper=executionMapper;
         this.claims=claims;this.reservations=reservations;this.settlements=settlements;this.accounting=accounting;this.json=json;this.jdbc=jdbc;
         this.transactions=new org.springframework.transaction.support.TransactionTemplate(transactionManager);
     }
@@ -106,6 +107,14 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
         } catch(AiExecutionDeferredException | AiExecutionClaimLostException deferred) {throw deferred;}
         catch(AiGatewayException failure) {
             claims.requireActive(context.claim());
+            if ("IMAGE".equals(creation.mediaType) && failure.getErrorCode() == com.antshorttv.common.ErrorCode.AI_PROVIDER_TIMEOUT) {
+                withClaim(context, () -> {
+                    var reservation = reservations.selectByExecutionId(creation.executionId);
+                    if (reservation != null) executions.updateSettlementSummary(settlements.release(reservation.id,
+                        "free-creation:" + creation.id + ":v" + context.task().executionVersion + ":image-timeout-release"));
+                });
+                throw new IllegalStateException(com.antshorttv.ai.ImageGenerationTimeout.MESSAGE);
+            }
             var async=asyncImages==null?null:asyncImages.state(context.task().id);
             creation.billingCallLogId=failure.getAiCallLogId();
             creation.billingAttemptId=async==null?context.claim().attemptId():async.attemptId();save(context,creation);
@@ -156,17 +165,22 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
         AiVideoTaskEntity task=service.videoTask(creation,true);
         var request=base(context,creation,AiCapability.VIDEO).build();
         boolean seedance=VolcengineProviderCodes.isArk(creation.providerCode);
+        boolean useSandAi=SandAiVideoProviderAdapter.CODE.equals(creation.providerCode);
         AiInvocationResult<AiVideoProviderAdapter.VideoResult> response;
         if(creation.externalTaskId==null) {
             if(creation.videoRequestSnapshotJson==null) {
                 creation.videoRequestSnapshotJson=task.requestSnapshotJson;save(context,creation);
             }
             beginProvider(context,creation);
-            response=invocations.invokeProviderNative(request,creation.prompt,route->seedance
+            response=invocations.invokeProviderNative(request,creation.prompt,route->useSandAi
+                ?sandAi.submit(route.providerConfig(),route.model(),task,request.idempotencyKey())
+                :seedance
                 ?ark.submit(route.providerConfig(),route.model(),task,request.idempotencyKey())
                 :videoProvider.submit(route.providerConfig(),route.model(),task,request.idempotencyKey()));
         } else {
-            response=invocations.invokeProviderNative(request,creation.externalTaskId,route->seedance
+            response=invocations.invokeProviderNative(request,creation.externalTaskId,route->useSandAi
+                ?sandAi.poll(route.providerConfig(),route.model(),creation.externalTaskId,request.idempotencyKey())
+                :seedance
                 ?ark.poll(route.providerConfig(),route.model(),creation.externalTaskId,request.idempotencyKey())
                 :videoProvider.poll(route.providerConfig(),route.model(),creation.externalTaskId,request.idempotencyKey()));
         }

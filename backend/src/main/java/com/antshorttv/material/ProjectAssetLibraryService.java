@@ -35,6 +35,12 @@ public class ProjectAssetLibraryService {
     @Transactional(readOnly = true)
     public LibraryResponse list(Long tenantId, Long projectId, String mediaType, String category,
         Integer episodeNo, String keyword, Integer current, Integer pageSize) {
+        return list(tenantId, projectId, mediaType, category, episodeNo, keyword, current, pageSize, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public LibraryResponse list(Long tenantId, Long projectId, String mediaType, String category,
+        Integer episodeNo, String keyword, Integer current, Integer pageSize, Integer shotNo, Long sourceVideoResultId) {
         if (!Set.of("IMAGE", "VIDEO", "AUDIO").contains(mediaType)
             || category != null && !("AUDIO".equals(mediaType) ? Set.of("ALL", "REFERENCE", "GENERATED")
                 : Set.of("ALL", "CHARACTER", "SCENE", "PROP", "OTHER", "VIDEO_FRAME")).contains(category))
@@ -82,14 +88,23 @@ public class ProjectAssetLibraryService {
         jdbc.query("select category, count(*) as amount from (" + base + ") library group by category",
             (rs, row) -> Map.entry(rs.getString("category"), rs.getLong("amount")), args.toArray())
             .forEach(entry -> counts.put(entry.getKey(), entry.getValue()));
-        List<Integer> episodes = "VIDEO".equals(mediaType)
-            ? jdbc.query("select distinct episode_no from (" + base + ") library where episode_no is not null order by episode_no",
+        List<Integer> episodes = "VIDEO".equals(mediaType) || "VIDEO_FRAME".equals(category)
+            ? jdbc.query("select distinct episode_no from (" + base + ") library where episode_no is not null"
+                + ("VIDEO_FRAME".equals(category) ? " and category='VIDEO_FRAME'" : "") + " order by episode_no",
                 (rs, row) -> rs.getInt(1), args.toArray()) : List.of();
         String filter = " where 1=1";
         if (!"VIDEO".equals(mediaType) && category != null && !"ALL".equals(category)) {
             filter += " and category=?"; args.add(category);
         }
         if (episodeNo != null) { filter += " and episode_no=?"; args.add(episodeNo); }
+        if (shotNo != null) { filter += " and shot_no=?"; args.add(shotNo); }
+        if (sourceVideoResultId != null) {
+            if (!"IMAGE".equals(mediaType) || !"VIDEO_FRAME".equals(category)) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "视频版本筛选仅适用于视频帧。");
+            }
+            filter += " and id in (select image_result_id from video_frame_capture where tenant_id=? and project_id=? and source_video_result_id=?)";
+            args.add(tenantId); args.add(projectId); args.add(sourceVideoResultId);
+        }
         if (keyword != null && !keyword.isBlank()) {
             filter += " and lower(concat(asset_name,' ',variant_name)) like ? escape '!'";
             args.add("%" + keyword.trim().toLowerCase(Locale.ROOT).replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
@@ -159,13 +174,14 @@ public class ProjectAssetLibraryService {
                     when v.asset_type='PROP' then v.asset_id else null end
                    and p.tenant_id=r.tenant_id and p.project_id=r.project_id and p.deleted_at is null
               left join video_frame_capture f on r.target_type='VIDEO_FRAME' and f.image_result_id=r.id
-                   and f.tenant_id=r.tenant_id and f.project_id=r.project_id
+                   and f.tenant_id=r.tenant_id and f.project_id=r.project_id and r.target_id=f.storyboard_id
               left join ai_video_task cover_task on r.target_type='VIDEO_COVER' and cover_task.id=r.target_id
                    and cover_task.tenant_id=r.tenant_id and cover_task.project_id=r.project_id and cover_task.deleted_at is null
               left join storyboard s on s.id=case when r.target_type in ('STORYBOARD','STORYBOARD_REFERENCE') then r.target_id
                    when r.target_type='VIDEO_FRAME' then f.storyboard_id
                    when r.target_type='VIDEO_COVER' then cover_task.storyboard_id else null end
-                   and s.tenant_id=r.tenant_id and s.project_id=r.project_id and s.deleted_at is null
+                   and s.tenant_id=r.tenant_id and s.project_id=r.project_id
+                   and (s.deleted_at is null or r.target_type='VIDEO_FRAME')
              where r.tenant_id=? and r.project_id=? and r.status='ACTIVE'
                and r.display_path is not null and r.display_path<>''
                and (r.task_id is null or t.id is not null and t.deleted_at is null)

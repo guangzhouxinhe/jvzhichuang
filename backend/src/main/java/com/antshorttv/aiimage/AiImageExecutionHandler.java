@@ -110,6 +110,12 @@ public class AiImageExecutionHandler extends AiExecutionHandler {
     }
 
     @Override
+    public AiExecutionRetryPolicy retryPolicy(Throwable failure) {
+        return failure instanceof AiGatewayException gateway && gateway.getErrorCode() == ErrorCode.AI_PROVIDER_TIMEOUT
+            ? AiExecutionRetryPolicy.none() : retryPolicy();
+    }
+
+    @Override
     public void validate(AiExecutionTaskEntity execution) {
         AiImageTaskEntity task = taskMapper.selectById(execution.businessId);
         if (task == null || !execution.id.equals(task.getExecutionId())) {
@@ -195,7 +201,7 @@ public class AiImageExecutionHandler extends AiExecutionHandler {
                 discardUnpublishedResults(task, createdResultIds);
                 throw new AiExecutionClaimLostException(context.task().id);
             }
-            settleFailure(context, exception.getAiCallLogId());
+            settleFailure(context, exception);
             throw exception;
         } catch (RuntimeException exception) {
             if (completedProvider != null && !providerPhaseComplete) {
@@ -286,7 +292,7 @@ public class AiImageExecutionHandler extends AiExecutionHandler {
         } catch (AiGatewayException failure) {
             if (!markDomainFailedIfClaimActive(context, task, failure.getMessage(), failure.getAiCallLogId()))
                 throw new AiExecutionClaimLostException(context.task().id);
-            settleFailure(context, failure.getAiCallLogId());
+            settleFailure(context, failure);
             throw failure;
         }
     }
@@ -418,6 +424,16 @@ public class AiImageExecutionHandler extends AiExecutionHandler {
             throw new IllegalStateException("AI 图片积分结算尚未完成。");
         }
         updateSettlementSummary(context.task().id, settled);
+    }
+
+    private void settleFailure(AiExecutionContext context, AiGatewayException failure) {
+        if (failure.getErrorCode() != ErrorCode.AI_PROVIDER_TIMEOUT) {
+            settleFailure(context, failure.getAiCallLogId());
+            return;
+        }
+        AiPointReservationEntity reservation = reservationMapper.selectByExecutionId(context.task().id);
+        if (reservation != null) updateSettlementSummary(context.task().id, pointSettlementService.release(
+            reservation.id, "execution:%d:v%d:image-timeout-release".formatted(context.task().id, context.task().executionVersion)));
     }
 
     private void settleFailure(AiExecutionContext context, Long callLogId) {
@@ -575,7 +591,8 @@ public class AiImageExecutionHandler extends AiExecutionHandler {
                 task.getTenantId(), task.getProjectId(), task.getTargetId(), task.getId(),
                 "AI_IMAGE_GENERATION_FAILED", message, context.task().id, context.claim().claimToken());
             if (!variantUpdated) {
-                throw new AiExecutionClaimLostException(context.task().id);
+                // The variant may belong to a newer task while this execution still owns its claim.
+                requireActiveClaim(context);
             }
         }
         return true;

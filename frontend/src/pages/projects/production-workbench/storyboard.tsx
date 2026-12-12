@@ -21,6 +21,7 @@ import { useLocation, useOutletContext, useParams } from '@umijs/max';
 import {
   App,
   Button,
+  Checkbox,
   Empty,
   Flex,
   Modal,
@@ -32,6 +33,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import AiExecutionStatus from '@/components/AiExecutionStatus';
 import PointEstimateButton from '@/components/PointEstimateButton';
+import PointEstimateModal from '@/components/PointEstimateButton/Modal';
 import { queryProjectMetadata } from '@/services/account-team/project';
 import type { Project } from '@/services/account-team/types';
 import { aiExecutionTaskService } from '@/services/ai-execution/task';
@@ -51,6 +53,7 @@ import {
 import './storyboard.css';
 import { stopActiveVideo } from '@/components/ClickToPlayVideo';
 import AssetVariantGenerationModal, {
+  type AssetVariantGenerationReferences,
   type AssetVariantGenerationValues,
 } from './AssetVariantGenerationModal';
 import {
@@ -59,12 +62,16 @@ import {
   queryProjectAiModels,
 } from './ai-config/service';
 import BatchVideoGenerationModal from './BatchVideoGenerationModal';
+import ContinuationRunModal from './ContinuationRunModal';
+import { videoContinuationRunApi, type ContinuationChoice, type ContinuationRunInput } from './video-continuation-run-service';
 import StoryboardPositionRail from './StoryboardPositionRail';
 import StoryboardVideoEmptyState from './StoryboardVideoEmptyState';
 import SubtitleEraseModal from './SubtitleEraseModal';
 import type {
   AiVideoResult,
   AiVideoTask,
+  AssetImageBatch,
+  AssetImageBatchValues,
   AssetVisualWorkspace,
   CreateAiVideoTaskValues,
   ProductionWorkspaceState,
@@ -72,6 +79,7 @@ import type {
   ScriptEpisode,
   StoryboardAssetReference,
   StoryboardBatch,
+  StoryboardImageBatchChoice,
   StoryboardMediaSummary,
   StoryboardNavigationItem,
   StoryboardPromptDocument,
@@ -84,15 +92,19 @@ import {
   breakdownStoryboards,
   createAiImageTask,
   createAiVideoTask,
-  createStoryboard,
+  createAssetImageBatch,
+  insertStoryboard,
   createStoryboardBatch,
   deleteStoryboard,
   queryAssetSettingsSummary,
   queryAssetVisualWorkspace,
+  queryAssetImageBatchPreflight,
+  queryAssetImageBatch,
   queryLatestStoryboardBatch,
   queryStoryboardBatch,
   queryStoryboardEditorPage,
   queryStoryboardEpisodeDetails,
+  queryStoryboardGenerationResult,
   queryStoryboardMedia,
   regenerateAiVideoTask,
   updateVisualVariant,
@@ -124,8 +136,7 @@ type ReferenceGenerationTarget = {
   assetType: StoryboardAssetReference['assetType'];
   assetId: number;
   variant: VisualVariant;
-  primaryImageUrl?: string | null;
-  primaryImageThumbnailUrl?: string | null;
+  primaryVariant?: VisualVariant | null;
   generationKey: string;
 };
 const successStatuses = ['SUCCESS', 'SUCCEEDED'];
@@ -185,7 +196,7 @@ const ProductionWorkbenchStoryboard = () => {
     setSubtitleErase(undefined);
     setErasedPreviews({});
   }, [projectId]);
-  const { message, modal } = App.useApp();
+  const { message, modal, notification } = App.useApp();
   const [uploadedImageReferences, setUploadedImageReferences] = useState<
     PromptReferenceOption[]
   >([]);
@@ -258,6 +269,8 @@ const ProductionWorkbenchStoryboard = () => {
   const workbenchRef = useRef<HTMLDivElement>(null);
   const pendingStoryboardScroll = useRef<number | undefined>(undefined);
   const [videoBatchOpen, setVideoBatchOpen] = useState(false);
+  const [continuationOpen, setContinuationOpen] = useState(false);
+  const continuationInput = useRef<ContinuationRunInput | undefined>(undefined);
   const [videoBatchLoading, setVideoBatchLoading] = useState(false);
   const [videoBatchError, setVideoBatchError] = useState(false);
   const [videoBatchSubmitting, setVideoBatchSubmitting] = useState(false);
@@ -272,6 +285,8 @@ const ProductionWorkbenchStoryboard = () => {
 
   useEffect(() => {
     setVideoBatchOpen(false);
+    setContinuationOpen(false);
+    continuationInput.current = undefined;
     setVideoBatchSelectedIds([]);
     videoBatchSubmission.current = false;
     setVideoBatchSubmitting(false);
@@ -280,7 +295,7 @@ const ProductionWorkbenchStoryboard = () => {
       videoBatchRequestId.current += 1;
     };
   }, [projectId, activeEpisode, storyboardPage]);
-  const reservedShotNos = useRef<Record<number, number>>({});
+  const insertionRequests = useRef(new Map<string, { fingerprint: string; key: string }>());
   const storyboardRequestId = useRef(0);
   const storyboardView = useRef({ episodeNo: 1, current: 1, loading: true });
   const storyboardGenerationScope = useRef({
@@ -288,6 +303,17 @@ const ProductionWorkbenchStoryboard = () => {
     active: true,
     controller: new AbortController(),
   });
+  const [missingAssets, setMissingAssets] = useState<{
+    storyboard: StoryboardShot;
+    groups: {
+      values: AssetImageBatchValues;
+      choices: StoryboardImageBatchChoice[];
+      key: string;
+    }[];
+    checked: number[];
+  }>();
+  const [missingAssetsSubmitting, setMissingAssetsSubmitting] = useState(false);
+  const missingAssetsBusy = useRef<AbortSignal>(undefined);
   useLayoutEffect(() => {
     const scope = {
       projectId,
@@ -300,6 +326,8 @@ const ProductionWorkbenchStoryboard = () => {
     setStoryboardBusy(false);
     setStoryboardBatch(undefined);
     setStoryboardBatchBusy(false);
+    setMissingAssets(undefined);
+    setMissingAssetsSubmitting(false);
     return () => {
       scope.active = false;
       scope.controller.abort();
@@ -1045,11 +1073,13 @@ const ProductionWorkbenchStoryboard = () => {
       draft?.promptDocument || storyboard.promptDocument,
       draft?.videoPrompt || getStoryboardPrompt(storyboard),
       productionBindings,
+      storyboard.assetReferences ?? [],
     );
     document = {
       ...document,
       nodes: document.nodes.map((node) =>
         node.type === 'mention' &&
+        (document.version !== 3 || node.bindingSource === 'FORMAL') &&
         node.assetId != null &&
         storyboard.assetReferences?.some(
           (reference) =>
@@ -1339,6 +1369,7 @@ const ProductionWorkbenchStoryboard = () => {
   const reloadStoryboardPage = async (
     episodeNo = activeEpisode,
     current = storyboardPage,
+    storyboardId?: number,
   ) => {
     const view = { episodeNo, current, loading: true };
     storyboardView.current = view;
@@ -1350,6 +1381,7 @@ const ProductionWorkbenchStoryboard = () => {
         episodeNo,
         current,
         pageSize: storyboardPageSize,
+        ...(storyboardId ? { storyboardId } : {}),
       });
       if (requestId !== storyboardRequestId.current) return;
       const shots = response.data.storyboards || [];
@@ -1428,8 +1460,21 @@ const ProductionWorkbenchStoryboard = () => {
     }
     setStoryboardBusy(true);
     try {
+      const confirmed = await new Promise<boolean>((resolve) => {
+        modal.confirm({
+          title: `重新解析第${episode.episodeNo}集分镜？`,
+          content: '将重新生成本集全部分镜提示词，覆盖已保存的人工修改。确认后开始解析。',
+          okText: '覆盖并重新解析',
+          okButtonProps: { danger: true },
+          cancelText: '取消',
+          onOk: () => resolve(true),
+          onCancel: () => resolve(false),
+        });
+      });
+      if (!confirmed || !scope.active) return;
       const response = await breakdownStoryboards(projectId, {
         episodeId: episode.episodeId,
+        overwritePrompts: true,
       });
       if (!scope.active) return;
       if (!response.data) throw new Error('missing execution');
@@ -1450,7 +1495,21 @@ const ProductionWorkbenchStoryboard = () => {
       setStoryboardExecution(terminal);
       if (terminal.status === 'SUCCEEDED') {
         await reloadWorkspace([episode.episodeNo], scope);
-        if (scope.active) message.success(`第${episode.episodeNo}集分镜已生成`);
+        if (!scope.active) return;
+        const result = await queryStoryboardGenerationResult(
+          projectId,
+          response.data.id || 0,
+          scope.controller.signal,
+        ).catch(() => undefined);
+        if (!scope.active) return;
+        const summary = result?.success !== false ? result?.data : null;
+        message.success(
+          summary?.episodeId === episode.episodeId
+            ? summary.preservedStoryboardCount > 0
+              ? `第${episode.episodeNo}集分镜已生成，保留 ${summary.preservedStoryboardCount} 个人工修改分镜`
+              : `第${episode.episodeNo}集全部分镜提示词已重新生成`
+            : `第${episode.episodeNo}集分镜已生成`,
+        );
       }
     } catch (error) {
       if (!scope.active || isPointEstimateCancelled(error)) return;
@@ -1570,6 +1629,8 @@ const ProductionWorkbenchStoryboard = () => {
       );
       for (const node of promptDocument.nodes) {
         if (node.type !== 'mention' || node.mediaType !== 'IMAGE') continue;
+        // Captured frames use a project-wide catalog; the server validates their stable IDs.
+        if (node.sourceType === 'VIDEO_FRAME') continue;
         const resolvedBinding =
           node.sourceType === 'ASSET_VISUAL_VARIANT' &&
           bindings.some(
@@ -1680,7 +1741,7 @@ const ProductionWorkbenchStoryboard = () => {
     );
   };
 
-  const submitVideoTask = async ({
+  const persistVideoSubmission = async ({
     storyboard,
     scriptText,
     values,
@@ -1723,7 +1784,12 @@ const ProductionWorkbenchStoryboard = () => {
         promptDocument,
       },
     }));
-    const response = await createAiVideoTask(projectId, values, true);
+  };
+
+  const submitVideoTask = async (submission: VideoSubmission) => {
+    await persistVideoSubmission(submission);
+    if (!media.isCurrent()) throw new PointEstimateCancelledError();
+    const response = await createAiVideoTask(projectId, submission.values, true);
     return response.data as AiVideoTask | undefined;
   };
 
@@ -1756,10 +1822,12 @@ const ProductionWorkbenchStoryboard = () => {
     }
   };
 
-  const openBatchVideoGeneration = async () => {
+  const openBatchVideoGeneration = async (continuation = false) => {
     if (videoBatchSubmission.current) return;
     const requestId = ++videoBatchRequestId.current;
-    setVideoBatchOpen(true);
+    setVideoBatchOpen(!continuation);
+    setContinuationOpen(continuation);
+    continuationInput.current = undefined;
     setVideoBatchLoading(true);
     setVideoBatchError(false);
     setVideoBatchSelectedIds([]);
@@ -1880,6 +1948,36 @@ const ProductionWorkbenchStoryboard = () => {
     }
     return { storyboard, disabledReason };
   });
+
+  const previewContinuation = async (choices: ContinuationChoice[]) => {
+    if (videoBatchLoading || videoBatchError) throw new Error('请先完成本集分镜加载');
+    continuationInput.current = undefined;
+    const generated = videoBatchCandidates.filter(shot => {
+      const choice = choices.find(item => item.storyboardId === shot.id);
+      return choice && (choice.regenerate || shot.currentVideoResultId == null);
+    });
+    const blocked = batchVideoOptions.find(item => generated.some(shot => shot.id === item.storyboard.id) && item.disabledReason);
+    if (blocked) throw new Error(blocked.disabledReason);
+    const submissions = await prepareVideoSubmissions(generated);
+    for (const submission of submissions) await persistVideoSubmission(submission);
+    if (!media.isCurrent()) throw new PointEstimateCancelledError();
+    const input = { episodeNo: activeEpisode, choices, requests: submissions.map(item => item.values), budget: 0 };
+    const { data } = await videoContinuationRunApi(projectId).preview(input);
+    if (!media.isCurrent()) throw new PointEstimateCancelledError();
+    continuationInput.current = { ...input, budget: data.totalPoints };
+    return data;
+  };
+
+  const startContinuation = async (choices: ContinuationChoice[], budget: number) => {
+    const input = continuationInput.current;
+    if (!input || input.budget !== budget || JSON.stringify(input.choices) !== JSON.stringify(choices))
+      throw new Error('配置已变化，请重新预览费用');
+    // Consume confirmation before submission; a lost response must be recovered by lookup.
+    continuationInput.current = undefined;
+    const { data } = await videoContinuationRunApi(projectId).start(input);
+    if (!media.isCurrent()) return;
+    message.success(`连续生成任务 #${data.id} 已创建`);
+  };
 
   const batchGenerateVideo = async () => {
     if (videoBatchSubmission.current || videoBatchLoading || videoBatchError)
@@ -2051,28 +2149,17 @@ const ProductionWorkbenchStoryboard = () => {
         );
         return;
       }
-      if (
-        reference.assetType === 'CHARACTER' &&
-        !variant.primary &&
-        !visual?.resolvedImageUrl
-      ) {
-        message.error('请先生成主体主图');
-        return;
-      }
       setReferenceGenerationTarget({
         assetType: reference.assetType,
         assetId: reference.assetId,
         variant,
-        primaryImageUrl: visual?.resolvedImageUrl,
-        primaryImageThumbnailUrl:
-          visual?.primaryVariant?.currentImageThumbnailUrl ||
-          visual?.variants.find((item) => item.primary)
-            ?.currentImageThumbnailUrl,
+        primaryVariant: visual?.primaryVariant ?? visual?.variants.find((item) => item.primary),
         generationKey,
       });
       setReferenceGenerationSubmitting(false);
       setReferenceGenerationValues({
         prompt: variant.prompt || '',
+        negativePrompt: variant.generationSpec?.negativePrompt ?? undefined,
         modelId: configuredImageModelId,
         aspectRatio: project?.aspectRatio || '16:9',
         imageCount: 1,
@@ -2087,7 +2174,7 @@ const ProductionWorkbenchStoryboard = () => {
     }
   };
 
-  const submitReferenceVariantGeneration = async () => {
+  const submitReferenceVariantGeneration = async (references: AssetVariantGenerationReferences) => {
     const signal = storyboardGenerationScope.current.controller.signal;
     const target = referenceGenerationTarget;
     if (!target) return;
@@ -2117,12 +2204,8 @@ const ProductionWorkbenchStoryboard = () => {
         targetId: target.variant.id,
         modelId: referenceGenerationValues.modelId,
         prompt,
-        referenceImages:
-          target.assetType === 'CHARACTER' &&
-          !target.variant.primary &&
-          target.primaryImageUrl
-            ? [target.primaryImageUrl]
-            : undefined,
+        ...references,
+        negativePrompt: referenceGenerationValues.negativePrompt,
         aspectRatio: referenceGenerationValues.aspectRatio,
         imageCount: referenceGenerationValues.imageCount,
       });
@@ -2170,36 +2253,42 @@ const ProductionWorkbenchStoryboard = () => {
   };
 
   const appendStoryboard = async (
+    storyboard: StoryboardShot,
+    position: 'BEFORE' | 'AFTER',
     values: SaveStoryboardValues,
     successText: string,
+    copyAssetBindings?: true,
   ) => {
+    const view = storyboardView.current;
+    const identity = `${projectId}:${storyboard.id}:${position}:${successText}`;
+    const fingerprint = JSON.stringify(values);
+    const previous = insertionRequests.current.get(identity);
+    const key = previous?.fingerprint === fingerprint ? previous.key : crypto.randomUUID();
+    insertionRequests.current.set(identity, { fingerprint, key });
     try {
-      await createStoryboard(projectId, values);
-      if (await refreshAfterMutation()) message.success(successText);
+      const response = await insertStoryboard(projectId, storyboard.id, position, values, key, copyAssetBindings);
+      if (!response.data) throw new Error('missing created storyboard');
+      insertionRequests.current.delete(identity);
+      if (storyboardView.current !== view) return;
+      message.success(successText);
+      pendingStoryboardScroll.current = response.data.id;
+      try {
+        await reloadStoryboardPage(response.data.episodeNo,
+          Math.floor(response.data.position / storyboardPageSize) + 1, response.data.id);
+      } catch {
+        setMutationRefreshFailed(true);
+        message.error('分镜已创建，但刷新失败，请重试加载');
+      }
     } catch {
-      message.error('分镜创建失败');
+      if (storyboardView.current === view) message.error('分镜创建未确认，请重试；不会重复创建');
     }
   };
 
-  const reserveNextShotNo = (episodeNo: number) => {
-    const persistedMaximum = Math.max(
-      0,
-      ...workspace.storyboards
-        .filter((item) => item.episodeNo === episodeNo)
-        .map((item) => item.shotNo),
-    );
-    const shotNo =
-      Math.max(persistedMaximum, reservedShotNos.current[episodeNo] ?? 0) + 1;
-    reservedShotNos.current[episodeNo] = shotNo;
-    return shotNo;
-  };
-
-  const addStoryboardAfter = async (storyboard: StoryboardShot) => {
-    const shotNo = reserveNextShotNo(storyboard.episodeNo);
+  const addStoryboardAfter = async (storyboard: StoryboardShot, position: 'BEFORE' | 'AFTER') => {
     await appendStoryboard(
+      storyboard, position,
       {
         episodeNo: storyboard.episodeNo,
-        shotNo,
         shotType: '中景',
         visualDescription: '新增镜头画面描述',
         durationSeconds: 5,
@@ -2209,16 +2298,22 @@ const ProductionWorkbenchStoryboard = () => {
     );
   };
 
-  const copyStoryboard = async (storyboard: StoryboardShot) => {
-    const shotNo = reserveNextShotNo(storyboard.episodeNo);
+  const copyStoryboard = async (storyboard: StoryboardShot, position: 'BEFORE' | 'AFTER') => {
+    const draft = editor.drafts.get(storyboard.id);
+    const latest = draft ? { ...storyboard,
+      ...(draft.scriptText !== getStoryboardScriptText(storyboard)
+        ? parseStoryboardScriptText(storyboard, draft.scriptText) : {}),
+      videoPrompt: draft.videoPrompt, promptDocument: draft.promptDocument,
+    } : storyboard;
     await appendStoryboard(
-      getStoryboardSavePayload(storyboard, {
+      storyboard, position,
+      getStoryboardSavePayload(latest, {
         episodeNo: storyboard.episodeNo,
-        shotNo,
         shotType: storyboard.shotType,
         status: 'DRAFT',
       }),
       '分镜已复制',
+      true,
     );
   };
 
@@ -2241,6 +2336,126 @@ const ProductionWorkbenchStoryboard = () => {
       message.error('删除分镜失败');
       return false;
     }
+  };
+
+  const generateMissingAssets = async (storyboard: StoryboardShot) => {
+    const { signal } = storyboardGenerationScope.current.controller;
+    if (missingAssets || missingAssetsBusy.current === signal) return;
+    const pending = (storyboard.assetReferences || []).filter((reference) =>
+      reference.id && reference.assetId && reference.resolutionStatus === 'ASSET_PENDING',
+    );
+    if (!pending.length) {
+      message.info('当前分镜没有待生成的已绑定资产图');
+      return;
+    }
+    missingAssetsBusy.current = signal;
+    try {
+      const groups = await Promise.all(
+        [...new Set(pending.map((item) => item.assetType))].map(async (assetType) => {
+          const values: AssetImageBatchValues = {
+            assetType,
+            referenceIds: pending.flatMap((item) => item.assetType === assetType && item.id ? [item.id] : []),
+            storyboardId: storyboard.id,
+            mode: 'ALL',
+            modelId: configuredImageModelId,
+            aspectRatio: 'ASSET',
+            imageCount: 1,
+          };
+          const { data } = await queryAssetImageBatchPreflight(projectId, values, signal);
+          if (!data?.choices) throw new Error('缺图资产预检结果不可用');
+          return { values, choices: data.choices, key: crypto.randomUUID() };
+        }),
+      );
+      if (signal.aborted) return;
+      setMissingAssets({
+        storyboard,
+        groups,
+        checked: groups.flatMap(({ choices }) => choices
+          .filter(({ status }) => status === 'PENDING' || status === 'WAITING_DEPENDENCY')
+          .map(({ referenceId }) => referenceId)),
+      });
+    } catch (error) {
+      if (!signal.aborted) message.error(error instanceof Error ? error.message : '缺图资产预检失败');
+    } finally {
+      if (missingAssetsBusy.current === signal) missingAssetsBusy.current = undefined;
+    }
+  };
+
+  const missingAssetRequests = missingAssets?.groups.flatMap(({ values, choices, key }) => {
+    const confirmedChoices = choices.filter(({ referenceId }) => missingAssets.checked.includes(referenceId));
+    return confirmedChoices.length ? [{
+      key,
+      values: { ...values, confirmedChoices, referenceIds: confirmedChoices.map(({ referenceId }) => referenceId) },
+    }] : [];
+  }) || [];
+  const missingAssetImageCount = missingAssetRequests.reduce((count, { values }) => {
+    const targets = new Set(values.confirmedChoices.flatMap((choice) => [
+      `${choice.assetId}:${choice.variantId}`,
+      ...(choice.status === 'WAITING_DEPENDENCY' ? [`${choice.assetId}:${choice.primaryVariantId}`] : []),
+    ]));
+    return count + targets.size;
+  }, 0);
+
+  const submitMissingAssets = async () => {
+    const scope = storyboardGenerationScope.current;
+    const { signal } = scope.controller;
+    if (!missingAssets || !missingAssetRequests.length || missingAssetsBusy.current === signal) return;
+    missingAssetsBusy.current = signal;
+    setMissingAssetsSubmitting(true);
+    const { storyboard } = missingAssets;
+    const submissions = await Promise.allSettled(missingAssetRequests.map(async ({ values, key }) => {
+      const { data } = await createAssetImageBatch(projectId, values, key, { pointEstimateConfirmed: true, signal });
+      if (!data?.id) throw new Error('未返回批次编号');
+      return data;
+    }));
+    if (missingAssetsBusy.current === signal) missingAssetsBusy.current = undefined;
+    if (signal.aborted) return;
+    setMissingAssetsSubmitting(false);
+    setMissingAssets(undefined);
+
+    const completed = await Promise.allSettled(submissions.map(async (submission) => {
+      if (submission.status === 'rejected') throw submission.reason;
+      let batch: AssetImageBatch = submission.value;
+      const deadline = Date.now() + 15 * 60 * 1000;
+      while (batch.status === 'PENDING' || batch.status === 'RUNNING') {
+        if (Date.now() >= deadline) throw new Error('等待超时，队列可能仍在生成');
+        await pollingDelay(2000, signal);
+        const { data } = await queryAssetImageBatch(projectId, batch.id, signal);
+        if (!data) throw new Error('未返回批次状态');
+        batch = data;
+      }
+      if (!['SUCCEEDED', 'COMPLETED_WITH_FAILURES', 'FAILED'].includes(batch.status)) {
+        throw new Error('无法确认批次状态');
+      }
+      return batch;
+    }));
+    if (signal.aborted) return;
+    const batches = completed.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
+    const unknown = completed.length - batches.length;
+    const succeeded = batches.reduce((sum, batch) => sum + batch.succeeded, 0);
+    const failed = batches.reduce((sum, batch) => sum + batch.failed, 0);
+    const skipped = batches.reduce((sum, batch) => sum + batch.skipped, 0);
+    const details = [...new Set([
+      ...batches.flatMap((batch) => batch.items.flatMap((item) => item.errorMessage ? [`${item.variantName}：${item.errorMessage}`] : [])),
+      ...completed.flatMap((result) => result.status === 'rejected' && result.reason instanceof Error ? [result.reason.message] : []),
+    ])];
+    if (submissions.some((submission) => submission.status === 'fulfilled')) {
+      setAssetVisuals((previous) => {
+        const next = { ...previous };
+        for (const { values } of missingAssetRequests) {
+          for (const { assetId } of values.confirmedChoices) delete next[`${values.assetType}:${assetId}`];
+        }
+        return next;
+      });
+      await reloadWorkspace([storyboard.episodeNo], scope);
+    }
+    if (signal.aborted) return;
+    const allSucceeded = succeeded > 0 && !failed && !skipped && !unknown;
+    notification[allSucceeded ? 'success' : 'warning']({
+      placement: 'bottomRight',
+      title: allSucceeded ? '当前分镜所缺资产图已生成完毕' : '分镜缺图资产生成结果',
+      description: `分镜 ${storyboard.storyboardNo || storyboard.shotNo}：成功 ${succeeded} 项，失败 ${failed} 项，跳过 ${skipped} 项${unknown ? `，另有 ${unknown} 组提交或状态未确认` : ''}。${details.slice(0, 3).join('；')}`,
+    });
   };
 
   if (!projectId) {
@@ -2283,6 +2498,7 @@ const ProductionWorkbenchStoryboard = () => {
         uploaded: (reference) =>
           setUploadedImageReferences((previous) => [...previous, reference]),
         generate: generateReferenceImage,
+        generateMissing: generateMissingAssets,
         generating: generatingReferenceKeys,
         loadVariants: loadAssetVariants,
       }}
@@ -2584,7 +2800,36 @@ const ProductionWorkbenchStoryboard = () => {
             }}
             onRetry={() => void openBatchVideoGeneration()}
             onSubmit={() => void batchGenerateVideo()}
+            onContinuation={() => {
+              if (videoBatchSubmission.current) return;
+              setVideoBatchOpen(false);
+              setContinuationOpen(true);
+              continuationInput.current = undefined;
+            }}
           />
+
+          {continuationOpen && !videoBatchLoading && !videoBatchError && <ContinuationRunModal
+            key={`${projectId}:${activeEpisode}`} projectId={projectId} episodeNo={activeEpisode} open shots={videoBatchCandidates}
+            busy={videoBatchSubmitting} onClose={() => {
+              videoBatchRequestId.current += 1;
+              setContinuationOpen(false);
+              continuationInput.current = undefined;
+            }} onPreview={previewContinuation} onStart={startContinuation}
+            onIndependent={() => {
+              if (videoBatchSubmission.current) return;
+              setContinuationOpen(false);
+              setVideoBatchOpen(true);
+              continuationInput.current = undefined;
+            }}
+            onFinished={() => {
+              void refreshAfterMutation();
+              void reloadVideoTasks().catch(() => message.error('视频结果刷新失败，请重新加载'));
+            }}
+          />}
+          {continuationOpen && videoBatchError && <div role="alert">
+            本集分镜加载失败
+            <Button onClick={() => void openBatchVideoGeneration(true)}>重新加载</Button>
+          </div>}
 
           <section className="storyboard-episode-section">
             <Flex justify="space-between" align="center" gap={16} wrap>
@@ -2806,6 +3051,72 @@ const ProductionWorkbenchStoryboard = () => {
               </Button>
             </Flex>
           ) : null}
+          <PointEstimateModal
+            open={Boolean(missingAssets)}
+            centered
+            title="生成当前分镜所缺资产图"
+            okText="确认生成"
+            cancelText="取消"
+            confirmLoading={missingAssetsSubmitting}
+            okButtonProps={{ disabled: !missingAssetRequests.length }}
+            operations={missingAssetRequests.map(({ values }) => ({
+              url: `/api/projects/${projectId}/asset-image-batches`,
+              data: values,
+            }))}
+            onOk={() => void submitMissingAssets()}
+            onCancel={() => {
+              if (!missingAssetsSubmitting) setMissingAssets(undefined);
+            }}
+          >
+            <Flex vertical gap={12}>
+              <Typography.Text type="secondary">
+                分镜 {missingAssets?.storyboard.storyboardNo || missingAssets?.storyboard.shotNo} · {imageModels.find((item) => item.id === missingAssets?.groups[0]?.values.modelId)?.name || '项目图片模型'} · 按资产比例，预计生成 {missingAssetImageCount} 张
+              </Typography.Text>
+              <Flex vertical gap={12} style={{ maxHeight: '50vh', overflowY: 'auto' }}>
+                {missingAssets?.groups.map(({ values, choices }) => (
+                  <Flex key={values.assetType} vertical gap={6}>
+                    <Typography.Text strong>
+                      {{ CHARACTER: '角色', SCENE: '场景', PROP: '道具' }[values.assetType]}
+                    </Typography.Text>
+                    {choices.map((choice) => {
+                      const matching = choice.assetId == null ? [choice] : choices.filter((item) =>
+                        item.assetId === choice.assetId && item.variantId === choice.variantId && item.status === choice.status,
+                      );
+                      if (matching[0] !== choice) return null;
+                      const referenceIds = matching.map((item) => item.referenceId);
+                      const reference = missingAssets.storyboard.assetReferences?.find((item) => item.id === choice.referenceId);
+                      const eligible = choice.status === 'PENDING' || choice.status === 'WAITING_DEPENDENCY';
+                      const hint = {
+                        WAITING_DEPENDENCY: `同时补齐主形象「${choice.primaryVariantName || '默认形象'}」`,
+                        SKIPPED_COMPLETED: '已有图',
+                        SKIPPED_GENERATING: '已排队或正在生成',
+                        SKIPPED_MISSING_PROMPT: '缺少生成提示词',
+                        SKIPPED_PRIMARY_UNAVAILABLE: '主形象不可用或正在生成',
+                        UNBOUND: '未绑定有效资产',
+                        SCENE_INCLUDED: '随场景生成',
+                      }[choice.status] || (eligible ? undefined : '形态不可用');
+                      return (
+                        <Checkbox
+                          key={choice.referenceId}
+                          disabled={!eligible || missingAssetsSubmitting}
+                          checked={missingAssets.checked.includes(choice.referenceId)}
+                          onChange={({ target: { checked } }) => setMissingAssets((previous) => previous && ({
+                            ...previous,
+                            checked: checked
+                              ? [...new Set([...previous.checked, ...referenceIds])]
+                              : previous.checked.filter((id) => !referenceIds.includes(id)),
+                          }))}
+                        >
+                          {reference?.assetName || reference?.sourceName || '未命名资产'} · {choice.variantName || reference?.variantName || '默认形象'}
+                          {hint ? <Typography.Text type="secondary">（{hint}）</Typography.Text> : null}
+                        </Checkbox>
+                      );
+                    })}
+                  </Flex>
+                ))}
+              </Flex>
+            </Flex>
+          </PointEstimateModal>
           <AssetVariantGenerationModal
             open={Boolean(referenceGenerationTarget)}
             projectId={projectId}
@@ -2826,10 +3137,7 @@ const ProductionWorkbenchStoryboard = () => {
             }}
             variant={referenceGenerationTarget?.variant}
             assetType={referenceGenerationTarget?.assetType}
-            primaryImageUrl={
-              referenceGenerationTarget?.primaryImageThumbnailUrl
-            }
-            referenceImageUrl={referenceGenerationTarget?.primaryImageUrl}
+            primaryVariant={referenceGenerationTarget?.primaryVariant}
             imageModels={imageModels}
             values={referenceGenerationValues}
             submitting={referenceGenerationSubmitting}
@@ -2844,7 +3152,7 @@ const ProductionWorkbenchStoryboard = () => {
               setReferenceGenerationTarget(undefined);
               setReferenceGenerationSubmitting(false);
             }}
-            onSubmit={() => void submitReferenceVariantGeneration()}
+            onSubmit={submitReferenceVariantGeneration}
           />
         </div>
       </div>

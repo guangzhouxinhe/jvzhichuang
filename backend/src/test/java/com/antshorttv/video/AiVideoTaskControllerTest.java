@@ -49,6 +49,13 @@ import org.springframework.test.annotation.DirtiesContext;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class AiVideoTaskControllerTest extends com.antshorttv.support.RegistrationTestSupport {
 
+    @org.springframework.test.context.DynamicPropertySource
+    static void isolatedDatabase(org.springframework.test.context.DynamicPropertyRegistry registry) {
+        String url = "jdbc:h2:mem:video-task-" + java.util.UUID.randomUUID()
+            + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=0";
+        registry.add("spring.datasource.url", () -> url);
+    }
+
     @Autowired
     private MockMvc mockMvc;
 
@@ -60,6 +67,12 @@ class AiVideoTaskControllerTest extends com.antshorttv.support.RegistrationTestS
 
     @Autowired
     private AiVideoTaskService aiVideoTaskService;
+    @Autowired private VideoContinuationRunRepository continuationRuns;
+    @Autowired private VideoContinuationRunService continuationRunService;
+    @Autowired private VideoContinuationReferences continuationReferences;
+    @Autowired private VideoTailClipRepository tailClips;
+    @Autowired private VideoTailPreparationRepository tailPreparations;
+    @Autowired private com.qcloud.cos.COS cos;
 
     @Autowired
     private AiSecretCodec aiSecretCodec;
@@ -291,8 +304,467 @@ class AiVideoTaskControllerTest extends com.antshorttv.support.RegistrationTestS
         assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id = ?", Integer.class, tenantId)).isEqualTo(reservationCount);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void reconcilesChangedFormalBindingWithoutChangingExplicitVariant(boolean removeBinding) throws Exception {
+        String token = registerUser("13800016091", "Formal Binding Owner");
+        Long tenant = createTenant(token, "Formal binding team");
+        Long owner = userIdByMobile("13800016091");
+        Long project = createProject(token, tenant, owner, "Formal binding project", "FORMAL_BINDING");
+        Long model = enableSeedanceMini();
+        Long board = createStoryboard(tenant, project, owner);
+        long original = seedStoryboardImageReference(tenant, project, board, owner);
+        long replacement = seedStoryboardImageReference(tenant, project, board, owner);
+        jdbc.update("""
+            insert into character_asset (id,tenant_id,project_id,name,role_type,status,created_by,created_at,updated_at)
+            values (96991,?,?,'Actor','SUPPORTING','CONFIRMED',?,now(),now())
+            """, tenant, project, owner);
+        jdbc.update("update asset_visual_variant set asset_id=96991,generation_status='COMPLETED' where id in (?,?)", original, replacement);
+        String document = """
+            {"version":3,"nodes":[
+              {"type":"mention","mediaType":"IMAGE","sourceType":"ASSET_VISUAL_VARIANT",
+               "sourceId":%d,"variantId":%d,"assetType":"CHARACTER","assetId":96991,"displayName":"Formal actor","bindingSource":"FORMAL"},
+              {"type":"text","text":" and "},
+              {"type":"mention","mediaType":"IMAGE","sourceType":"ASSET_VISUAL_VARIANT",
+               "sourceId":%d,"variantId":%d,"assetType":"CHARACTER","assetId":96991,"displayName":"Explicit actor"}]}
+            """.formatted(original, original, original, original);
+        jdbc.update("update storyboard set prompt_document_json=? where id=?", document, board);
+        String referenceUrl = "/api/projects/%d/storyboards/%d/asset-references".formatted(project, board);
+        for (String references : java.util.List.of(
+            """
+            {"references":[{"assetType":"CHARACTER","assetId":96991,"variantId":%d,"referenceRole":"VISIBLE","sortOrder":0}]}
+            """.formatted(original),
+            removeBinding ? "{\"references\":[]}" : """
+            {"references":[{"assetType":"CHARACTER","assetId":96991,"variantId":%d,"referenceRole":"VISIBLE","sortOrder":0}]}
+            """.formatted(replacement))) {
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(referenceUrl)
+                    .with(com.antshorttv.support.SessionTestSupport.authenticated(token)).header("X-Tenant-Id", tenant)
+                    .contentType(MediaType.APPLICATION_JSON).content(references))
+                .andExpect(status().isOk());
+        }
+        grantTeamPoints(tenant, 10);
+        String operation = "/api/projects/%d/ai-video-tasks".formatted(project);
+        String data = """
+            {"storyboardId":%d,"modelId":%d,"prompt":"Formal actor and Explicit actor","durationSeconds":5,
+             "aspectRatio":"9:16","resolution":"720p"}
+            """.formatted(board, model);
+        mockMvc.perform(post("/api/tenants/%d/points/estimate".formatted(tenant))
+                .with(com.antshorttv.support.SessionTestSupport.authenticated(token)).header("X-Tenant-Id", tenant)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"operations\":[{\"url\":\"" + operation + "\",\"data\":" + data + "}]}"))
+            .andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenant)).isZero();
+        var created = mockMvc.perform(post(operation)
+                .with(com.antshorttv.support.SessionTestSupport.authenticated(token)).header("X-Tenant-Id", tenant)
+                .contentType(MediaType.APPLICATION_JSON).content(data))
+            .andExpect(status().isOk()).andReturn();
+        Long task = readLong(created, "$.data.id");
+        var snapshot = new com.fasterxml.jackson.databind.ObjectMapper().readTree(jdbc.queryForObject(
+            "select request_snapshot_json from ai_video_task where id=?", String.class, task));
+        assertThat(snapshot.path("compiledPrompt").asText()).contains(removeBinding ? "Formal actor and 图片1" : "图片1 and 图片2");
+        var sources = jdbc.queryForList("select source_id from ai_video_task_reference where task_id=? order by sort_order", Long.class, task);
+        assertThat(sources).containsExactlyElementsOf(removeBinding ? java.util.List.of(original) : java.util.List.of(replacement, original));
+        assertThat(jdbc.queryForObject("select prompt_document_json from storyboard where id=?", String.class, board)).isEqualTo(document);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"false,false", "true,false", "true,true"})
+    void freezesContinuationInputsWithoutCreatingTaskOrReservingPoints(boolean inlineTools, boolean registeredTail) throws Exception {
+        String token = registerUser("13800016033", "Continuation Owner");
+        Long tenantId = createTenant(token, "Continuation team");
+        Long ownerId = userIdByMobile("13800016033");
+        Long projectId = createProject(token, tenantId, ownerId, "Continuation project", "CONTINUATION_FREEZE");
+        Long modelId = enableSeedanceMini();
+        Long storyboardId = createStoryboard(tenantId, projectId, ownerId);
+        if (inlineTools) jdbc.update("update storyboard set prompt_document_json=? where id=?", """
+            {"version":3,"nodes":[{"type":"text","text":"Frozen action"},
+              {"type":"duration","shotId":"queue-shot","seconds":2.5},
+              {"type":"dialogue","shotId":"queue-shot","kind":"NARRATION","text":"Frozen queue narration"}]}
+            """, storyboardId);
+        var previous = org.springframework.security.core.context.SecurityContextHolder.getContext();
+        var security = org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+        security.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+            new com.antshorttv.authsession.AuthenticatedUser(ownerId, "", "test-freeze",
+                java.time.LocalDateTime.now().plusMinutes(1)), null, java.util.List.of()));
+        org.springframework.security.core.context.SecurityContextHolder.setContext(security);
+        try {
+            org.springframework.test.util.ReflectionTestUtils.setField(
+                (Object) org.springframework.test.util.AopTestUtils.getUltimateTargetObject(continuationRunService), "enabled", true);
+            var request = new CreateAiVideoTaskRequest(storyboardId, modelId, "Frozen action", null, null,
+                null, null, null, 5, "9:16", "720p", false, false, null, null, null, !inlineTools, false);
+            var frozen = aiVideoTaskService.freezeContinuation(tenantId, projectId, request);
+            String frozenPrompt = frozen.path("snapshot").path("compiledPrompt").asText();
+            if (inlineTools) {
+                assertThat(frozenPrompt).contains("Frozen action", "2.5", "Frozen queue narration");
+                assertThat(frozen.path("snapshot").path("promptDocument").path("version").asInt()).isEqualTo(3);
+            } else assertThat(frozenPrompt).isEqualTo("Frozen action");
+            assertThat(frozen.path("snapshot").path("modelId").asLong()).isEqualTo(modelId);
+            assertThat(frozen.path("request").path("storyboardId").asLong()).isEqualTo(storyboardId);
+            assertThat(frozen.path("tenantId").asLong()).isEqualTo(tenantId);
+            assertThat(frozen.path("createdBy").asLong()).isEqualTo(ownerId);
+            var estimate = aiVideoTaskService.pointEstimateFrozenContinuation(tenantId, projectId, frozen,
+                new VideoContinuationSettingsService.Settings(false, null, false));
+            assertThat(estimate.modelId()).isEqualTo(modelId);
+            assertThat(estimate.dimensions().get("referenceVideo")).isEqualTo("false");
+            assertThat(estimate.usage()).isNotEmpty();
+            var pendingEstimate = aiVideoTaskService.pointEstimatePendingContinuation(tenantId, projectId, frozen);
+            assertThat(pendingEstimate.dimensions().get("referenceVideo")).isEqualTo("true");
+            assertThat(pendingEstimate.usage().get(com.antshorttv.accounting.AiUsageMetric.OUTPUT_TOKEN))
+                .isGreaterThan(estimate.usage().get(com.antshorttv.accounting.AiUsageMetric.OUTPUT_TOKEN));
+            assertThat(frozen.path("snapshot").path("references").size()).isZero();
+            var wrongEstimateScope = frozen.deepCopy();
+            ((com.fasterxml.jackson.databind.node.ObjectNode) wrongEstimateScope).put("projectId", projectId + 1);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> aiVideoTaskService.pointEstimateFrozenContinuation(
+                tenantId, projectId, wrongEstimateScope, new VideoContinuationSettingsService.Settings(false, null, false)))
+                .isInstanceOf(com.antshorttv.common.BusinessException.class);
+            assertThat(jdbc.queryForObject("select count(*) from ai_video_task where tenant_id=?", Integer.class, tenantId)).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenantId)).isZero();
+            grantTeamPoints(tenantId, 10);
+            jdbc.update("update storyboard set prompt_document_json=?,first_frame_image_id=987654 where id=?",
+                "{\"version\":2,\"nodes\":[{\"type\":\"text\",\"text\":\"Changed action\"}]}", storyboardId);
+            var created = aiVideoTaskService.createFrozenContinuation(tenantId, projectId, frozen,
+                new VideoContinuationSettingsService.Settings(false, null, false));
+            var duplicate = aiVideoTaskService.createFrozenContinuation(tenantId, projectId, frozen,
+                new VideoContinuationSettingsService.Settings(false, null, false));
+            assertThat(duplicate.id()).isEqualTo(created.id());
+            assertThat(jdbc.queryForObject("select compiled_prompt from ai_video_task where id=?", String.class, created.id()))
+                .isEqualTo(frozenPrompt);
+            if (inlineTools) assertThat(jdbc.queryForObject("select request_snapshot_json from ai_video_task where id=?",
+                String.class, created.id())).contains("queue-shot", "Frozen queue narration", "2.5").doesNotContain("Changed action");
+            assertThat(jdbc.queryForObject("select first_frame_image_id from ai_video_task where id=?", Long.class, created.id()))
+                .isNull();
+            assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenantId))
+                .isEqualTo(1);
+            var wrongScope = frozen.deepCopy();
+            ((com.fasterxml.jackson.databind.node.ObjectNode) wrongScope).put("projectId", projectId + 1);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> aiVideoTaskService.createFrozenContinuation(
+                tenantId, projectId, wrongScope, new VideoContinuationSettingsService.Settings(false, null, false)))
+                .isInstanceOf(com.antshorttv.common.BusinessException.class);
+            var nextRequest = new CreateAiVideoTaskRequest(storyboardId, modelId, "Queue action", null, null,
+                null, null, null, 5, "9:16", "720p", false, false, null, null, null, true, false);
+            var nextFrozen = aiVideoTaskService.freezeContinuation(tenantId, projectId, nextRequest);
+            Long secondShot = createStoryboardWithShot(tenantId, projectId, ownerId, 2);
+            if (inlineTools) {
+                when(cos.generatePresignedUrl(any(com.qcloud.cos.model.GeneratePresignedUrlRequest.class), any(Boolean.class)))
+                    .thenAnswer(call -> new java.net.URL("https://cos.example/" +
+                        call.getArgument(0, com.qcloud.cos.model.GeneratePresignedUrlRequest.class).getKey() + "?signature=offline"));
+                addContinuationReferenceDocument(tenantId, projectId, ownerId, secondShot);
+            }
+            var secondFrozen = aiVideoTaskService.freezeContinuation(tenantId, projectId,
+                new CreateAiVideoTaskRequest(secondShot, modelId, "Second frozen action", null, null,
+                    null, null, null, 5, "9:16", "720p", inlineTools, false, null, null, null, !inlineTools, false));
+            if (inlineTools) {
+                assertThat(secondFrozen.path("snapshot").path("references").size()).isEqualTo(2);
+                assertThat(secondFrozen.path("snapshot").path("compiledPrompt").asText())
+                    .contains("图片1", "音频1", "2.5", "Keep this continuation line.");
+                jdbc.update("update storyboard set prompt_document_json=?,video_prompt='Changed queue action' where id=?",
+                    "{\"version\":3,\"nodes\":[{\"type\":\"text\",\"text\":\"Changed queue action\"}]}", secondShot);
+            }
+            var now = java.time.LocalDateTime.now();
+            long runId = continuationRuns.create(tenantId, projectId, 1, ownerId, java.math.BigDecimal.ZERO,
+                java.util.List.of(new VideoContinuationRunRepository.Shot(storyboardId, null, null, true,
+                    false, null, nextFrozen.toString(), null),
+                    new VideoContinuationRunRepository.Shot(secondShot, storyboardId, null, false,
+                        false, null, secondFrozen.toString(), null)), now);
+            continuationRuns.claim(tenantId, projectId, runId, "owner", now);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> continuationRunService.submit(
+                tenantId, projectId, runId, storyboardId, "stale"))
+                .isInstanceOf(com.antshorttv.common.BusinessException.class);
+            continuationRuns.pause(tenantId, projectId, runId, now);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> continuationRunService.submit(
+                tenantId, projectId, runId, storyboardId, "owner"))
+                .isInstanceOf(com.antshorttv.common.BusinessException.class);
+            continuationRuns.resume(tenantId, projectId, runId, now);
+            continuationRuns.claim(tenantId, projectId, runId, "owner", java.time.LocalDateTime.now());
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> continuationRunService.submit(
+                tenantId, projectId, runId, storyboardId, "owner"))
+                .isInstanceOf(com.antshorttv.common.BusinessException.class);
+            assertThat(jdbc.queryForObject("select count(*) from ai_video_task where tenant_id=?", Integer.class, tenantId)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenantId)).isEqualTo(1);
+            jdbc.update("update video_continuation_run set budget_limit=100 where id=?", runId);
+            Long queuedTask = continuationRunService.submit(tenantId, projectId, runId, storyboardId, "owner");
+            assertThat(continuationRunService.submit(tenantId, projectId, runId, storyboardId, "owner")).isEqualTo(queuedTask);
+            assertThat(jdbc.queryForObject("select task_id from video_continuation_step where run_id=? and storyboard_id=?",
+                Long.class, runId, storyboardId)).isEqualTo(queuedTask);
+            assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenantId)).isEqualTo(2);
+            // Model completion and clip bytes are fixtures; task creation, binding and reservations stay real.
+            String sourceKey = "materials/" + tenantId + "/" + projectId + "/videos/continuation-source.mp4";
+            jdbc.update("update ai_video_task set status='SUCCEEDED' where id=?", queuedTask);
+            jdbc.update("update storyboard set current_video_result_id=null where id=?", storyboardId);
+            jdbc.update("""
+                insert into ai_video_result (tenant_id,project_id,task_id,storyboard_id,video_url,
+                    storage_path,duration_seconds,is_selected,status,created_at,updated_at)
+                values (?,?,?,?,?,?,5,false,'ACTIVE',now(),now())
+                """, tenantId, projectId, queuedTask, storyboardId, "/" + sourceKey, sourceKey);
+            long sourceResult = jdbc.queryForObject("select max(id) from ai_video_result where task_id=?", Long.class, queuedTask);
+            assertThat(continuationRuns.reconcile(tenantId, projectId, runId, storyboardId, sourceResult,
+                java.time.LocalDateTime.now())).isTrue();
+            continuationRuns.bindPredecessor(tenantId, projectId, runId, secondShot);
+            continuationRuns.claim(tenantId, projectId, runId, "second", java.time.LocalDateTime.now());
+            assertThat(continuationRunService.submit(tenantId, projectId, runId, secondShot, "second")).isNull();
+            assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenantId)).isEqualTo(2);
+            var utc = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
+            long clip = tailClips.prepare(VideoTailClipSpec.of(tenantId, projectId, sourceResult, "fixture-etag",
+                new java.math.BigDecimal("5"), false), sourceKey, ownerId, utc);
+            var keys = new com.antshorttv.storage.ObjectStorageKeyFactory();
+            String staging = keys.verifiedUploadOriginal(tenantId, projectId, "clip-" + clip + "-v1", utc.toLocalDate(), "mp4");
+            String target = keys.projectOriginal(tenantId, projectId, "video-clips", clip, "v1", utc.toLocalDate(), "mp4");
+            assertThat(tailClips.claim(clip, "fixture", utc, java.time.Duration.ofMinutes(10))).isTrue();
+            assertThat(tailClips.uploaded(clip, "fixture", new com.antshorttv.storage.StoredObject(staging, 1000,
+                "video/mp4", "tail-etag", "STANDARD"), "a".repeat(64),
+                new VideoTailClipProcessor.MediaInfo(new java.math.BigDecimal("2"), 720, 1280, "24/1", false), utc)).isTrue();
+            Long material = tailClips.complete(clip, "fixture", new com.antshorttv.storage.StoredObject(target, 1000,
+                "video/mp4", "tail-etag", "STANDARD"), utc);
+            assertThat(material).isNotNull();
+            var preparation = tailPreparations.find(tenantId, projectId, secondShot, sourceResult, false);
+            assertThat(tailPreparations.claim(preparation.id(), "fixture", utc)).isTrue();
+            assertThat(tailPreparations.bind(preparation.id(), "fixture", clip, utc)).isTrue();
+            org.springframework.test.util.ReflectionTestUtils.setField(continuationReferences, "enabled", true);
+            if (registeredTail) {
+                when(avatarAssets.activeTail(tenantId, projectId, clip)).thenReturn("offline-tail-asset");
+                org.springframework.test.util.ReflectionTestUtils.setField(continuationReferences, "tailAssets",
+                    new ContinuationTailAssets(jdbc, avatarAssets, tailClips));
+            }
+            when(cos.generatePresignedUrl(any(com.qcloud.cos.model.GeneratePresignedUrlRequest.class), any(Boolean.class)))
+                .thenAnswer(call -> new java.net.URL("https://cos.example/" +
+                    call.getArgument(0, com.qcloud.cos.model.GeneratePresignedUrlRequest.class).getKey() + "?signature=offline"));
+            jdbc.update("update material set deleted_at=? where id=?", utc, material);
+            continuationRuns.claim(tenantId, projectId, runId, "missing-material", java.time.LocalDateTime.now());
+            assertThat(continuationRunService.submit(tenantId, projectId, runId, secondShot, "missing-material")).isNull();
+            assertThat(continuationRunService.status(tenantId, projectId, runId).status()).isEqualTo("PAUSED");
+            assertThat(continuationRunService.status(tenantId, projectId, runId).steps().get(1).preparationUnavailable()).isTrue();
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> continuationRunService.control(
+                tenantId, projectId, runId, VideoContinuationRunService.Action.RESUME))
+                .isInstanceOf(com.antshorttv.common.BusinessException.class);
+            assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenantId)).isEqualTo(2);
+            jdbc.update("update material set deleted_at=null where id=?", material);
+            var readyEstimate = aiVideoTaskService.pointEstimateFrozenContinuation(tenantId, projectId, secondFrozen,
+                new VideoContinuationSettingsService.Settings(true, sourceResult, false));
+            assertThat(readyEstimate.dimensions().get("referenceVideo")).isEqualTo("true");
+            assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenantId)).isEqualTo(2);
+            continuationRunService.control(tenantId, projectId, runId, VideoContinuationRunService.Action.RESUME);
+            continuationRuns.claim(tenantId, projectId, runId, "second-ready", java.time.LocalDateTime.now());
+            Long secondTask = continuationRunService.submit(tenantId, projectId, runId, secondShot, "second-ready");
+            assertThat(secondTask).isNotNull();
+            assertThat(continuationRunService.submit(tenantId, projectId, runId, secondShot, "second-ready")).isEqualTo(secondTask);
+            var snapshot = new com.fasterxml.jackson.databind.ObjectMapper().readTree(jdbc.queryForObject(
+                "select request_snapshot_json from ai_video_task where id=?", String.class, secondTask));
+            assertThat(snapshot.path("textOnly").asBoolean()).isFalse();
+            assertThat(snapshot.path("continuation").path("sourceResultId").asLong()).isEqualTo(sourceResult);
+            assertThat(snapshot.path("continuation").path("objectKey").asText()).isEqualTo(target);
+            assertThat(snapshot.path("references").size()).isEqualTo(inlineTools ? 3 : 1);
+            assertThat(snapshot.path("references").get(inlineTools ? 2 : 0).path("reference").path("bindingRole").asText()).isEqualTo("CONTINUATION");
+            assertThat(snapshot.path("compiledPrompt").asText()).contains("Second frozen action", "视频1");
+            if (inlineTools) {
+                assertThat(snapshot.path("promptDocument")).isEqualTo(secondFrozen.path("snapshot").path("promptDocument"));
+                assertThat(snapshot.path("characterVoices")).isEqualTo(secondFrozen.path("snapshot").path("characterVoices"));
+                assertThat(snapshot.path("compiledPrompt").asText())
+                    .contains("图片1", "音频1", "2.5", "Keep this continuation line.").doesNotContain("Changed queue action");
+                assertThat(jdbc.queryForList("select source_type from ai_video_task_reference where task_id=?", String.class, secondTask))
+                    .containsExactlyInAnyOrder("VIDEO_FRAME", "SYSTEM_AUDIO_ASSET", "VIDEO_MATERIAL");
+                var received = new java.util.concurrent.atomic.AtomicReference<String>();
+                var submissions = new AtomicInteger();
+                HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+                server.createContext("/api/v3/contents/generations/tasks", exchange -> {
+                    received.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                    submissions.incrementAndGet();
+                    writeJson(exchange, 200, "{\"id\":\"continuation-combined-local\"}");
+                });
+                server.start();
+                try {
+                    enableSeedanceMini("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v3");
+                    var response = aiVideoTaskService.poll(tenantId, projectId, secondTask,
+                        new org.springframework.mock.web.MockHttpServletRequest());
+                    assertThat(response.status()).isEqualTo("GENERATING");
+                    assertThat(submissions.get()).isEqualTo(1);
+                    var content = new com.fasterxml.jackson.databind.ObjectMapper().readTree(received.get()).path("content");
+                    assertThat(content.size()).isEqualTo(4);
+                    assertThat(content.get(0).path("text").asText())
+                        .contains("图片1", "音频1", "视频1", "2.5", "Keep this continuation line.")
+                        .doesNotContain("Changed queue action");
+                    assertThat(content.get(1).path("role").asText()).isEqualTo("reference_image");
+                    assertThat(java.net.URI.create(content.get(1).path("image_url").path("url").asText()).getPath())
+                        .isEqualTo("/materials/" + tenantId + "/" + projectId + "/continuation-frame.png");
+                    assertThat(content.get(2).path("role").asText()).isEqualTo("reference_audio");
+                    assertThat(java.net.URI.create(content.get(2).path("audio_url").path("url").asText()).getPath())
+                        .isEqualTo("/materials/0/system_audio/202612/" + "b".repeat(64) + "/v1/original.wav");
+                    assertThat(content.get(3).path("role").asText()).isEqualTo("reference_video");
+                    if (registeredTail) {
+                        assertThat(content.get(3).path("video_url").path("url").asText()).isEqualTo("asset://offline-tail-asset");
+                        assertThat(snapshot.path("references").get(2).path("providerAssetId").asText()).isEqualTo("offline-tail-asset");
+                    } else assertThat(java.net.URI.create(content.get(3).path("video_url").path("url").asText()).getPath())
+                        .isEqualTo("/" + target);
+                } finally {
+                    server.stop(0);
+                }
+            }
+            assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenantId)).isEqualTo(3);
+            var queueReservation = jdbc.queryForObject("""
+                select sum(p.reserved_points) from ai_point_reservation p
+                join ai_video_task t on t.execution_id=p.execution_id
+                join video_continuation_step s on s.task_id=t.id where s.run_id=?
+                """, java.math.BigDecimal.class, runId);
+            assertThat(continuationRunService.status(tenantId, projectId, runId).reservedPoints())
+                .isEqualByComparingTo(queueReservation);
+            String secondKey = "materials/" + tenantId + "/" + projectId + "/videos/continuation-second.mp4";
+            jdbc.update("update ai_video_task set status='SUCCEEDED' where id=?", secondTask);
+            jdbc.update("""
+                insert into ai_video_result (tenant_id,project_id,task_id,storyboard_id,video_url,
+                    storage_path,duration_seconds,is_selected,status,created_at,updated_at)
+                values (?,?,?,?,?,?,5,false,'ACTIVE',now(),now())
+                """, tenantId, projectId, secondTask, secondShot, "/" + secondKey, secondKey);
+            long secondResult = jdbc.queryForObject("select max(id) from ai_video_result where task_id=?", Long.class, secondTask);
+            assertThat(continuationRuns.reconcile(tenantId, projectId, runId, secondShot, secondResult,
+                java.time.LocalDateTime.now())).isTrue();
+            assertThat(continuationRunService.status(tenantId, projectId, runId).status()).isEqualTo("SUCCEEDED");
+            assertThat(continuationRuns.active(tenantId, projectId, 1)).isNull();
+            assertThat(jdbc.queryForObject("select current_video_result_id from storyboard where id=?", Long.class, secondShot))
+                .isEqualTo(secondResult);
+            assertThat(continuationRuns.reconcile(tenantId, projectId, runId, secondShot, secondResult,
+                java.time.LocalDateTime.now())).isFalse();
+            assertThat(continuationRunService.status(tenantId, projectId, runId).reservedPoints())
+                .isEqualByComparingTo(queueReservation);
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.setContext(previous);
+        }
+    }
+
+    private void addContinuationReferenceDocument(Long tenant, Long project, Long owner, Long board) {
+        Long source = createStoryboardWithShot(tenant, project, owner, 3);
+        jdbc.update("update storyboard set episode_no=2 where id=?", source);
+        jdbc.update("""
+            insert into character_asset(id,tenant_id,project_id,name,role_type,status,created_by,created_at,updated_at)
+            values (96891,?,?,'Queue speaker','SUPPORTING','CONFIRMED',?,now(),now())
+            """, tenant, project, owner);
+        jdbc.update("""
+            insert into system_audio_asset(id,name,source_path,content_sha256,storage_path,mime_type,
+                file_size,duration_seconds,status,created_at,updated_at)
+            values (96892,'Queue voice','test',?,?,'audio/wav',100,2,'ACTIVE',now(),now())
+            """, "b".repeat(64), "materials/0/system_audio/202612/" + "b".repeat(64) + "/v1/original.wav");
+        jdbc.update("""
+            insert into ai_image_result(id,tenant_id,project_id,target_type,target_id,image_url,storage_path,
+                mime_type,width,height,file_size,is_selected,status,created_at,updated_at)
+            values (96893,?,?,'VIDEO_FRAME',?,'https://cdn.example/continuation-frame.png',?,
+                'image/png',720,1280,1000,false,'ACTIVE',now(),now())
+            """, tenant, project, source, "materials/" + tenant + "/" + project + "/continuation-frame.png");
+        jdbc.update("""
+            insert into video_frame_capture(image_result_id,tenant_id,project_id,source_video_result_id,
+                storyboard_id,frame_time_seconds,session_token,created_by,created_at)
+            values (96893,?,?,96894,?,2.5,'continuation-combined-frame',?,now())
+            """, tenant, project, source, owner);
+        jdbc.update("update storyboard set first_frame_url=null,prompt_document_json=? where id=?", """
+            {"version":3,"nodes":[
+              {"type":"text","text":"Second frozen action "},
+              {"type":"mention","mediaType":"IMAGE","sourceType":"VIDEO_FRAME","sourceId":96893,"displayName":"Episode 2 frame"},
+              {"type":"duration","shotId":"continuation-shot","seconds":2.5},
+              {"type":"dialogue","shotId":"continuation-shot","kind":"DIALOGUE","text":"Keep this continuation line.",
+               "speakerId":96891,"speakerName":"Queue speaker","voiceMode":"EXPLICIT",
+               "voice":{"sourceProjectId":%d,"resourceType":"SYSTEM_AUDIO_ASSET","resourceId":96892,"name":"Queue voice"}}]}
+            """.formatted(project), board);
+    }
+
     @Test
-    void estimatesAndCreatesTextOnlySeedanceVideoWithoutAnAssetOrFirstFrame() throws Exception {
+    void rejectsToolDurationOverflowBeforeEstimationOrSubmission() throws Exception {
+        String token = registerUser("13800016991", "Tool Duration Owner");
+        Long tenantId = createTenant(token, "工具时长团队");
+        Long ownerId = userIdByMobile("13800016991");
+        Long projectId = createProject(token, tenantId, ownerId, "工具时长项目", "TOOL_DURATION");
+        Long modelId = enableSeedanceMini();
+        Long storyboardId = createStoryboard(tenantId, projectId, ownerId);
+        jdbc.update("update storyboard set first_frame_url=null,prompt_document_json=? where id=?", """
+            {"version":3,"nodes":[
+              {"type":"duration","shotId":"a","seconds":2.5},
+              {"type":"duration","shotId":"b","seconds":3}
+            ]}
+            """, storyboardId);
+        grantTeamPoints(tenantId, 5);
+        String data = """
+            {"storyboardId":%d,"modelId":%d,"prompt":"镜头安排","durationSeconds":5,
+             "aspectRatio":"9:16","resolution":"720p"}
+            """.formatted(storyboardId, modelId);
+        String operation = "/api/projects/" + projectId + "/ai-video-tasks";
+        for (String url : java.util.List.of("/api/tenants/" + tenantId + "/points/estimate", operation)) {
+            mockMvc.perform(post(url).with(com.antshorttv.support.SessionTestSupport.authenticated(token))
+                .header("X-Tenant-Id", tenantId).contentType(MediaType.APPLICATION_JSON)
+                .content(url.equals(operation) ? data : "{\"operations\":[{\"url\":\"" + operation + "\",\"data\":" + data + "}]}"))
+                .andExpect(status().isBadRequest());
+        }
+        assertThat(jdbc.queryForObject("select count(*) from ai_video_task where tenant_id=?", Integer.class, tenantId)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenantId)).isZero();
+    }
+
+    @Test
+    void rejectsUnavailableCapturedFrameBeforeEstimateOrReservation() throws Exception {
+        String token = registerUser("13800016042", "Unavailable Frame Owner");
+        Long tenant = createTenant(token, "Unavailable frame team");
+        Long owner = userIdByMobile("13800016042");
+        Long project = createProject(token, tenant, owner, "Unavailable frame project", "UNAVAILABLE_FRAME");
+        Long model = enableSeedanceMini();
+        Long board = createStoryboard(tenant, project, owner);
+        jdbc.update("update storyboard set first_frame_url=null,prompt_document_json=? where id=?", """
+            {"version":3,"nodes":[
+              {"type":"mention","mediaType":"IMAGE","sourceType":"VIDEO_FRAME","sourceId":9999999,"displayName":"Unavailable captured frame"},
+              {"type":"duration","shotId":"missing-frame-shot","seconds":2.5}
+            ]}
+            """, board);
+        grantTeamPoints(tenant, 5);
+        String data = """
+            {"storyboardId":%d,"modelId":%d,"prompt":"Captured frame scene","durationSeconds":5,
+             "aspectRatio":"9:16","resolution":"720p"}
+            """.formatted(board, model);
+        String operation = "/api/projects/" + project + "/ai-video-tasks";
+        for (String url : java.util.List.of("/api/tenants/" + tenant + "/points/estimate", operation)) {
+            mockMvc.perform(post(url).with(com.antshorttv.support.SessionTestSupport.authenticated(token))
+                .header("X-Tenant-Id", tenant).contentType(MediaType.APPLICATION_JSON)
+                .content(url.equals(operation) ? data : "{\"operations\":[{\"url\":\"" + operation + "\",\"data\":" + data + "}]}"))
+                .andExpect(status().isBadRequest());
+        }
+        assertThat(jdbc.queryForObject("select count(*) from ai_video_task where tenant_id=?", Integer.class, tenant)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenant)).isZero();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"false,dialogue", "true,dialogue", "false,voice", "true,voice"})
+    void rejectsExplicitVoiceWhenAudioIsDisabledBeforeEstimateOrSubmission(boolean legacy, String type) throws Exception {
+        String token = registerUser("13800016992", "Inline Voice Owner");
+        Long tenantId = createTenant(token, "音色冲突团队");
+        Long ownerId = userIdByMobile("13800016992");
+        Long projectId = createProject(token, tenantId, ownerId, "音色冲突项目", "INLINE_VOICE_OFF");
+        Long modelId = legacy ? createVideoService(token, tenantId) : enableSeedanceMini();
+        Long storyboardId = createStoryboard(tenantId, projectId, ownerId);
+        var document = new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+            {"version":3,"nodes":[{"type":"dialogue","shotId":"a","kind":"DIALOGUE","text":"原话",
+             "speakerId":1,"speakerName":"角色","voiceMode":"EXPLICIT",
+             "voice":{"sourceProjectId":%d,"resourceType":"PROJECT_AUDIO_ASSET","resourceId":1}}]}
+            """.formatted(projectId));
+        if ("voice".equals(type)) {
+            var nodes = (com.fasterxml.jackson.databind.node.ArrayNode) document.path("nodes");
+            var dialogue = (com.fasterxml.jackson.databind.node.ObjectNode) nodes.get(0);
+            var voice = dialogue.deepCopy().put("type", "voice");
+            voice.remove(java.util.List.of("shotId", "kind", "text"));
+            nodes.add(voice);
+            dialogue.remove(java.util.List.of("voiceMode", "voice"));
+        }
+        jdbc.update("update storyboard set first_frame_url=null,prompt_document_json=? where id=?", document.toString(), storyboardId);
+        grantTeamPoints(tenantId, 5);
+        String data = """
+            {"storyboardId":%d,"modelId":%d,"prompt":"镜头安排","durationSeconds":5,
+             "aspectRatio":"9:16","resolution":"720p","generateAudio":false}
+            """.formatted(storyboardId, modelId);
+        String operation = "/api/projects/" + projectId + "/ai-video-tasks";
+        for (String url : java.util.List.of("/api/tenants/" + tenantId + "/points/estimate", operation)) {
+            mockMvc.perform(post(url).with(com.antshorttv.support.SessionTestSupport.authenticated(token))
+                .header("X-Tenant-Id", tenantId).contentType(MediaType.APPLICATION_JSON)
+                .content(url.equals(operation) ? data : "{\"operations\":[{\"url\":\"" + operation + "\",\"data\":" + data + "}]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorMessage").value(org.hamcrest.Matchers.containsString("指定音色")));
+        }
+        assertThat(jdbc.queryForObject("select count(*) from ai_video_task where tenant_id=?", Integer.class, tenantId)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenantId)).isZero();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void estimatesAndCreatesTextOnlySeedanceVideoWithoutAnAssetOrFirstFrame(boolean inlineTools) throws Exception {
         String token = registerUser("13800016024", "Text Only Owner");
         Long tenantId = createTenant(token, "纯文生视频团队");
         Long ownerId = userIdByMobile("13800016024");
@@ -300,6 +772,20 @@ class AiVideoTaskControllerTest extends com.antshorttv.support.RegistrationTestS
         Long modelId = enableSeedanceMini();
         Long storyboardId = createStoryboard(tenantId, projectId, ownerId);
         jdbc.update("update storyboard set first_frame_url = null, prompt_document_json = null where id = ?", storyboardId);
+        if (inlineTools) {
+            jdbc.update("""
+                insert into character_asset(id,tenant_id,project_id,name,role_type,status,created_by,created_at,updated_at)
+                values (96991,?,?,'Narrator','SUPPORTING','CONFIRMED',?,now(),now())
+                """, tenantId, projectId, ownerId);
+            jdbc.update("update storyboard set prompt_document_json=? where id=?", """
+                {"version":3,"nodes":[
+                  {"type":"text","text":"王大山在卧室醒来"},
+                  {"type":"duration","shotId":"estimate-shot","seconds":2.5},
+                  {"type":"dialogue","shotId":"estimate-shot","kind":"NARRATION",
+                   "text":"Exact narration survives submission.","speakerId":96991,"speakerName":"Narrator","voiceMode":"NONE"}
+                ]}
+                """, storyboardId);
+        }
         grantTeamPoints(tenantId, 5);
         String data = """
             {"storyboardId":%d,"modelId":%d,"prompt":"王大山在卧室醒来","durationSeconds":11,
@@ -328,9 +814,55 @@ class AiVideoTaskControllerTest extends com.antshorttv.support.RegistrationTestS
         assertThat(jdbc.queryForObject("select first_frame_url from ai_video_task where id=?", String.class, taskId)).isNull();
         String snapshot = jdbc.queryForObject("select request_snapshot_json from ai_video_task where id=?", String.class, taskId);
         assertThat(snapshot).contains("\"textOnly\":true", "\"references\":[]", "王大山在卧室醒来");
+        if (inlineTools) {
+            assertThat(snapshot).contains("estimate-shot", "Exact narration survives submission.", "2.5", "NONE");
+            assertThat(jdbc.queryForObject("select compiled_prompt from ai_video_task where id=?", String.class, taskId))
+                .contains("Exact narration survives submission.", "2.5").doesNotContain("音频1");
+        }
         assertThat(jdbc.queryForObject("select count(*) from ai_video_task_reference where task_id=?", Integer.class, taskId)).isZero();
         assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenantId)).isEqualTo(1);
         pollVideoTask(token, tenantId, projectId, taskId).andExpect(jsonPath("$.data.status", is("GENERATING")));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void rejectsImageLimitBeforeEstimateAndSubmissionWithoutReservingPoints(boolean formal) throws Exception {
+        String token = registerUser("13800016996", "Reference Limit Owner");
+        Long tenantId = createTenant(token, "Reference Limit Team");
+        Long ownerId = userIdByMobile("13800016996");
+        Long projectId = createProject(token, tenantId, ownerId, "Reference Limit", "REFERENCE_LIMIT");
+        Long modelId = enableSeedanceMini();
+        Long storyboardId = createStoryboard(tenantId, projectId, ownerId);
+        long variantId = seedStoryboardImageReference(tenantId, projectId, storyboardId, ownerId);
+        if (formal) {
+            jdbc.update("""
+                insert into storyboard_asset_reference
+                  (tenant_id,project_id,storyboard_id,asset_type,asset_id,variant_id,
+                   reference_role,sort_order,resolution_status,source_type,source_name,
+                   created_by,created_at,updated_at)
+                values (?,?,?,'CHARACTER',1,?,'VISIBLE',0,'RESOLVED','MANUAL','林晚',?,now(),now())
+                """, tenantId, projectId, storyboardId, variantId, ownerId);
+        }
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var config = mapper.readTree(jdbc.queryForObject("select config_json from ai_model where id=?", String.class, modelId));
+        ((com.fasterxml.jackson.databind.node.ObjectNode) config.path("videoGeneration").path("image")).put("maxCount", 0);
+        jdbc.update("update ai_model set config_json=? where id=?", mapper.writeValueAsString(config), modelId);
+        grantTeamPoints(tenantId, 5);
+        String data = """
+            {"storyboardId":%d,"modelId":%d,"prompt":"Reference limit","durationSeconds":5,
+             "aspectRatio":"9:16","resolution":"720p"}
+            """.formatted(storyboardId, modelId);
+        String operation = "/api/projects/" + projectId + "/ai-video-tasks";
+        for (String url : java.util.List.of("/api/tenants/" + tenantId + "/points/estimate", operation)) {
+            mockMvc.perform(post(url).with(com.antshorttv.support.SessionTestSupport.authenticated(token))
+                    .header("X-Tenant-Id", tenantId).contentType(MediaType.APPLICATION_JSON)
+                    .content(url.equals(operation) ? data : "{\"operations\":[{\"url\":\"" + operation + "\",\"data\":" + data + "}]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errorMessage", org.hamcrest.Matchers.containsString("林晚")))
+                .andExpect(jsonPath("$.errorMessage", org.hamcrest.Matchers.containsString("限制")));
+        }
+        assertThat(jdbc.queryForObject("select count(*) from ai_video_task where tenant_id=?", Integer.class, tenantId)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenantId)).isZero();
     }
 
     @Test
@@ -423,6 +955,150 @@ class AiVideoTaskControllerTest extends com.antshorttv.support.RegistrationTestS
             .andExpect(jsonPath("$.errorCode", is("VALIDATION_ERROR")));
         assertThat(jdbc.queryForObject("select count(*) from ai_video_task", Integer.class)).isEqualTo(taskCount);
         assertThat(jdbc.queryForObject("select count(*) from ai_execution_task", Integer.class)).isEqualTo(executionCount);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void estimatesAndFreezesCapturedFrameExplicitVoiceAndDecimalToolsTogether(boolean standaloneVoice) throws Exception {
+        var received = new java.util.concurrent.atomic.AtomicReference<String>();
+        var submissions = new java.util.concurrent.atomic.AtomicInteger();
+        var queries = new java.util.concurrent.atomic.AtomicInteger();
+        var failQuery = new java.util.concurrent.atomic.AtomicBoolean();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v3/contents/generations/tasks", exchange -> {
+            if ("POST".equals(exchange.getRequestMethod())) {
+                received.set(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                submissions.incrementAndGet();
+                writeJson(exchange, 200, "{\"id\":\"combined-local-task\"}");
+            } else if (failQuery.get()) {
+                writeJson(exchange, 200, "{\"id\":\"combined-local-task\",\"status\":\"failed\",\"error\":{\"code\":\"GenerationFailed\",\"message\":\"Generation failed\"}}");
+            } else if (queries.incrementAndGet() == 1) {
+                writeJson(exchange, 503, "{\"error\":{\"code\":\"ServiceUnavailable\",\"message\":\"temporary\"}}");
+            } else writeJson(exchange, 200, "{\"id\":\"combined-local-task\",\"status\":\"running\"}");
+        });
+        server.start();
+        try {
+        when(cos.generatePresignedUrl(any(com.qcloud.cos.model.GeneratePresignedUrlRequest.class), any(Boolean.class)))
+            .thenAnswer(call -> new java.net.URL("https://cos.example/" +
+                call.getArgument(0, com.qcloud.cos.model.GeneratePresignedUrlRequest.class).getKey() + "?signature=offline"));
+        String token = registerUser("13800016041", "Combined Owner");
+        Long tenant = createTenant(token, "Combined reference team");
+        Long owner = userIdByMobile("13800016041");
+        Long project = createProject(token, tenant, owner, "Combined project", "COMBINED_REFERENCES");
+        Long model = enableSeedanceMini("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v3");
+        Long board = createStoryboard(tenant, project, owner);
+        Long source = createStoryboardWithShot(tenant, project, owner, 2);
+        jdbc.update("update storyboard set episode_no=2 where id=?", source);
+        jdbc.update("""
+            insert into character_asset(id,tenant_id,project_id,name,role_type,status,created_by,created_at,updated_at)
+            values (96991,?,?,'Speaker','SUPPORTING','CONFIRMED',?,now(),now())
+            """, tenant, project, owner);
+        String audioPath = "materials/0/system_audio/202612/" + "a".repeat(64) + "/v1/original.wav";
+        jdbc.update("""
+            insert into system_audio_asset(id,name,source_path,content_sha256,storage_path,mime_type,
+              file_size,duration_seconds,status,created_at,updated_at)
+            values (96992,'Combined voice','test',?,?,'audio/wav',100,2,'ACTIVE',now(),now())
+            """, "a".repeat(64), audioPath);
+        jdbc.update("""
+            insert into ai_image_result(id,tenant_id,project_id,target_type,target_id,image_url,storage_path,
+              mime_type,width,height,file_size,is_selected,status,created_at,updated_at)
+            values (96993,?,?,'VIDEO_FRAME',?,'https://cdn.example/captured.png',?,
+              'image/png',720,1280,1000,false,'ACTIVE',now(),now())
+            """, tenant, project, source, "materials/" + tenant + "/" + project + "/captured.png");
+        jdbc.update("""
+            insert into video_frame_capture(image_result_id,tenant_id,project_id,source_video_result_id,
+              storyboard_id,frame_time_seconds,session_token,created_by,created_at)
+            values (96993,?,?,96994,?,2.5,'combined-frame',?,now())
+            """, tenant, project, source, owner);
+        jdbc.update("update storyboard set first_frame_url=null,prompt_document_json=? where id=?", """
+            {"version":3,"nodes":[
+              {"type":"mention","mediaType":"IMAGE","sourceType":"VIDEO_FRAME","sourceId":96993,"displayName":"Captured frame"},
+              {"type":"duration","shotId":"combined-shot","seconds":2.5},
+              {"type":"dialogue","shotId":"combined-shot","kind":"DIALOGUE","text":"Keep this exact line.",
+               "speakerId":96991,"speakerName":"Speaker","voiceMode":"EXPLICIT",
+               "voice":{"sourceProjectId":%d,"resourceType":"SYSTEM_AUDIO_ASSET","resourceId":96992,"name":"Combined voice"}}
+            ]}
+            """.formatted(project), board);
+        if (standaloneVoice) {
+            var document = new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+                jdbc.queryForObject("select prompt_document_json from storyboard where id=?", String.class, board));
+            var nodes = (com.fasterxml.jackson.databind.node.ArrayNode) document.path("nodes");
+            var dialogue = (com.fasterxml.jackson.databind.node.ObjectNode) nodes.get(2);
+            var voice = dialogue.deepCopy().put("type", "voice");
+            voice.remove(java.util.List.of("shotId", "kind", "text"));
+            nodes.add(voice);
+            dialogue.put("voiceMode", "INHERIT").remove("voice");
+            jdbc.update("update storyboard set prompt_document_json=? where id=?", document.toString(), board);
+        }
+        grantTeamPoints(tenant, 10);
+        String data = """
+            {"storyboardId":%d,"modelId":%d,"prompt":"Combined reference scene","durationSeconds":5,"aspectRatio":"9:16","resolution":"720p","generateAudio":true}
+            """.formatted(board, model);
+        mockMvc.perform(post("/api/tenants/%d/points/estimate".formatted(tenant))
+                .with(com.antshorttv.support.SessionTestSupport.authenticated(token)).header("X-Tenant-Id", tenant)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"operations\":[{\"url\":\"/api/projects/" + project + "/ai-video-tasks\",\"data\":" + data + "}]}"))
+            .andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenant)).isZero();
+        MvcResult created = mockMvc.perform(post("/api/projects/%d/ai-video-tasks".formatted(project))
+                .with(com.antshorttv.support.SessionTestSupport.authenticated(token)).header("X-Tenant-Id", tenant)
+                .contentType(MediaType.APPLICATION_JSON).content(data)).andExpect(status().isOk()).andReturn();
+        Long task = readLong(created, "$.data.id");
+        String snapshot = jdbc.queryForObject("select request_snapshot_json from ai_video_task where id=?", String.class, task);
+        assertThat(snapshot).contains("combined-shot", "2.5", "Keep this exact line.", "EXPLICIT", "SYSTEM_AUDIO_ASSET", "VIDEO_FRAME");
+        assertThat(jdbc.queryForObject("select compiled_prompt from ai_video_task where id=?", String.class, task))
+            .contains("图片1", "音频1", "2.5", "Keep this exact line.");
+        assertThat(jdbc.queryForList("select source_type from ai_video_task_reference where task_id=?", String.class, task))
+            .containsExactlyInAnyOrder("VIDEO_FRAME", "SYSTEM_AUDIO_ASSET");
+        assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenant)).isEqualTo(1);
+        String originalDocument = jdbc.queryForObject("select prompt_document_json from storyboard where id=?", String.class, board);
+        jdbc.update("update storyboard set prompt_document_json=null where id=?", board);
+        assertThat(jdbc.queryForObject("select request_snapshot_json from ai_video_task where id=?", String.class, task)).isEqualTo(snapshot);
+        pollVideoTask(token, tenant, project, task).andExpect(jsonPath("$.data.status", is("GENERATING")));
+        assertThat(submissions.get()).isEqualTo(1);
+        var request = new com.fasterxml.jackson.databind.ObjectMapper().readTree(received.get());
+        var content = request.path("content");
+        assertThat(content.size()).isEqualTo(3);
+        assertThat(content.get(0).path("text").asText()).contains("图片1", "音频1", "2.5", "Keep this exact line.");
+        assertThat(content.get(1).path("role").asText()).isEqualTo("reference_image");
+        assertThat(java.net.URI.create(content.get(1).path("image_url").path("url").asText()).getPath()).endsWith("/captured.png");
+        assertThat(content.get(2).path("role").asText()).isEqualTo("reference_audio");
+        assertThat(java.net.URI.create(content.get(2).path("audio_url").path("url").asText()).getPath()).isEqualTo("/" + audioPath);
+        jdbc.update("update ai_video_task set next_poll_at=now() where id=?", task);
+        pollVideoTask(token, tenant, project, task).andExpect(jsonPath("$.data.status", is("GENERATING")));
+        jdbc.update("update ai_video_task set next_poll_at=now() where id=?", task);
+        pollVideoTask(token, tenant, project, task).andExpect(jsonPath("$.data.status", is("GENERATING")));
+        assertThat(queries.get()).isEqualTo(2);
+        assertThat(submissions.get()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenant)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select request_snapshot_json from ai_video_task where id=?", String.class, task)).isEqualTo(snapshot);
+        failQuery.set(true);
+        jdbc.update("update ai_video_task set next_poll_at=now() where id=?", task);
+        pollVideoTask(token, tenant, project, task).andExpect(jsonPath("$.data.status", is("FAILED")));
+        jdbc.update("update storyboard set prompt_document_json=? where id=?",
+            originalDocument.replace("2.5", "3.5").replace("Keep this exact line.", "Use the revised line."), board);
+        Long regenerated = null;
+        for (int click = 0; click < 2; click++) {
+            MvcResult result = mockMvc.perform(post("/api/projects/%d/ai-video-tasks/%d/regenerate".formatted(project, task))
+                    .with(com.antshorttv.support.SessionTestSupport.authenticated(token)).header("X-Tenant-Id", tenant))
+                .andExpect(status().isOk()).andReturn();
+            Long id = readLong(result, "$.data.id");
+            assertThat(id).isNotEqualTo(task);
+            if (regenerated != null) assertThat(id).isEqualTo(regenerated);
+            regenerated = id;
+        }
+        assertThat(jdbc.queryForObject("select request_snapshot_json from ai_video_task where id=?", String.class, task)).isEqualTo(snapshot);
+        assertThat(jdbc.queryForObject("select request_snapshot_json from ai_video_task where id=?", String.class, regenerated))
+            .contains("3.5", "Use the revised line.", "VIDEO_FRAME", "SYSTEM_AUDIO_ASSET")
+            .doesNotContain("Keep this exact line.");
+        assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenant)).isEqualTo(2);
+        failQuery.set(false);
+        pollVideoTask(token, tenant, project, regenerated).andExpect(jsonPath("$.data.status", is("GENERATING")));
+        assertThat(submissions.get()).isEqualTo(2);
+        assertThat(new com.fasterxml.jackson.databind.ObjectMapper().readTree(received.get()).path("content").get(0).path("text").asText())
+            .contains("3.5", "Use the revised line.", "图片1", "音频1").doesNotContain("Keep this exact line.");
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test
@@ -1576,7 +2252,16 @@ class AiVideoTaskControllerTest extends com.antshorttv.support.RegistrationTestS
             Long project=createProject(token,tenant,owner,"自动素材恢复项目","AVATAR_RECOVERY");
             Long model=enableSeedanceMini("http://127.0.0.1:%d/api/v3".formatted(server.getAddress().getPort()));
             Long storyboard=createStoryboard(tenant,project,owner);
-            seedStoryboardImageReference(tenant,project,storyboard,owner);grantTeamPoints(tenant,20);
+            long recoveryVariant = seedStoryboardImageReference(tenant,project,storyboard,owner);grantTeamPoints(tenant,20);
+            jdbc.update("update storyboard set prompt_document_json=? where id=?", """
+                {"version":3,"nodes":[
+                  {"type":"text","text":"Frozen recovery action"},
+                  {"type":"mention","mediaType":"IMAGE","sourceType":"ASSET_VISUAL_VARIANT",
+                   "sourceId":%d,"assetType":"CHARACTER","assetId":1,"variantId":%d,"displayName":"林晚"},
+                  {"type":"duration","shotId":"recovery-shot","seconds":2.5},
+                  {"type":"dialogue","shotId":"recovery-shot","kind":"NARRATION","text":"Frozen recovery narration"}
+                ]}
+                """.formatted(recoveryVariant, recoveryVariant), storyboard);
             when(avatarAssets.configured()).thenReturn(true);
             when(avatarAssets.prepareImage(org.mockito.ArgumentMatchers.anyLong(),org.mockito.ArgumentMatchers.anyLong(),org.mockito.ArgumentMatchers.anyLong(),any(),any(),any(),any()))
                 .thenReturn(new com.antshorttv.avatar.ArkAssetPool.PreparedAsset(null,"asset-recovered","Processing"))
@@ -1587,6 +2272,10 @@ class AiVideoTaskControllerTest extends com.antshorttv.support.RegistrationTestS
                 .andExpect(status().isOk()).andReturn();
             Long source=readLong(created,"$.data.id");
             String frozen=jdbc.queryForObject("select request_snapshot_json from ai_video_task where id=?",String.class,source);
+            assertThat(frozen).contains("recovery-shot", "Frozen recovery narration", "2.5");
+            jdbc.update("update storyboard set prompt_document_json=? where id=?", """
+                {"version":3,"nodes":[{"type":"text","text":"Changed after submission"}]}
+                """, storyboard);
             pollVideoTask(token,tenant,project,source).andExpect(jsonPath("$.data.status",is("GENERATING"))).andExpect(jsonPath("$.data.executionPhase",is("AVATAR_PREPARING")));
             long recovery=jdbc.queryForObject("select id from seedance_avatar_recovery where source_task_id=?",Long.class,source);
             mockMvc.perform(get("/api/projects/%d/ai-video-tasks/%d/avatar-recovery".formatted(project,source))
@@ -1602,6 +2291,8 @@ class AiVideoTaskControllerTest extends com.antshorttv.support.RegistrationTestS
             String prepared=jdbc.queryForObject("select request_snapshot_json from ai_video_task where id=?",String.class,child);
             assertThat(prepared).contains("asset-recovered").doesNotContain("replaced-after-failure");
             assertThat(json.readTree(prepared).path("compiledPrompt")).isEqualTo(json.readTree(frozen).path("compiledPrompt"));
+            assertThat(prepared).contains("recovery-shot", "Frozen recovery narration", "2.5")
+                .doesNotContain("Changed after submission");
             avatarRecovery.process(recovery);
             assertThat(jdbc.queryForObject("select count(*) from ai_video_task where avatar_recovery_source_task_id=?",Long.class,source)).isEqualTo(1);
             assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where execution_id in (select execution_id from ai_video_task where id in (?,?))",Long.class,source,child)).isEqualTo(2);

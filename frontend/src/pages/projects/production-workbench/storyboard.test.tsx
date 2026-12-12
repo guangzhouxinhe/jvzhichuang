@@ -1,5 +1,6 @@
 import { recordedPointEstimates } from '@root/tests/mockPointEstimate';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ProductionWorkbench, { preserveReferenceClientKeys } from './storyboard';
 import {
@@ -17,6 +18,8 @@ vi.mock('./storyboard-references', async (original) => {
 });
 
 const mocks = vi.hoisted(() => ({
+  previewContinuation: vi.fn(),
+  startContinuation: vi.fn(),
   querySubtitleEraseTasks: vi.fn(),
   createSubtitleEraseTask: vi.fn(),
   retrySubtitleEraseTask: vi.fn(),
@@ -28,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   queryProjectMetadata: vi.fn(),
   queryStoryboardEditorPage: vi.fn(),
   queryStoryboardEpisodeDetails: vi.fn(),
+  queryStoryboardGenerationResult: vi.fn(),
   queryProject: vi.fn(),
   queryProjectAiModels: vi.fn(),
   queryProjectAiConfig: vi.fn(),
@@ -60,6 +64,7 @@ const mocks = vi.hoisted(() => ({
   createAssetImageBatch: vi.fn(),
   updateVisualVariant: vi.fn(),
   createStoryboard: vi.fn(),
+  insertStoryboard: vi.fn(),
   updateStoryboard: vi.fn(),
   deleteStoryboard: vi.fn(),
   breakdownStoryboards: vi.fn(),
@@ -70,11 +75,24 @@ const mocks = vi.hoisted(() => ({
   pollVideoTask: vi.fn(),
   successMessage: vi.fn(),
   errorMessage: vi.fn(),
+  warningMessage: vi.fn(),
   cancelExecution: vi.fn(),
   retryExecution: vi.fn(),
 }));
 
+vi.mock('./video-continuation-run-service', () => ({ videoContinuationRunApi: () => ({
+  latest: async () => ({ data: null }),
+  availability: async () => ({ data: { available: true, canStart: true } }),
+  preview: mocks.previewContinuation, start: mocks.startContinuation,
+}) }));
+
 vi.mock('@umijs/max', () => ({
+  useModel: () => ({ initialState: { currentUser: { userid: '1' }, currentTenantId: 1 } }),
+  request: vi.fn(async (url: string) => {
+    if (url.endsWith('/video-continuation')) return { data: { enabled: false, sourceResultId: null, keepAudio: false, available: false } };
+    if (url.endsWith('/video-continuation/sources')) return { data: [] };
+    throw new Error(`Unexpected request: ${url}`);
+  }),
   history: {
     push: vi.fn(),
   },
@@ -149,6 +167,7 @@ vi.mock('./service', () => ({
   queryStoryboardWorkspace: mocks.queryStoryboardWorkspace,
   queryStoryboardEditorPage: mocks.queryStoryboardEditorPage,
   queryStoryboardEpisodeDetails: mocks.queryStoryboardEpisodeDetails,
+  queryStoryboardGenerationResult: mocks.queryStoryboardGenerationResult,
   queryStoryboardMedia: mocks.queryStoryboardMedia,
   queryAiImageTasks: mocks.queryAiImageTasks,
   queryAiImageTask: mocks.queryAiImageTask,
@@ -170,6 +189,7 @@ vi.mock('./service', () => ({
   createAssetImageBatch: mocks.createAssetImageBatch,
   updateVisualVariant: mocks.updateVisualVariant,
   createStoryboard: mocks.createStoryboard,
+  insertStoryboard: mocks.insertStoryboard,
   updateStoryboard: mocks.updateStoryboard,
   deleteStoryboard: mocks.deleteStoryboard,
   breakdownStoryboards: mocks.breakdownStoryboards,
@@ -187,6 +207,8 @@ vi.mock('./ShotProductionWorkspace', () => ({
 }));
 
 vi.mock('@ant-design/icons', () => ({
+  PauseOutlined: () => <span aria-hidden>pause</span>,
+  CalculatorOutlined: () => <span aria-hidden>calculator</span>,
   AppstoreOutlined: () => <span>appstore</span>,
   ArrowDownOutlined: () => <span>down</span>,
   ArrowUpOutlined: () => <span>up</span>,
@@ -217,14 +239,19 @@ vi.mock('@ant-design/icons', () => ({
   SplitCellsOutlined: () => <span>split</span>,
   PlayCircleOutlined: () => <span>play</span>,
   ThunderboltOutlined: () => <span>thunderbolt</span>,
+  CommentOutlined: () => <span>comment</span>,
+  LinkOutlined: () => <span>link</span>,
+  DisconnectOutlined: () => <span>disconnect</span>,
   UploadOutlined: () => <span>upload</span>,
   VideoCameraOutlined: () => <span>video</span>,
 }));
 
-vi.mock('antd', () => ({
+vi.mock('antd', async (original) => ({
+  Dropdown: (await original<typeof import('antd')>()).Dropdown,
+  Segmented: (await original<typeof import('antd')>()).Segmented,
   App: {
     useApp: () => ({
-      message: { error: mocks.errorMessage, success: mocks.successMessage, warning: vi.fn() },
+      message: { error: mocks.errorMessage, success: mocks.successMessage, warning: mocks.warningMessage },
       modal: { confirm: mocks.confirmMissingImages },
     }),
   },
@@ -308,7 +335,7 @@ vi.mock('antd', () => ({
   Popover: ({ children, content }: any) => (
     <div>
       {children}
-      {content}
+      {createPortal(content, document.body)}
     </div>
   ),
   Pagination: ({ current, onChange }: any) => (
@@ -871,6 +898,7 @@ describe('ProductionWorkbench script page', () => {
   });
 
   beforeEach(() => {
+    localStorage.clear();
   mocks.querySubtitleEraseTasks.mockResolvedValue([]);
     mocks.confirmPointEstimates.mockResolvedValue({ estimatedPoints: 10 });
     mocks.locationSearch = '';
@@ -887,6 +915,10 @@ describe('ProductionWorkbench script page', () => {
       disconnect() {}
     });
     vi.clearAllMocks();
+    mocks.confirmMissingImages.mockReset();
+    mocks.confirmMissingImages.mockImplementation((options: any) => {
+      if (String(options.title).startsWith('重新解析第')) options.onOk();
+    });
     mocks.pollVideoTask.mockImplementation(async (id) => ({ id, status: 'SUCCEEDED' }));
     localStorage.setItem('currentTenantId', '1');
     mocks.queryAiImageResults.mockResolvedValue({
@@ -906,6 +938,7 @@ describe('ProductionWorkbench script page', () => {
         return task;
       },
     );
+    mocks.queryStoryboardGenerationResult.mockResolvedValue({ data: null });
     mocks.cancelAiVideoTask.mockResolvedValue({
       data: { id: 9003, status: 'CANCELED' },
     });
@@ -1128,6 +1161,44 @@ describe('ProductionWorkbench script page', () => {
     await waitFor(() => expect((screen.getByLabelText('分镜1剧本原文') as HTMLTextAreaElement).value).toContain('新生成的分镜正文'));
   });
 
+  it('does not reparse until scope confirmation and submits only the confirmed episode', async () => {
+    mocks.confirmMissingImages.mockImplementationOnce(() => undefined);
+    render(<ProductionWorkbench />);
+    await screen.findByText('分镜1');
+    fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
+    expect(mocks.breakdownStoryboards).not.toHaveBeenCalled();
+    const confirmation = mocks.confirmMissingImages.mock.calls[0]?.[0];
+    expect(confirmation).toBeDefined();
+    await act(async () => confirmation.onOk());
+    expect(confirmation.content).toContain('覆盖已保存的人工修改');
+    expect(confirmation.okButtonProps).toEqual({ danger: true });
+    await waitFor(() => expect(mocks.breakdownStoryboards).toHaveBeenCalledWith(1, { episodeId: 1001, overwritePrompts: true }));
+  });
+
+  it('cancels episode reparse without submitting a generation task', async () => {
+    mocks.confirmMissingImages.mockImplementationOnce(() => undefined);
+    render(<ProductionWorkbench />);
+    await screen.findByText('分镜1');
+    fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
+    const confirmation = mocks.confirmMissingImages.mock.calls[0]?.[0];
+    expect(confirmation).toBeDefined();
+    await act(async () => confirmation.onCancel());
+    expect(mocks.breakdownStoryboards).not.toHaveBeenCalled();
+  });
+
+  it('does not submit a stale reparse confirmation after changing project', async () => {
+    mocks.confirmMissingImages.mockImplementationOnce(() => undefined);
+    const { rerender } = render(<ProductionWorkbench />);
+    await screen.findByText('分镜1');
+    fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
+    const confirmation = mocks.confirmMissingImages.mock.calls[0]?.[0];
+    expect(confirmation).toBeDefined();
+    mocks.projectId = '2';
+    rerender(<ProductionWorkbench />);
+    await act(async () => confirmation.onOk());
+    expect(mocks.breakdownStoryboards).not.toHaveBeenCalled();
+  });
+
   it('replaces saved prompt drafts with newly generated content', async () => {
     render(<ProductionWorkbench />);
     const editor = await screen.findByLabelText('分镜1视频提示词');
@@ -1181,7 +1252,7 @@ describe('ProductionWorkbench script page', () => {
     await waitFor(() => expect(mocks.queryStoryboardEditorPage).toHaveBeenCalledWith(1, {
       episodeNo: 2, current: 4, pageSize: 20, storyboardId: 201,
     }));
-    expect(screen.getByText('第 2 / 4 页，共 61 个镜头')).toBeInTheDocument();
+    expect(await screen.findByText('第 2 / 4 页，共 61 个镜头')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '下一页' }));
     await waitFor(() => expect(mocks.queryStoryboardEditorPage).toHaveBeenLastCalledWith(1, {
       episodeNo: 2, current: 3, pageSize: 20,
@@ -1357,6 +1428,7 @@ describe('ProductionWorkbench script page', () => {
     await waitFor(() => expect(editor.querySelector('[data-source-id="33"]')).not.toBeNull());
     expect(mocks.queryAssetVisualWorkspace).not.toHaveBeenCalled();
     expect(editor.querySelector('[data-unbound-reference="手机"]')).not.toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { name: '添加提示词引用' })[0]);
     expect(screen.getAllByRole('button', { name: '引用素材 停车场 / 停车场主形象' }).length).toBeGreaterThan(0);
   });
 
@@ -1388,6 +1460,7 @@ describe('ProductionWorkbench script page', () => {
     } }));
     render(<ProductionWorkbench />);
 
+    fireEvent.click((await screen.findAllByRole('button', { name: '添加提示词引用' }))[0]);
     await screen.findAllByRole('button', { name: '引用素材 王大山 / 默认形态' });
     expect(mocks.queryAssetVisualWorkspace).not.toHaveBeenCalled();
     const picker = screen.getAllByLabelText('分镜1参考图项目资产')[0];
@@ -1404,7 +1477,12 @@ describe('ProductionWorkbench script page', () => {
     const ready = choices.find((button) => !button.hasAttribute('disabled'));
     if (!ready) throw new Error('Expected a usable reference image');
     await waitFor(() => expect(within(ready).getByRole('img')).toHaveAttribute('src', '/thumb-121.png'));
-    fireEvent.click(ready);
+    fireEvent.click(screen.getAllByRole('button', { name: '加载更多形态' })[0]);
+    await waitFor(() => expect(mocks.queryAssetVisualWorkspace).toHaveBeenCalledWith(
+      1, 'CHARACTER', 12, { current: 2, pageSize: 20, selectedVariantId: undefined },
+    ));
+    fireEvent.click((await screen.findAllByRole('button', { name: '引用素材 黑猫 / 默认形态' }))
+      .find(button => !button.hasAttribute('disabled')) as HTMLElement);
     await waitFor(() => expect(mocks.updateStoryboard).toHaveBeenCalledWith(
       1, 301, expect.objectContaining({ promptDocument: expect.objectContaining({ nodes: expect.arrayContaining([
         expect.objectContaining({ type: 'mention', mediaType: 'IMAGE', sourceType: 'ASSET_VISUAL_VARIANT',
@@ -1426,10 +1504,6 @@ describe('ProductionWorkbench script page', () => {
     fireEvent.error(chip?.querySelector('img') as HTMLImageElement);
     expect(chip?.querySelector('img')).toBeNull();
     expect(chip).toHaveTextContent('黑猫 / 默认形态');
-    fireEvent.click(screen.getAllByRole('button', { name: '加载更多形态' })[0]);
-    await waitFor(() => expect(mocks.queryAssetVisualWorkspace).toHaveBeenCalledWith(
-      1, 'CHARACTER', 12, { current: 2, pageSize: 20, selectedVariantId: undefined },
-    ));
   });
 
   it('restores saved prompt image chips without rebuilding the editing text when metadata arrives', async () => {
@@ -1474,6 +1548,66 @@ describe('ProductionWorkbench script page', () => {
     ));
   });
 
+  it.each([false, true])('keeps explicit v3 prop references when the formal prop is scene-included (%s)', async (formal) => {
+    setupWorkspaceResponse({
+      props: [{ id: 31, name: 'Phone' }],
+      storyboards: [{ id: 301, shotNo: 1, episodeNo: 1, visualDescription: 'Phone scene', durationSeconds: 5,
+        videoPrompt: 'Saved phone', promptDocument: { version: 3, nodes: [
+          { type: 'mention', mediaType: 'IMAGE', sourceType: 'ASSET_VISUAL_VARIANT', sourceId: 39, variantId: 39,
+            assetId: 31, assetType: 'PROP', displayName: 'Saved phone', ...(formal ? { bindingSource: 'FORMAL' } : {}) },
+        ] },
+        assetReferences: [{ assetType: 'PROP', assetId: 31, variantId: 39, sourceName: 'Phone', assetName: 'Phone',
+          referenceRole: 'VISIBLE', sortOrder: 0, resolutionStatus: 'SCENE_INCLUDED', sourceType: 'MANUAL', lockedByUser: true }],
+      }],
+    });
+    render(<ProductionWorkbench />);
+    const editor = await screen.findByRole('textbox', { name: '分镜1视频提示词' });
+    expect(editor.querySelector('[data-source-id="39"]') !== null).toBe(!formal);
+    fireEvent.input(editor);
+    await blurAndSavePrompt(editor);
+    await waitFor(() => expect(mocks.updateStoryboard).toHaveBeenCalledWith(1, 301, expect.objectContaining({
+      promptDocument: { version: 3, nodes: formal ? [{ type: 'text', text: 'Saved phone' }] : [
+        { type: 'mention', mediaType: 'IMAGE', sourceType: 'ASSET_VISUAL_VARIANT', sourceId: 39, variantId: 39,
+          assetId: 31, assetType: 'PROP', displayName: 'Saved phone' },
+      ] },
+    })));
+  });
+
+  it('removes only the formal prompt tag when the asset binding is removed', async () => {
+    setupWorkspaceResponse({
+      props: [{ id: 31, name: 'Phone' }],
+      storyboards: [{ id: 301, shotNo: 1, episodeNo: 1, visualDescription: 'Phone scene', durationSeconds: 5,
+        videoPrompt: 'Formal phone and saved phone', promptDocument: { version: 3, nodes: [
+          { type: 'mention', mediaType: 'IMAGE', sourceType: 'ASSET_VISUAL_VARIANT', sourceId: 39, variantId: 39,
+            assetId: 31, assetType: 'PROP', displayName: 'Formal phone', bindingSource: 'FORMAL' },
+          { type: 'text', text: ' and ' },
+          { type: 'mention', mediaType: 'IMAGE', sourceType: 'ASSET_VISUAL_VARIANT', sourceId: 39, variantId: 39,
+            assetId: 31, assetType: 'PROP', displayName: 'Saved phone' },
+        ] },
+        assetReferences: [{ assetType: 'PROP', assetId: 31, variantId: 39, sourceName: 'Phone', assetName: 'Phone',
+          referenceRole: 'VISIBLE', sortOrder: 0, resolutionStatus: 'RESOLVED', sourceType: 'MANUAL', lockedByUser: true }],
+      }],
+    });
+    render(<ProductionWorkbench />);
+    const editor = await screen.findByRole('textbox', { name: '分镜1视频提示词' });
+    expect(editor.querySelector('[data-binding-source="FORMAL"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '分镜1道具1引用操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '移除分镜1道具1' }));
+    await waitFor(() => expect(mocks.replaceStoryboardAssetReferences).toHaveBeenLastCalledWith(1, 301, []));
+    await waitFor(() => expect(editor.querySelector('[data-binding-source="FORMAL"]')).toBeNull());
+    expect(editor.querySelector('[data-source-id="39"]')).toHaveTextContent('Saved phone');
+    expect(editor).toHaveTextContent('Formal phone and Saved phone');
+    fireEvent.input(editor);
+    await blurAndSavePrompt(editor);
+    await waitFor(() => expect(mocks.updateStoryboard).toHaveBeenCalledWith(1, 301, expect.objectContaining({
+      promptDocument: { version: 3, nodes: [
+        { type: 'text', text: 'Formal phone and ' },
+        { type: 'mention', mediaType: 'IMAGE', sourceType: 'ASSET_VISUAL_VARIANT', sourceId: 39, variantId: 39,
+          assetId: 31, assetType: 'PROP', displayName: 'Saved phone' },
+      ] },
+    })));
+  });
+
   it.each(['@', '＠'])('opens the inline reference picker for %s and replaces it at the caret', async (trigger) => {
     setupWorkspaceResponse({
       scenes: [{ id: 21, name: '厨房', visual: { variantCount: 1, variants: [
@@ -1486,7 +1620,6 @@ describe('ProductionWorkbench script page', () => {
     });
     render(<ProductionWorkbench />);
     const editor = await screen.findByRole('textbox', { name: '分镜1视频提示词' });
-    await screen.findAllByRole('button', { name: '引用素材 厨房 / 夜景' });
     editor.focus();
     if (trigger === '＠') fireEvent.compositionStart(editor);
     editor.textContent = `前文${trigger}后文`;
@@ -3165,13 +3298,14 @@ describe('ProductionWorkbench script page', () => {
 
   it('submits only the selected active episode and refreshes after completion', async () => {
     render(<ProductionWorkbench />);
-    await waitFor(() => expect(screen.getByRole('button', { name: /重生本集分镜提示词/ })).not.toBeDisabled());
+    await screen.findByRole('textbox', { name: '分镜1视频提示词' });
 
     fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
 
     await waitFor(() => {
       expect(mocks.breakdownStoryboards).toHaveBeenCalledWith(1, {
         episodeId: 1001,
+        overwritePrompts: true,
       });
       expect(mocks.pollExecution).toHaveBeenCalledWith(
         1,
@@ -3182,6 +3316,48 @@ describe('ProductionWorkbench script page', () => {
       );
       expect(mocks.queryStoryboardEditorPage.mock.calls.length).toBeGreaterThanOrEqual(2);
     });
+  });
+
+  it('does not submit reparse before episode data is available', async () => {
+    const page = await mocks.queryStoryboardEditorPage();
+    let resolvePage!: (value: typeof page) => void;
+    mocks.queryStoryboardEditorPage.mockReturnValueOnce(new Promise((resolve) => { resolvePage = resolve; }));
+    render(<ProductionWorkbench />);
+    await waitFor(() => expect(screen.getByRole('button', { name: /重生本集分镜提示词/ })).not.toBeDisabled());
+
+    fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
+    expect(mocks.warningMessage).toHaveBeenCalledWith('当前集不是可生成分镜的有效剧集');
+    expect(mocks.breakdownStoryboards).not.toHaveBeenCalled();
+    expect(mocks.confirmMissingImages).not.toHaveBeenCalled();
+
+    await act(async () => resolvePage(page));
+    await screen.findByRole('textbox', { name: '分镜1视频提示词' });
+    fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
+    await waitFor(() => expect(mocks.breakdownStoryboards).toHaveBeenCalledWith(1, { episodeId: 1001, overwritePrompts: true }));
+    await waitFor(() => expect(mocks.successMessage).toHaveBeenCalledWith('第1集分镜已生成'));
+  });
+
+  it.each([0, 2])('reports the saved manual storyboard count after reparse (%s)', async (preserved) => {
+    mocks.queryStoryboardGenerationResult.mockResolvedValue({ data: {
+      episodeId: 1001, storyboardCount: 4, preservedStoryboardCount: preserved,
+    } });
+    render(<ProductionWorkbench />);
+    await screen.findByRole('textbox', { name: '分镜1视频提示词' });
+    fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
+    await waitFor(() => expect(mocks.successMessage).toHaveBeenCalledWith(preserved > 0
+      ? `第1集分镜已生成，保留 ${preserved} 个人工修改分镜` : '第1集全部分镜提示词已重新生成'));
+    expect(mocks.queryStoryboardGenerationResult).toHaveBeenCalledWith(1, 7100, expect.any(AbortSignal));
+  });
+
+  it.each(['unavailable', 'other-episode', 'unsuccessful'])('keeps generation success without guessing a preservation count when the summary is %s', async (scenario) => {
+    if (scenario === 'unavailable') mocks.queryStoryboardGenerationResult.mockRejectedValue(new Error('offline'));
+    else if (scenario === 'unsuccessful') mocks.queryStoryboardGenerationResult.mockResolvedValue({ success: false, data: { episodeId: 1001, storyboardCount: 4, preservedStoryboardCount: 2 } });
+    else mocks.queryStoryboardGenerationResult.mockResolvedValue({ data: { episodeId: 1002, storyboardCount: 4, preservedStoryboardCount: 2 } });
+    render(<ProductionWorkbench />);
+    await screen.findByRole('textbox', { name: '分镜1视频提示词' });
+    fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
+    await waitFor(() => expect(mocks.successMessage).toHaveBeenCalledWith('第1集分镜已生成'));
+    expect(mocks.errorMessage).not.toHaveBeenCalled();
   });
 
   describe('generation refresh scope', () => {
@@ -3217,6 +3393,22 @@ describe('ProductionWorkbench script page', () => {
       await waitFor(() => expect(mocks.pollExecution).toHaveBeenCalled());
       return { task, view };
     };
+
+    it('ignores a preservation result arriving after changing projects', async () => {
+      const summary = deferred<{ data: { episodeId: number; storyboardCount: number; preservedStoryboardCount: number } }>();
+      mocks.queryStoryboardGenerationResult.mockReturnValueOnce(summary.promise);
+      const { rerender } = render(<ProductionWorkbench />);
+      await screen.findByRole('textbox', { name: '分镜1视频提示词' });
+      fireEvent.click(screen.getByRole('button', { name: /重生本集分镜提示词/ }));
+      await waitFor(() => expect(mocks.queryStoryboardGenerationResult).toHaveBeenCalled());
+      const signal = mocks.queryStoryboardGenerationResult.mock.calls.at(-1)?.[2] as AbortSignal;
+      mocks.projectId = '2';
+      rerender(<ProductionWorkbench />);
+      expect(signal.aborted).toBe(true);
+      await act(async () => summary.resolve({ data: { episodeId: 1001, storyboardCount: 4, preservedStoryboardCount: 2 } }));
+      expect(mocks.successMessage).not.toHaveBeenCalled();
+      expect(mocks.errorMessage).not.toHaveBeenCalled();
+    });
 
     it('keeps project polling on episode changes and aborts it on unmount', async () => {
       await setupPages();
@@ -3792,14 +3984,16 @@ describe('ProductionWorkbench script page', () => {
   });
 
   it('retries only the page read after a successful creation cannot refresh', async () => {
+    mocks.outletContext = { project: { id: 1, capabilities: { canEdit: true } } };
     render(<ProductionWorkbench />);
     await screen.findByText('分镜1');
-    mocks.createStoryboard.mockResolvedValueOnce({ data: null });
+    mocks.insertStoryboard.mockResolvedValueOnce({ data: { id: 999, episodeNo: 1, shotNo: 2, position: 1 } });
     mocks.queryStoryboardEditorPage.mockRejectedValueOnce(new Error('offline'));
     fireEvent.click(screen.getAllByRole('button', { name: '新增分镜' })[0]);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '在当前分镜后新增' }));
     fireEvent.click(await screen.findByRole('button', { name: '重试加载分镜' }));
     await waitFor(() => expect(mocks.queryStoryboardEditorPage).toHaveBeenCalledTimes(3));
-    expect(mocks.createStoryboard).toHaveBeenCalledTimes(1);
+    expect(mocks.insertStoryboard).toHaveBeenCalledTimes(1);
   });
 
   it('falls back to 720p when the selected model does not support the current resolution', async () => {
@@ -3957,6 +4151,85 @@ describe('ProductionWorkbench script page', () => {
       expect.objectContaining({ data: expect.objectContaining({ storyboardId: 102 }) }),
     ]);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '批量生成视频' })).not.toBeInTheDocument());
+  });
+
+  it('preserves each batch reference document from estimate through save before submission', async () => {
+    const shots = [301, 302].map((id, index) => ({
+      id, shotNo: index + 1, episodeNo: 1, visualDescription: 'Action', durationSeconds: 5,
+      videoPrompt: `Action ${id}`,
+      promptDocument: { version: 3, nodes: [
+        { type: 'text', text: `Action ${id}` },
+        { type: 'mention', mediaType: 'IMAGE', sourceType: 'VIDEO_FRAME', sourceId: 9101 + index, displayName: `Frame ${id}` },
+        { type: 'duration', shotId: `shot-${id}`, seconds: 2.5 + index },
+        { type: 'dialogue', shotId: `shot-${id}`, kind: 'DIALOGUE', text: `Exact line ${id}`,
+          speakerId: 9301, speakerName: 'Speaker', voiceMode: 'EXPLICIT',
+          voice: { sourceProjectId: 1, resourceType: 'SYSTEM_AUDIO_ASSET', resourceId: 9302 + index, name: `Voice ${id}` } },
+      ] },
+    }));
+    setupWorkspaceResponse({ storyboards: shots });
+    const savedDocuments = new Map<number, unknown>();
+    const saveStoryboard = mocks.updateStoryboard.getMockImplementation();
+    mocks.updateStoryboard.mockImplementation(async (projectId, id, values) => {
+      const result = await saveStoryboard?.(projectId, id, values);
+      savedDocuments.set(id, values.promptDocument);
+      return result;
+    });
+    mocks.createAiVideoTask.mockImplementation(async (_projectId, values) => {
+      const shot = shots.find((item) => item.id === values.storyboardId);
+      expect(shot).toBeDefined();
+      expect(savedDocuments.get(values.storyboardId)).toEqual(shot?.promptDocument);
+      return { data: { id: 9000 + values.storyboardId, storyboardId: values.storyboardId, results: [] } };
+    });
+    render(<ProductionWorkbench />);
+    fireEvent.click(await screen.findByRole('button', { name: /批量生成视频/ }));
+    const picker = await screen.findByRole('dialog', { name: '批量生成视频' });
+    await within(picker).findByRole('checkbox', { name: '选择分镜2' });
+    fireEvent.click(within(picker).getByRole('button', { name: '全选' }));
+    fireEvent.click(within(picker).getByRole('button', { name: '生成所选视频' }));
+    await waitFor(() => {
+      expect(mocks.confirmMissingImages).not.toHaveBeenCalled();
+      expect(mocks.confirmPointEstimates).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => expect(mocks.createAiVideoTask).toHaveBeenCalledTimes(2));
+    expect(mocks.confirmPointEstimates).toHaveBeenCalledTimes(1);
+    const operations = mocks.confirmPointEstimates.mock.calls[0][0];
+    expect(operations).toHaveLength(2);
+    for (const shot of shots) {
+      expect(operations).toContainEqual({
+        url: '/api/projects/1/ai-video-tasks',
+        data: { ...mocks.createAiVideoTask.mock.calls.find((call) => call[1].storyboardId === shot.id)?.[1],
+          promptDocument: shot.promptDocument },
+      });
+    }
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '批量生成视频' })).not.toBeInTheDocument());
+  });
+
+  it('previews and starts the episode continuation through the real workbench entry', async () => {
+    mocks.previewContinuation.mockResolvedValue({ data: { totalPoints: 12, paidBalance: 20, sufficient: true, steps: [] } });
+    mocks.startContinuation.mockResolvedValue({ data: { id: 701, status: 'PENDING' } });
+    render(<ProductionWorkbench />);
+    fireEvent.click(await screen.findByRole('button', { name: /批量生成视频/ }));
+    const independent = await screen.findByRole('dialog', { name: '批量生成视频' });
+    fireEvent.click(within(independent).getByRole('radio', { name: '连续承接' }));
+    let picker = await screen.findByRole('dialog', { name: '整集连续生成' });
+    fireEvent.click(within(picker).getByRole('radio', { name: '独立生成' }));
+    const restored = await screen.findByRole('dialog', { name: '批量生成视频' });
+    expect(mocks.startContinuation).not.toHaveBeenCalled();
+    expect(mocks.createAiVideoTask).not.toHaveBeenCalled();
+    fireEvent.click(within(restored).getByRole('radio', { name: '连续承接' }));
+    picker = await screen.findByRole('dialog', { name: '整集连续生成' });
+    expect(within(picker).getByRole('button', { name: '确认预算并启动' })).toBeDisabled();
+    await waitFor(() => expect(within(picker).getByRole('button', { name: '预览费用' })).toBeEnabled());
+    fireEvent.click(within(picker).getByRole('button', { name: '预览费用' }));
+    await waitFor(() => expect(mocks.previewContinuation).toHaveBeenCalledTimes(1));
+    expect(mocks.updateStoryboard).toHaveBeenCalled();
+    expect(mocks.startContinuation).not.toHaveBeenCalled();
+    await waitFor(() => expect(within(picker).getByRole('button', { name: '确认预算并启动' })).toBeEnabled());
+    fireEvent.click(within(picker).getByRole('button', { name: '确认预算并启动' }));
+    await waitFor(() => expect(mocks.startContinuation).toHaveBeenCalledWith(expect.objectContaining({
+      episodeNo: 1, budget: 12,
+    })));
+    expect(mocks.createAiVideoTask).not.toHaveBeenCalled();
   });
 
   it('allows text-only storyboards in select all, while cancel submits nothing', async () => {
@@ -4165,8 +4438,11 @@ describe('ProductionWorkbench script page', () => {
     render(<ProductionWorkbench />);
 
     await screen.findByRole('textbox', { name: '分镜1视频提示词' });
+    fireEvent.click(screen.getAllByRole('button', { name: '添加提示词引用' })[0]);
     fireEvent.click(screen.getAllByRole('button', { name: '引用素材 李慧 / 李慧主形态' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '添加提示词引用' })[0]);
     fireEvent.click(screen.getAllByRole('button', { name: '引用素材 分镜1视频' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '添加提示词引用' })[0]);
     fireEvent.click(screen.getAllByRole('button', { name: '引用素材 旁白音频' })[0]);
 
     await waitFor(() => {
@@ -4187,7 +4463,31 @@ describe('ProductionWorkbench script page', () => {
     });
   });
 
-  it('adds and copies storyboards using the existing storyboard backend', async () => {
+  it('copies structured image, video and audio references without copying output selection', async () => {
+    mocks.outletContext = { project: { id: 1, capabilities: { canEdit: true } } };
+    const nodes = [
+      { type: 'text', text: '参考内容' },
+      { type: 'mention', mediaType: 'IMAGE', sourceType: 'ASSET_VISUAL_VARIANT', sourceId: 33, displayName: '角色' },
+      { type: 'mention', mediaType: 'VIDEO', sourceType: 'MATERIAL', sourceId: 501, displayName: '视频' },
+      { type: 'mention', mediaType: 'AUDIO', sourceType: 'MATERIAL', sourceId: 601, displayName: '音频' },
+    ];
+    setupWorkspaceResponse({ storyboards: [{ id: 301, shotNo: 1, episodeNo: 1,
+      visualDescription: '镜头', durationSeconds: 5, videoPrompt: '参考内容',
+      promptDocument: { version: 2, nodes }, currentVideoResultId: 811 }] });
+    mocks.insertStoryboard.mockResolvedValue({ data: { id: 999, episodeNo: 1, shotNo: 2, position: 1 } });
+    render(<ProductionWorkbench />);
+    fireEvent.click((await screen.findAllByRole('button', { name: '复制分镜' }))[0]);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '复制到当前分镜后' }));
+    await waitFor(() => expect(mocks.insertStoryboard).toHaveBeenCalled());
+    const payload = mocks.insertStoryboard.mock.calls[0][3];
+    expect(payload.promptDocument).toEqual({ version: 2, nodes });
+    expect(payload).not.toHaveProperty('currentVideoResultId');
+    expect(payload.status).toBe('DRAFT');
+  });
+
+  it('adds and copies storyboards relative to the selected anchor', async () => {
+    mocks.outletContext = { project: { id: 1, capabilities: { canEdit: true } } };
+    mocks.insertStoryboard.mockResolvedValue({ data: { id: 999, episodeNo: 1, shotNo: 2, position: 1 } });
     render(<ProductionWorkbench />);
 
     await waitFor(() => {
@@ -4195,34 +4495,109 @@ describe('ProductionWorkbench script page', () => {
     });
 
     fireEvent.click(screen.getAllByRole('button', { name: '新增分镜' })[0]);
-
+    expect(mocks.insertStoryboard).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('menuitem', { name: '在当前分镜后新增' }));
     await waitFor(() => {
-      expect(mocks.createStoryboard).toHaveBeenCalledWith(
-        1,
+      expect(mocks.insertStoryboard).toHaveBeenCalledWith(
+        1, 101, 'AFTER',
         expect.objectContaining({
           episodeNo: 1,
-          shotNo: 3,
           visualDescription: '新增镜头画面描述',
           durationSeconds: 5,
-        }),
+        }), expect.any(String),
       );
     });
 
     fireEvent.click(screen.getAllByRole('button', { name: '复制分镜' })[0]);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '复制到当前分镜前' }));
 
     await waitFor(() => {
-      expect(mocks.createStoryboard).toHaveBeenCalledWith(
-        1,
+      expect(mocks.insertStoryboard).toHaveBeenCalledWith(
+        1, 101, 'BEFORE',
         expect.objectContaining({
           episodeNo: 1,
-          shotNo: 4,
           visualDescription: '停车场内灰色轿车停在车位内，车主背影走远。',
           characters: '李慧',
           scene: '停车场',
           props: '灰色轿车后备箱',
-        }),
+        }), expect.any(String),
       );
     });
+  });
+
+  it('reuses the insertion request key after an uncertain response', async () => {
+    mocks.outletContext = { project: { id: 1, capabilities: { canEdit: true } } };
+    mocks.insertStoryboard.mockRejectedValueOnce(new Error('timeout'))
+      .mockResolvedValueOnce({ data: { id: 999, episodeNo: 1, shotNo: 2, position: 1 } });
+    render(<ProductionWorkbench />);
+    await screen.findByText('分镜1');
+    fireEvent.click(screen.getAllByRole('button', { name: '新增分镜' })[0]);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '在当前分镜后新增' }));
+    await waitFor(() => expect(mocks.errorMessage).toHaveBeenCalledWith('分镜创建未确认，请重试；不会重复创建'));
+    fireEvent.click(screen.getAllByRole('button', { name: '新增分镜' })[0]);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '在当前分镜后新增' }));
+    await waitFor(() => expect(mocks.insertStoryboard).toHaveBeenCalledTimes(2));
+    expect(mocks.insertStoryboard.mock.calls[0][4]).toBe(mocks.insertStoryboard.mock.calls[1][4]);
+  });
+
+  it('loads the page returned by insertion instead of guessing from loaded shot numbers', async () => {
+    mocks.outletContext = { project: { id: 1, capabilities: { canEdit: true } } };
+    mocks.insertStoryboard.mockResolvedValue({ data: { id: 999, episodeNo: 1, shotNo: 31, position: 20 } });
+    render(<ProductionWorkbench />);
+    await screen.findByText('分镜1');
+    fireEvent.click(screen.getAllByRole('button', { name: '新增分镜' })[0]);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '在当前分镜后新增' }));
+    await waitFor(() => expect(mocks.queryStoryboardEditorPage).toHaveBeenLastCalledWith(
+      1, { episodeNo: 1, current: 2, pageSize: 20, storyboardId: 999 }));
+  });
+
+  it('does not refresh the new project when an old insertion completes late', async () => {
+    mocks.outletContext = { project: { id: 1, capabilities: { canEdit: true } } };
+    let finish!: (value: unknown) => void;
+    mocks.insertStoryboard.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(<ProductionWorkbench />);
+    await screen.findByText('分镜1');
+    fireEvent.click(screen.getAllByRole('button', { name: '新增分镜' })[0]);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '在当前分镜后新增' }));
+    mocks.projectId = '2';
+    mocks.outletContext = { project: { id: 2, capabilities: { canEdit: true } } };
+    view.rerender(<ProductionWorkbench />);
+    await waitFor(() => expect(mocks.queryStoryboardEditorPage).toHaveBeenCalledWith(2));
+    const calls = mocks.queryStoryboardEditorPage.mock.calls.length;
+    await act(async () => finish({ data: { id: 999, episodeNo: 1, shotNo: 2, position: 1 } }));
+    expect(mocks.queryStoryboardEditorPage).toHaveBeenCalledTimes(calls);
+  });
+
+  it('does not reload the old episode when insertion completes after switching episodes', async () => {
+    mocks.outletContext = { project: { id: 1, capabilities: { canEdit: true } } };
+    let finish!: (value: unknown) => void;
+    mocks.insertStoryboard.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<ProductionWorkbench />);
+    await screen.findByText('分镜1');
+    fireEvent.click(screen.getAllByRole('button', { name: '新增分镜' })[0]);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '在当前分镜后新增' }));
+    fireEvent.click(screen.getByRole('button', { name: /^2$/ }));
+    await waitFor(() => expect(mocks.queryStoryboardEditorPage).toHaveBeenLastCalledWith(
+      1, expect.objectContaining({ episodeNo: 2 })));
+    const calls = mocks.queryStoryboardEditorPage.mock.calls.length;
+    await act(async () => finish({ data: { id: 999, episodeNo: 1, shotNo: 2, position: 1 } }));
+    expect(mocks.queryStoryboardEditorPage).toHaveBeenCalledTimes(calls);
+  });
+
+  it('copies the current prompt draft without reusing the source task or video', async () => {
+    mocks.outletContext = { project: { id: 1, capabilities: { canEdit: true } } };
+    mocks.insertStoryboard.mockResolvedValue({ data: { id: 999, episodeNo: 1, shotNo: 1, position: 0 } });
+    render(<ProductionWorkbench />);
+    const prompt = await screen.findByRole('textbox', { name: '分镜1视频提示词' });
+    fireEvent.input(prompt, { target: { textContent: '复制尚未保存的提示词' } });
+    fireEvent.click(screen.getAllByRole('button', { name: '复制分镜' })[0]);
+    fireEvent.click(await screen.findByRole('menuitem', { name: '复制到当前分镜前' }));
+    await waitFor(() => expect(mocks.insertStoryboard).toHaveBeenCalled());
+    const payload = mocks.insertStoryboard.mock.calls[0][3];
+    expect(payload.videoPrompt).toContain('复制尚未保存的提示词');
+    expect(payload).not.toHaveProperty('currentVideoUrl');
+    expect(payload).not.toHaveProperty('id');
+    expect(payload.status).toBe('DRAFT');
   });
 
   it('loads only current page media and defers selected video until playback', async () => {

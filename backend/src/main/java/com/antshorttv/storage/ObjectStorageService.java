@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -112,35 +113,18 @@ public class ObjectStorageService {
     }
 
     public StoredObject uploadOriginal(String storagePath, Path file, String contentType) {
-        if (transfers == null) {
-            try (InputStream input = Files.newInputStream(file)) {
-                return uploadOriginal(storagePath, input, Files.size(file), contentType);
-            } catch (BusinessException exception) {
-                throw exception;
-            } catch (Exception exception) {
-                throw storageFailure("原始对象上传失败", exception);
-            }
-        }
+        return uploadOriginal(storagePath, file, contentType, null);
+    }
+
+    public StoredObject uploadOriginal(String storagePath, Path file, String contentType, Duration timeout) {
+        // shortcut: bounds managed-transfer waiting only, not initialization, abort, replay or HEAD verification.
+        if (timeout != null && (timeout.isNegative() || timeout.isZero()))
+            throw new IllegalArgumentException("Upload timeout must be positive");
         try {
             long size = Files.size(file);
-            String key = keys.objectKey(storagePath);
-            ObjectMetadata metadata = new ObjectMetadata();
-            metadata.setContentLength(size);
-            metadata.setContentType(contentType == null || contentType.isBlank()
-                ? "application/octet-stream" : contentType);
-            PutObjectRequest request = new PutObjectRequest(
-                properties.getBucket(), key, file.toFile()
-            );
-            request.setMetadata(metadata);
-            request.setStorageClass(StorageClass.fromValue(properties.getStorageClass()));
-            metrics.record("MULTIPART_UPLOAD", "upload_original", size, () -> {
-                transfers.upload(request).waitForUploadResult();
-                return null;
-            });
-            return verifyOriginal(key, size, metadata.getContentType());
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw storageFailure("原始对象上传被中断", exception);
+            String type = contentType == null || contentType.isBlank() ? "application/octet-stream" : contentType;
+            uploadFile(storagePath, file, type, timeout);
+            return verifyOriginal(storagePath, size, type);
         } catch (BusinessException exception) {
             throw exception;
         } catch (Exception exception) {
@@ -179,8 +163,12 @@ public class ObjectStorageService {
     }
 
     public void uploadFile(String storagePath, Path file, String contentType) {
+        uploadFile(storagePath, file, contentType, null);
+    }
+
+    private void uploadFile(String storagePath, Path file, String contentType, Duration timeout) {
         try {
-            uploadFileOnce(storagePath, file, contentType);
+            uploadFileOnce(storagePath, file, contentType, timeout);
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw storageFailure("对象存储上传被中断", exception);
@@ -217,7 +205,7 @@ public class ObjectStorageService {
         }
     }
 
-    private void uploadFileOnce(String storagePath, Path file, String contentType) throws Exception {
+    private void uploadFileOnce(String storagePath, Path file, String contentType, Duration timeout) throws Exception {
         String key = keys.objectKey(storagePath);
         ObjectMetadata metadata = new ObjectMetadata();
         metadata.setContentLength(Files.size(file));
@@ -229,9 +217,44 @@ public class ObjectStorageService {
         if (isImmutableOriginalKey(key)) request.putCustomRequestHeader("x-cos-forbid-overwrite", "true");
         metrics.record("MULTIPART_UPLOAD", "upload", Files.size(file), () -> {
             if (transfers == null) cos.putObject(request);
-            else transfers.upload(request).waitForUploadResult();
+            else {
+                var upload = transfers.upload(request);
+                try {
+                    if (timeout != null) {
+                        long started = System.nanoTime();
+                        while (!upload.isDone()) {
+                            if (System.nanoTime() - started >= timeout.toNanos()) {
+                                var expired = new java.io.IOException("Upload wait timed out");
+                                try { upload.abort(); }
+                                catch (RuntimeException abortFailure) { expired.addSuppressed(abortFailure); }
+                                throw expired;
+                            }
+                            Thread.sleep(Math.min(100, Math.max(1, timeout.toMillis())));
+                        }
+                    }
+                    upload.waitForUploadResult();
+                } catch (InterruptedException interrupted) {
+                    try { upload.abort(); }
+                    catch (RuntimeException abortFailure) { interrupted.addSuppressed(abortFailure); }
+                    throw interrupted;
+                }
+            }
             return null;
         });
+    }
+
+    public boolean isObjectMissing(String storagePath) {
+        String key = keys.objectKey(storagePath);
+        try {
+            metrics.record("HEAD_OBJECT", "recovery", 0L,
+                () -> cos.getObjectMetadata(properties.getBucket(), key));
+            return false;
+        } catch (CosServiceException exception) {
+            if (exception.getStatusCode() == 404) return true;
+            throw storageFailure("检查对象失败", exception);
+        } catch (Exception exception) {
+            throw storageFailure("检查对象失败", exception);
+        }
     }
 
     public StoredObject metadata(String storagePath) {
@@ -246,9 +269,7 @@ public class ObjectStorageService {
                 metadata.getContentLength(),
                 metadata.getContentType(),
                 metadata.getETag(),
-                // COS omits the storage-class header for STANDARD objects.
-                metadata.getStorageClass() == null || metadata.getStorageClass().isBlank()
-                    ? "STANDARD" : metadata.getStorageClass()
+                storageClass(metadata)
             );
         } catch (Exception exception) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "对象文件不存在。");
@@ -264,6 +285,17 @@ public class ObjectStorageService {
             return new InputStreamResource(object.getObjectContent());
         } catch (Exception exception) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "对象文件不存在。");
+        }
+    }
+
+    public Resource originalImageResource(String storagePath) {
+        GetObjectRequest request = new GetObjectRequest(properties.getBucket(), keys.objectKey(storagePath));
+        request.putCustomQueryParameter("ci-process", "originImage");
+        try {
+            COSObject object = metrics.record("GET_OBJECT", "download_original_image", 0L, () -> cos.getObject(request));
+            return new InputStreamResource(object.getObjectContent());
+        } catch (Exception e) {
+            throw new IllegalStateException("无法读取上传原图", e);
         }
     }
 
@@ -464,12 +496,12 @@ public class ObjectStorageService {
                 || source.size() != currentSource.getContentLength() || source.size() != target.getContentLength()
                 || !same(source.contentType(), currentSource.getContentType())
                 || !same(source.contentType(), target.getContentType())
-                || !same(properties.getStorageClass(), target.getStorageClass())
+                || !same(properties.getStorageClass(), storageClass(target))
                 || target.getETag() == null || target.getETag().isBlank()) {
                 return null;
             }
             return new StoredObject(targetKey, target.getContentLength(), target.getContentType(),
-                target.getETag(), target.getStorageClass());
+                target.getETag(), storageClass(target));
         } catch (Exception unavailable) {
             return null;
         }
@@ -499,5 +531,11 @@ public class ObjectStorageService {
 
     private boolean same(String left, String right) {
         return left != null && right != null && left.equalsIgnoreCase(right);
+    }
+
+    private String storageClass(ObjectMetadata metadata) {
+        // COS omits the storage-class header for STANDARD objects.
+        String value = metadata.getStorageClass();
+        return value == null || value.isBlank() ? "STANDARD" : value;
     }
 }

@@ -192,6 +192,15 @@ public class ArkAssetPool {
             String id=ref.path("providerAssetId").asText("").replaceFirst("^asset://", "");
             if (id.isBlank()) continue;
             Long resource=ownedId(id);
+            if(taskId!=null && "CONTINUATION".equals(ref.path("reference").path("bindingRole").asText())) {
+                if(resource==null) throw new Waiting("参考视频副本已失效，请重新确认承接。");
+                // Lock the generation being consumed; a recovered row may already have a different remote ID.
+                var tail=jdbc.queryForMap("select * from ark_managed_resource where id=? for update",resource);
+                if(!id.equals(text(tail,"provider_id")) || !"ACTIVE".equals(text(tail,"status")) || !text(tail,"owner_key").startsWith("tail-video:")) throw new Waiting("参考视频尚未就绪，请重新确认承接。");
+                pin(resource,"video:"+taskId,taskId,null);
+                jdbc.update("delete from continuation_tail_reservation where owner_key=? and storyboard_id=(select storyboard_id from ai_video_task where id=?)",tail.get("owner_key"),taskId);
+                continue;
+            }
             if (resource==null) {
                 var manual=jdbc.queryForList("select * from virtual_avatar_task where provider_asset_id=? order by id desc limit 1",id);
                 if(!manual.isEmpty()) {adopt(manual.get(0),"ASSET","provider_asset_id",text(manual.get(0),"provider_group_id"));resource=ownedId(id);}
@@ -264,7 +273,8 @@ public class ArkAssetPool {
             lease.require();
             jdbc.update("update ark_managed_resource set status='SUBMITTING',provider_id=null,provider_group_id=?,error_message=null,updated_at=now() where id=?",group,id);
             try {
-                String remote=asset?client.createAsset(group,text(row,"provider_name"),source):client.createGroup(text(row,"provider_name"));
+                String remote=!asset ? client.createGroup(text(row,"provider_name")) : text(row,"owner_key").startsWith("tail-video:")
+                    ? client.createTailVideo(group,text(row,"provider_name"),source) : client.createAsset(group,text(row,"provider_name"),source);
                 lease.require();
                 jdbc.update("update ark_managed_resource set provider_id=?,status=?,last_used_at=now(),updated_at=now() where id=?",remote,asset?"PROCESSING":"ACTIVE",id);
                 return remote;
@@ -288,6 +298,7 @@ public class ArkAssetPool {
             adoptManualResources(inventory);
             reconcile(inventory);
             if (cleanupEnabled) {
+                queueUnusedTails();
                 retryDeletions(lease);
                 inventory=inventory(lease);
                 if (occupied(inventory,true)>=45) reclaim(inventory,true,40,lease);
@@ -363,6 +374,30 @@ public class ArkAssetPool {
             if(deleteClaimed(row,lease))remaining--;
         }
     }
+    // Tail copies are temporary even below the usual 45-item inventory threshold.
+    void queueUnusedTails() {
+        for(long id:jdbc.queryForList("select id from ark_managed_resource where scope_key=? and resource_type='ASSET' and owner_key like 'tail-video:%' and provider_id is not null and status in ('ACTIVE','PROCESSING','FAILED')",Long.class,scope)) {
+            tx.executeWithoutResult(s -> {
+                var resource=jdbc.queryForMap("select * from ark_managed_resource where id=? for update",id);
+                if (!inUse(resource)) jdbc.update("update ark_managed_resource set deletion_previous_status=status,status='DELETING',updated_at=now() where id=? and status in ('ACTIVE','PROCESSING','FAILED')",id);
+            });
+        }
+    }
+
+    public String tailKey(long tenant,long project,long clip) { return "tail-video:"+tenant+":"+project+":"+clip; }
+    public String activeTail(long tenant,long project,long clip) {
+        return jdbc.queryForList("select provider_id from ark_managed_resource where scope_key=? and provider_project=? and owner_key=? and resource_type='ASSET' and status='ACTIVE'",String.class,scope,client.project(),tailKey(tenant,project,clip)).stream().findFirst().orElse(null);
+    }
+    public boolean prepareTail(long tenant,long project,long clip,String path) throws Exception {
+        long resource=resource("ASSET",tailKey(tenant,project,clip),tenant,project,path,null,"承接参考视频");
+        long group=resource("GROUP","shared-group",null,null,null,null,"分镜虚拟人像");
+        String id=createResource(resource,createResource(group,null));
+        var result=client.getAsset(id);
+        if ("Failed".equals(result.status())) { failed(id); throw new IllegalStateException("参考视频入库失败："+ArkAssetClient.safeCode(result.errorCode())); }
+        if (!"Active".equals(result.status())) return false;
+        active(id);
+        return true;
+    }
     private void retryDeletions(Lease lease) throws Exception {
         for(var pending:jdbc.queryForList("select * from ark_managed_resource where scope_key=? and status='DELETING' and provider_id is not null order by updated_at,id",scope)) {
             if(!inUse(pending))deleteClaimed(pending,lease);
@@ -386,6 +421,7 @@ public class ArkAssetPool {
         }
     }
     private boolean inUse(Map<String,Object> row) {
+        if(text(row,"owner_key").startsWith("tail-video:") && jdbc.queryForObject("select count(*) from continuation_tail_reservation where owner_key=? and expires_at>current_timestamp and failure is null",Long.class,row.get("owner_key"))>0) return true;
         Object id=row.get("id");String provider=text(row,"provider_id");
         if(jdbc.queryForObject("select count(*) from ark_asset_consumer c join free_creation f on f.id=c.free_creation_id join ai_execution_task e on e.id=f.execution_id where c.resource_id=? and (e.status in ('PENDING','RUNNING') or (f.provider_started_at is not null and f.provider_result_json is null))",Long.class,id)>0)return true;
         if(jdbc.queryForObject("select count(*) from ark_asset_consumer c left join ai_video_task v on v.id=c.video_task_id left join seedance_avatar_recovery r on r.id=c.recovery_id where c.resource_id=? and (((v.deleted_at is null and v.status in ('PENDING','SUBMITTING','GENERATING')) or v.external_status in ('SUBMIT_UNKNOWN','QUERY_UNKNOWN')) or r.status in ('PENDING','RUNNING'))",Long.class,id)>0) return true;

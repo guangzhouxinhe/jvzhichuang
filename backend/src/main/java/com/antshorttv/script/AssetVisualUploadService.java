@@ -26,4 +26,14 @@ public class AssetVisualUploadService {
         var image = uploads.storeUpload(tenantId, projectId, "VISUAL_VARIANT", variantId, userId, sessionToken);
         return variants.bindUploadedImage(tenantId, projectId, variantId, image.getId(), image.getImageUrl());
     }
+
+    @Transactional
+    public UploadedReference reference(Long tenantId, Long projectId, Long variantId, Long userId, String sessionToken) {
+        normalization.requireReady(tenantId, projectId);
+        variants.requireUploadTarget(tenantId, projectId, variantId);
+        var image = uploads.storeUpload(tenantId, projectId, "VISUAL_VARIANT_REFERENCE", variantId, userId, sessionToken);
+        return new UploadedReference(image.getId(), image.getThumbnailUrl());
+    }
+
+    public record UploadedReference(Long id, String thumbnailUrl) {}
 }

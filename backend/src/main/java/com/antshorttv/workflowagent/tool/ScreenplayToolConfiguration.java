@@ -9,6 +9,38 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class ScreenplayToolConfiguration {
     @Bean
+    WorkflowToolDefinition searchVoiceReferencesTool(VoiceReferenceCatalogService data, ObjectMapper json) {
+        ObjectNode input = objectSchema(json);
+        ObjectNode fields = (ObjectNode) input.path("properties");
+        fields.putObject("current").put("type", "integer").put("minimum", 1).put("maximum", Integer.MAX_VALUE);
+        fields.putObject("pageSize").put("type", "integer").put("minimum", 1).put("maximum", 50);
+        fields.putObject("resourceId").put("type", "integer").put("minimum", 1);
+        fields.putObject("resourceType").put("type", "string").putArray("enum")
+            .add("PROJECT_AUDIO_ASSET").add("AI_VOICE_RESULT").add("SYSTEM_AUDIO_ASSET");
+        return definition("search_voice_references", "检索音色候选",
+            "分页检索当前项目参考音频、生成语音及系统音频，返回稳定资源身份。"
+                + "候选元数据不代表已经试听，不可凭名称声称声音效果，不编造ID；本工具不生成语音或修改角色默认音色。",
+            input, json.createObjectNode().put("type", "object"), ToolRiskLevel.READ_ONLY, executor(data::search));
+    }
+
+    @Bean
+    WorkflowToolDefinition searchProjectVideoFramesTool(VideoFrameCatalogService data, ObjectMapper json) {
+        ObjectNode input = objectSchema(json);
+        ObjectNode fields = (ObjectNode) input.path("properties");
+        for (String name : new String[]{"episodeNo", "shotNo", "sourceVideoResultId", "current", "pageSize"}) {
+            fields.putObject(name).put("type", "integer").put("minimum", 1);
+        }
+        ((ObjectNode) fields.path("pageSize")).put("maximum", 50);
+        ((ObjectNode) fields.path("current")).put("maximum", Integer.MAX_VALUE);
+        return definition("search_project_video_frames", "检索项目视频帧",
+            "分页检索当前授权项目所有集、分镜和历史视频版本的已入库截帧。返回稳定sourceId和来源信息。"
+                + "不传筛选条件即跨全集查询；hasMore为true时增加current继续。"
+                + "thumbnailPath是需授权的预览路径，不代表已经查看图像；不得仅凭ID或时间猜测画面，也不得编造ID。"
+                + "本工具不截图、不上传、不生成视频。",
+            input, json.createObjectNode().put("type", "object"), ToolRiskLevel.READ_ONLY, executor(data::search));
+    }
+
+    @Bean
     WorkflowToolDefinition searchScriptAssetsTool(AssetCatalogService data, ObjectMapper json) {
         ObjectNode input=objectSchema(json);
         ObjectNode fields=(ObjectNode)input.path("properties");
@@ -168,6 +200,7 @@ public class ScreenplayToolConfiguration {
         fields.putObject("contentFingerprint").put("type", "string").put("maxLength", 128);
         fields.putObject("assetScope").put("type", "string").putArray("enum")
             .add("ALL").add("CHARACTER").add("SCENE").add("PROP");
+        fields.putObject("propIdentityRules").put("type", "string");
         ObjectNode segments = fields.putObject("sourceSegments").put("type", "array")
             .put("maxItems", 10_000);
         ObjectNode segment = objectSchema(json);
@@ -367,6 +400,7 @@ public class ScreenplayToolConfiguration {
         fields.putObject("saved").put("type", "boolean");
         fields.putObject("episodeId").put("type", "integer");
         fields.putObject("storyboardCount").put("type", "integer").put("minimum", 1);
+        fields.putObject("preservedStoryboardCount").put("type", "integer").put("minimum", 0);
         fields.putObject("storyboardIds").put("type", "array").putObject("items").put("type", "integer");
         fields.putObject("normalizationCount").put("type", "integer").put("minimum", 0);
         fields.putObject("derivedSoundCount").put("type", "integer").put("minimum", 0);
@@ -401,6 +435,18 @@ public class ScreenplayToolConfiguration {
         ObjectNode board = objectSchema(json);
         board.putArray("required").add("storyboardNo").add("sourceTo").add("usedAssetKeys").add("shots");
         ObjectNode boardFields = (ObjectNode) board.path("properties");
+        ObjectNode voiceReference = objectSchema(json);
+        voiceReference.putArray("required").add("sourceSegmentId").add("resourceType").add("resourceId");
+        ObjectNode voiceFields = (ObjectNode) voiceReference.path("properties");
+        voiceFields.putObject("sourceSegmentId").put("type", "string").put("pattern", "^S\\d{4,}$");
+        voiceFields.putObject("resourceType").put("type", "string").putArray("enum")
+            .add("PROJECT_AUDIO_ASSET").add("AI_VOICE_RESULT").add("SYSTEM_AUDIO_ASSET");
+        voiceFields.putObject("resourceId").put("type", "integer").put("minimum", 1);
+        boardFields.putObject("voiceReferences").put("type", "array").put("maxItems", 100)
+            .put("description", "按原文声音段ID指定查询所得音色；说话角色必须可唯一识别，不改写台词或角色默认音色。")
+            .set("items", voiceReference);
+        boardFields.putObject("videoFrameIds").put("type", "array").put("maxItems", 9).put("uniqueItems", true)
+            .putObject("items").put("type", "integer").put("minimum", 1);
         boardFields.putObject("storyboardNo").put("type", "integer").put("minimum", 1);
         boardFields.putObject("sourceTo").put("type", "string").put("pattern", "^S\\d{4,}$").put("maxLength", 16)
             .put("description", "必须放在每个分镜对象内部，表示该分镜覆盖的末个来源片段 ID；根对象禁止出现此字段。");
@@ -465,7 +511,12 @@ public class ScreenplayToolConfiguration {
             .add("characterLooks").add("scenes").add("props").add("propVariants");
         ObjectNode fields = (ObjectNode) schema.path("properties");
         fields.putObject("schemaVersion").put("type", "integer").put("minimum", 1).put("maximum", 1);
-        fields.set("characters", identityArray(json, 100));
+        ObjectNode characters = identityArray(json, 100);
+        ((ObjectNode) characters.path("items").path("properties")).putObject("groupPortrait")
+            .put("type", "boolean").put("description",
+                "仅当角色资产本身代表需要共同绘制的群体（如路人群、围观群众）时填 true。"
+                    + "群像 prompt 以「## 任务：生成多人参考图」开头，另起一行用「群体外观:」描述人数范围、共同外观与成员差异，不套单人三视图。单人省略或填 false。");
+        fields.set("characters", characters);
         fields.set("scenes", sceneArray(json));
         fields.set("props", propArray(json));
         fields.set("characterLooks", variantArray(json, "characterLocalKey", 300));

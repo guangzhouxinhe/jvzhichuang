@@ -103,6 +103,44 @@ class PlatformAiManagementServiceTest {
     }
 
     @Test
+    void agCloudProviderTestChecksDisabledImageModelWithoutGenerating() throws Exception {
+        var request = new AtomicReference<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            request.set(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+            byte[] response = "{\"data\":[{\"id\":\"gemini-3.1-flash-image\"}]}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        server.start();
+        try {
+            preparePrincipalAndProvider();
+            var provider = new AiProviderEntity();
+            provider.setId(1L);
+            provider.setCode("AGCloud");
+            var model = new AiModelEntity();
+            model.setModelCode("gemini-3.1-flash-image");
+            model.setServiceType("IMAGE");
+            model.setStatus("DISABLED");
+            var config = config("http://127.0.0.1:%d".formatted(server.getAddress().getPort()));
+            when(providerMapper.selectById(1L)).thenReturn(provider);
+            when(configMapper.selectOne(any())).thenReturn(config);
+            when(modelMapper.selectOne(any())).thenReturn(model);
+
+            var response = service.testProvider(1L, null);
+
+            assertThat(response.status()).isEqualTo("SUCCESS");
+            assertThat(response.message()).contains("未发起生图");
+            assertThat(request.get()).isEqualTo("GET /v1/models");
+            assertThat(config.getLastTestStatus()).isEqualTo("SUCCESS");
+            verify(configMapper).updateById(config);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void providerTestRecordsAuthenticationFailure() throws Exception {
         HttpServer server = server(401, new AtomicReference<>(), new AtomicReference<>());
         try {

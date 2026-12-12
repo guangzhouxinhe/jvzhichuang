@@ -263,9 +263,11 @@ class ScriptWorkflowControllerTest extends com.antshorttv.support.OfflineMediaTe
         Long projectId = createProject(token, tenantId, ownerId, "资产设定项目", "ASSET_SETTINGS");
         jdbcTemplate.update("""
             insert into character_asset
-              (tenant_id, project_id, name, role_type, status, created_by, created_at, updated_at)
-            values (?, ?, '林晚', 'SUPPORTING', 'CONFIRMED', ?, now(), now())
-            """, tenantId, projectId, ownerId);
+              (tenant_id, project_id, name, role_type, status, content_json, created_by, created_at, updated_at)
+            values (?, ?, '林晚', 'SUPPORTING', 'CONFIRMED', ?, ?, now(), now())
+            """, tenantId, projectId, """
+            {"aliases":[{"name":"小晚","evidence":"内部证据"},"晚晚",{"name":" "},"小晚"]}
+            """, ownerId);
 
         mockMvc.perform(get("/api/projects/%d/asset-settings-summary".formatted(projectId))
                 .with(com.antshorttv.support.SessionTestSupport.authenticated(token))
@@ -274,6 +276,8 @@ class ScriptWorkflowControllerTest extends com.antshorttv.support.OfflineMediaTe
             .andExpect(jsonPath("$.data.projectId", is(projectId.intValue())))
             .andExpect(jsonPath("$.data.characters", hasSize(1)))
             .andExpect(jsonPath("$.data.characters[0].name", is("林晚")))
+            .andExpect(jsonPath("$.data.characters[0].aliases", is(List.of("小晚", "晚晚"))))
+            .andExpect(jsonPath("$.data.characters[0].contentJson").doesNotExist())
             .andExpect(jsonPath("$.data.characters[0].visual").doesNotExist())
             .andExpect(jsonPath("$.data.scenes", hasSize(0)))
             .andExpect(jsonPath("$.data.props", hasSize(0)))

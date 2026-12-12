@@ -74,7 +74,7 @@ class AssetImageBatchScheduler {
         String sql = """
             select item.id, item.tenant_id, item.project_id, item.variant_id,
                    item.asset_type, batch.model_id, batch.aspect_ratio, batch.image_count,
-                   batch.created_by
+                   batch.created_by, batch.generation_mode
               from asset_image_batch_item item
               join asset_image_batch batch on batch.id = item.batch_id
              where item.status = 'PENDING' and item.task_id is null
@@ -104,7 +104,12 @@ class AssetImageBatchScheduler {
                         "批量资产图生成", null, List.of(), text(item.get("aspect_ratio")),
                         ((Number) item.get("image_count")).intValue(), null, "STANDARD", null),
                     "asset-image-batch-item:" + itemId,
-                    "asset-image-batch-item:" + itemId);
+                    "asset-image-batch-item:" + itemId,
+                    "STORYBOARD".equals(text(item.get("generation_mode"))));
+                if (task == null) {
+                    updateItem(itemId, "SKIPPED", "形态已有图片、正在生成或已不可用");
+                    continue;
+                }
                 jdbc.update("""
                     update asset_image_batch_item
                        set task_id = ?, status = 'RUNNING', error_message = null, updated_at = now()

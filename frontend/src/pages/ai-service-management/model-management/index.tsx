@@ -21,6 +21,10 @@ type ModelManagementTab =
   | 'workflow-skills'
   | 'tenant-workflow-skills';
 
+const leaveSkillEditor = (action:()=>void) => {
+  if(window.dispatchEvent(new CustomEvent('workflow-skill-leave',{cancelable:true,detail:action}))) action();
+};
+
 const ModelManagementPage = () => {
   const access = useAccess();
   const { styles } = useStyles();
@@ -111,7 +115,7 @@ const ModelManagementPage = () => {
                 activeKey={selectedKey}
                 items={items}
                 tabBarGutter={10}
-                onChange={(tab) => setActiveKey(tab as ModelManagementTab)}
+                onChange={(tab) => leaveSkillEditor(()=>setActiveKey(tab as ModelManagementTab))}
               />
             ),
           },
@@ -128,7 +132,7 @@ const ModelManagementPage = () => {
                 aria-label="系统管理功能"
                 className={styles.functions}
                 activeKey={selectedSystemTab}
-                onChange={setActiveSystemTab}
+                onChange={(tab)=>leaveSkillEditor(()=>setActiveSystemTab(tab))}
                 items={systemItems}
               />
             ),
@@ -148,7 +152,7 @@ const ModelManagementPage = () => {
         aria-label="管理后台模块"
         className={styles.modules}
         activeKey={selectedModule}
-        onChange={setActiveModule}
+        onChange={(tab)=>leaveSkillEditor(()=>setActiveModule(tab))}
         items={modules}
       />
     </PageContainer>

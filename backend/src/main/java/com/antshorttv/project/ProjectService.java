@@ -267,6 +267,17 @@ public class ProjectService {
     public void delete(Long tenantId, Long id, HttpServletRequest servletRequest) {
         TenantContext context = tenantContextResolver.requireActiveMember(tenantId);
         ProjectEntity project = requireProject(tenantId, id);
+        if (!ProjectStatus.ARCHIVED.name().equals(project.status)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请先归档项目，再执行删除。");
+        }
+        if (projectMapper.countActiveLibraryEpisodes(tenantId, id) > 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                "项目成片已导入剧库，请先移除关联单集后再删除。");
+        }
+        if (projectMapper.countActiveExecutions(tenantId, id) > 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                "项目仍有 AI 任务正在排队或执行，请等待完成或先取消任务后再删除。");
+        }
         project.deletedAt = LocalDateTime.now();
         project.updatedAt = project.deletedAt;
         projectMapper.updateById(project);

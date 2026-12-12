@@ -25,6 +25,12 @@ public class EpisodeSourceSegmenter {
         "^(出场人物|登场人物|人物列表|角色列表|演员)[：:].*");
     private static final Pattern STRUCTURAL_ACTION = Pattern.compile(
         "^(镜头|画面|动作|时间|地点)[：:].*");
+    private static final Pattern OPENING_REFERENCE = Pattern.compile(
+        "^(故事梗概|剧情梗概|人物小传|人物简介|人物资料|角色小传|角色简介)(?:\\s*[：:].*)?$");
+    private static final Pattern STORY_OPENING = Pattern.compile(
+        "^(?:(?:序幕|序章|冷开场|楔子)(?:\\s*[：:].*)?|(?:场景|场次)[：:].+|"
+            + "[0-9]+\\s*[-－—]\\s*[0-9]+.*|[△▲].*|(?:INT|EXT|INT/EXT|EXT/INT)[.． ].*)$",
+        Pattern.CASE_INSENSITIVE);
 
     public List<EpisodeSourceSegment> segment(String source) {
         return segment(source, SegmentationContext.legacy());
@@ -65,6 +71,27 @@ public class EpisodeSourceSegmenter {
             }
         }
         return List.copyOf(segments);
+    }
+
+    static List<EpisodeSourceSegment> storyboardSegments(List<EpisodeSourceSegment> segments) {
+        int index = 0;
+        while (index < segments.size() && heading(segments.get(index)).matches(
+            "^(?:(?:剧名|片名|剧本名称)[：:].+|《[^》]+》|[-]{3,})$")) index++;
+        if (index == segments.size() || !OPENING_REFERENCE.matcher(heading(segments.get(index))).matches()) {
+            return segments;
+        }
+        // Only remove a named opening reference block when the start of the story is clear.
+        for (int story = index + 1; story < segments.size(); story++) {
+            String line = heading(segments.get(story));
+            if (EPISODE_TITLE.matcher(line).matches() || STORY_OPENING.matcher(line).matches()) {
+                return segments.subList(story, segments.size());
+            }
+        }
+        return segments;
+    }
+
+    private static String heading(EpisodeSourceSegment segment) {
+        return segment.text().replaceFirst("^\\uFEFF", "").strip().replaceFirst("^#+\\s*", "");
     }
 
     private Classification classify(String text, SegmentationContext context) {

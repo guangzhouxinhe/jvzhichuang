@@ -27,8 +27,22 @@ public class CharacterVoiceVideoReferences {
         return !voices.choicesForVideo(tenant, project, storyboard).isEmpty();
     }
 
+    public boolean hasVoices(Long tenant, Long project, Long storyboard, com.fasterxml.jackson.databind.JsonNode document) {
+        return !voices.choicesForVideo(tenant, project, storyboard, document).isEmpty();
+    }
+
     public Augmentation append(Long tenant, Long project, Long storyboard,
         List<VideoTaskReferenceResolver.ResolvedReference> existing) {
+        return appendChoices(tenant, existing, voices.choicesForVideo(tenant, project, storyboard));
+    }
+
+    public Augmentation append(Long tenant, Long project, Long storyboard,
+        List<VideoTaskReferenceResolver.ResolvedReference> existing, com.fasterxml.jackson.databind.JsonNode document) {
+        return appendChoices(tenant, existing, voices.choicesForVideo(tenant, project, storyboard, document));
+    }
+
+    private Augmentation appendChoices(Long tenant, List<VideoTaskReferenceResolver.ResolvedReference> existing,
+        List<StoryboardCharacterVoiceService.VoiceChoice> choices) {
         var references = new ArrayList<>(existing);
         var assignments = new ArrayList<VoiceAssignment>();
         var byAudio = new LinkedHashMap<String, StoryboardPromptCompiler.Reference>();
@@ -36,19 +50,26 @@ public class CharacterVoiceVideoReferences {
         int audioIndex = existing.stream().filter(ref -> "AUDIO".equals(ref.reference().mediaType()))
             .mapToInt(ref -> ref.reference().mediaIndex()).max().orElse(0);
         int sortOrder = existing.stream().mapToInt(ref -> ref.reference().sortOrder()).max().orElse(-1) + 1;
-        for (var choice : voices.choicesForVideo(tenant, project, storyboard)) {
+        for (var choice : choices) {
             if (!assignedShapes.add(choice.characterId() + ":" + choice.variantId())) continue;
             String identity = choice.sourceProjectId() + ":" + choice.resourceType() + ":" + choice.resourceId();
             var reference = byAudio.get(identity);
             if (reference == null) {
                 var media = audio.trustedMedia(tenant, choice.sourceProjectId(), choice.resourceType(), choice.resourceId());
-                int index = ++audioIndex;
-                reference = new StoryboardPromptCompiler.Reference("AUDIO", index, "音频" + index, "reference_audio",
-                    choice.resourceType(), choice.resourceId(), null, "CHARACTER", choice.characterId(),
-                    choice.characterName() + "音色", sortOrder++, choice.referenceRole(), true);
-                references.add(new VideoTaskReferenceResolver.ResolvedReference(reference, reference.displayName(),
-                    media.storagePath(), urls.resolve(media.storagePath()), media.format(), media.fileSize(),
-                    null, null, media.durationSeconds(), null, media.previewUrl()));
+                reference = existing.stream().filter(item -> "AUDIO".equals(item.reference().mediaType())
+                    && choice.resourceType().equals(item.reference().sourceType())
+                    && choice.resourceId().equals(item.reference().sourceId())
+                    && Objects.equals(media.storagePath(), item.objectStoragePath()))
+                    .map(VideoTaskReferenceResolver.ResolvedReference::reference).findFirst().orElse(null);
+                if (reference == null) {
+                    int index = ++audioIndex;
+                    reference = new StoryboardPromptCompiler.Reference("AUDIO", index, "音频" + index, "reference_audio",
+                        choice.resourceType(), choice.resourceId(), null, "CHARACTER", choice.characterId(),
+                        choice.characterName() + "音色", sortOrder++, choice.referenceRole(), true);
+                    references.add(new VideoTaskReferenceResolver.ResolvedReference(reference, reference.displayName(),
+                        media.storagePath(), urls.resolve(media.storagePath()), media.format(), media.fileSize(),
+                        null, null, media.durationSeconds(), null, media.previewUrl()));
+                }
                 byAudio.put(identity, reference);
             }
             assignments.add(new VoiceAssignment(choice.characterId(), choice.characterName(), choice.variantId(),

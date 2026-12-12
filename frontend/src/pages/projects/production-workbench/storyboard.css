@@ -548,6 +548,7 @@
 }
 
 .storyboard-composer-title {
+  flex-shrink: 0;
   margin-right: auto;
   color: var(--app-color-text, #292b3d);
   font-size: 12px;
@@ -557,6 +558,7 @@
   white-space: nowrap;
 }
 .storyboard-composer-toolbar .ant-btn {
+  flex-shrink: 0;
   width: 26px;
   height: 26px;
   padding: 0;
@@ -577,6 +579,7 @@
 .storyboard-composer-footer {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
   flex-shrink: 0;
   gap: 8px;
@@ -599,10 +602,15 @@
 .storyboard-composer-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 7px;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
 }
 .storyboard-composer-actions > .ant-btn {
+  flex-shrink: 0;
   padding-inline: 6px;
   font-size: 12px;
   color: var(--app-color-text-secondary, #6e718c);
@@ -1185,6 +1193,18 @@
 
   .storyboard-workbench {
     padding-inline: 12px;
+  }
+}
+
+@media (max-width: 540px) {
+  .storyboard-composer-toolbar {
+    flex-wrap: wrap;
+    padding-block: 5px;
+  }
+
+  .storyboard-material-limits {
+    order: 1;
+    flex-basis: 100%;
   }
 }
 

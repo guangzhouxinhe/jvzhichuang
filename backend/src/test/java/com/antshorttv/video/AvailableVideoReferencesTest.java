@@ -17,6 +17,34 @@ class AvailableVideoReferencesTest {
     private final StoryboardPromptCompiler compiler = new StoryboardPromptCompiler();
 
     @Test
+    void preservesV3ToolsAndFrameIdentityWhenSkippingAnUnavailableImage() throws Exception {
+        when(resolver.resolve(eq(1L), eq(2L), anyList())).thenAnswer(call -> {
+            StoryboardPromptCompiler.Reference ref = ((List<StoryboardPromptCompiler.Reference>) call.getArgument(2)).get(0);
+            if (ref.sourceId() == 10L) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "图片已删除");
+            return List.of();
+        });
+        var document = json.readTree("""
+            {"version":3,"nodes":[
+              {"type":"mention","mediaType":"IMAGE","sourceType":"IMAGE_MATERIAL","sourceId":10,"displayName":"缺图"},
+              {"type":"text","text":"参考"},
+              {"type":"mention","mediaType":"IMAGE","sourceType":"VIDEO_FRAME","sourceId":81,"displayName":"第2集截帧"},
+              {"type":"duration","shotId":"shot-a","seconds":2.5},
+              {"type":"dialogue","shotId":"shot-a","kind":"DIALOGUE","text":"别走。","speakerId":7,
+               "speakerName":"林夏","voiceMode":"NONE"}]}
+            """);
+        var before = document.deepCopy();
+        var result = new AvailableVideoReferences(compiler, resolver).compile(1L, 2L, document, List.of());
+        assertThat(result.compiled().text()).isEqualTo("缺图参考图片12.5s[对白] 林夏：别走。");
+        assertThat(result.compiled().references()).singleElement().satisfies(reference -> {
+            assertThat(reference.sourceType()).isEqualTo("VIDEO_FRAME");
+            assertThat(reference.sourceId()).isEqualTo(81L);
+            assertThat(reference.mediaIndex()).isEqualTo(1);
+        });
+        assertThat(result.omitted()).singleElement().satisfies(item -> assertThat(item.sourceId()).isEqualTo(10L));
+        assertThat(document).isEqualTo(before);
+    }
+
+    @Test
     void skipsOnlyUnavailableImagesAndRenumbersTheRemainingReferences() throws Exception {
         when(resolver.resolve(eq(1L), eq(2L), anyList())).thenAnswer(call -> {
             StoryboardPromptCompiler.Reference ref = ((List<StoryboardPromptCompiler.Reference>) call.getArgument(2)).get(0);

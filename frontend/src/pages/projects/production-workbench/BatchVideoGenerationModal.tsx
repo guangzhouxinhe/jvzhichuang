@@ -1,5 +1,5 @@
 import { ThunderboltOutlined } from '@ant-design/icons';
-import { Button, Checkbox, Empty, Modal, Spin } from 'antd';
+import { Button, Checkbox, Empty, Modal, Segmented, Spin } from 'antd';
 import type { StoryboardShot } from './service';
 import PointEstimateButton from '@/components/PointEstimateButton';
 import type { PointEstimateOperation } from '@/services/point-estimate';
@@ -8,7 +8,7 @@ export type BatchVideoCandidate = { storyboard: StoryboardShot; disabledReason?:
 
 export default function BatchVideoGenerationModal({
   open, loading, submitting, error, candidates, selectedIds, operations,
-  onSelectionChange, onCancel, onRetry, onSubmit,
+  onSelectionChange, onCancel, onRetry, onSubmit, onContinuation,
 }: {
   open: boolean;
   loading: boolean;
@@ -21,6 +21,7 @@ export default function BatchVideoGenerationModal({
   onCancel: () => void;
   onRetry: () => void;
   onSubmit: () => void;
+  onContinuation?: () => void;
 }) {
   const selectableIds = candidates.filter((item) => !item.disabledReason).map((item) => item.storyboard.id);
   const selected = new Set(selectedIds.filter((id) => selectableIds.includes(id)));
@@ -62,6 +63,14 @@ export default function BatchVideoGenerationModal({
         </div>
       )}
     >
+      {onContinuation && <Segmented
+        aria-label="批量生成模式"
+        options={['独立生成', '连续承接']}
+        value="独立生成"
+        disabled={loading || submitting || error}
+        onChange={(value) => { if (value === '连续承接') onContinuation(); }}
+        style={{ marginBottom: 16 }}
+      />}
       {loading ? (
         <div className="storyboard-batch-video-empty" role="status"><Spin /><span>正在加载本集分镜…</span></div>
       ) : error ? (

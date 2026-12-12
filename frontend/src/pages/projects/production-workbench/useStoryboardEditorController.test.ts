@@ -2,7 +2,7 @@ import { useLayoutEffect } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import useStoryboardEditorController, { createStoryboardEditor } from './useStoryboardEditorController';
-import type { StoryboardShot } from './service';
+import type { StoryboardAssetReference, StoryboardShot } from './service';
 
 const api = vi.hoisted(() => ({ updateStoryboard: vi.fn(), replaceStoryboardAssetReferences: vi.fn() }));
 vi.mock('./service', () => api);
@@ -16,6 +16,7 @@ const pending = () => {
 
 const setup = () => {
   api.updateStoryboard.mockReset().mockResolvedValue({ data: {} });
+  api.replaceStoryboardAssetReferences.mockReset();
   let shot = { id: 1, episodeNo: 1, shotNo: 1, videoPrompt: '原内容', visualDescription: '画面' } as StoryboardShot;
   const callbacks = {
     readShot: () => shot,
@@ -29,6 +30,49 @@ const setup = () => {
 };
 
 describe('storyboard editor ownership', () => {
+  it.each([false, true])('withholds the persisted binding identity while a variant save is pending (failure=%s)', async (failure) => {
+    const { editor, callbacks, shot } = setup();
+    const original: StoryboardAssetReference = { id: 91, assetType: 'CHARACTER', assetId: 7, variantId: 71,
+      assetName: 'Actor', referenceRole: 'VISIBLE', sortOrder: 0, resolutionStatus: 'RESOLVED',
+      sourceType: 'MANUAL', lockedByUser: true };
+    const changed = { ...original, variantId: 72 };
+    const write = pending();
+    api.replaceStoryboardAssetReferences.mockReturnValueOnce(write.promise);
+    const saving = editor.replaceReferences({ ...shot, assetReferences: [original] }, [changed]);
+    expect(callbacks.readShot().assetReferences?.[0]).toMatchObject({ variantId: 72 });
+    expect(callbacks.readShot().assetReferences?.[0].id).toBeUndefined();
+    expect(callbacks.readShot().assetReferences?.[0]).toHaveProperty('clientKey', '91');
+    expect(changed.id).toBe(91);
+    await vi.waitFor(() => expect(api.replaceStoryboardAssetReferences).toHaveBeenCalledTimes(1));
+    if (failure) write.reject(new Error('offline'));
+    else write.resolve({ data: [{ ...changed, id: 92 }] });
+    await saving;
+    expect(callbacks.readShot().assetReferences?.[0]).toMatchObject({
+      id: failure ? 91 : 92, variantId: failure ? 71 : 72,
+    });
+    if (!failure) expect(callbacks.readShot().assetReferences?.[0]).toHaveProperty('clientKey', '91');
+  });
+
+  it('keeps a later variant pending until its own save finishes and rolls back to the last confirmed binding', async () => {
+    const { editor, callbacks, shot } = setup();
+    const original: StoryboardAssetReference = { id: 91, assetType: 'CHARACTER', assetId: 7, variantId: 71,
+      assetName: 'Actor', referenceRole: 'VISIBLE', sortOrder: 0, resolutionStatus: 'RESOLVED',
+      sourceType: 'MANUAL', lockedByUser: true };
+    const first = pending();
+    const second = pending();
+    api.replaceStoryboardAssetReferences.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const one = editor.replaceReferences({ ...shot, assetReferences: [original] }, [{ ...original, variantId: 72 }]);
+    const two = editor.replaceReferences(callbacks.readShot(), [{ ...original, variantId: 73 }]);
+    first.resolve({ data: [{ ...original, id: 92, variantId: 72 }] });
+    await one;
+    expect(callbacks.readShot().assetReferences?.[0]).toMatchObject({ variantId: 73 });
+    expect(callbacks.readShot().assetReferences?.[0].id).toBeUndefined();
+    await vi.waitFor(() => expect(api.replaceStoryboardAssetReferences).toHaveBeenCalledTimes(2));
+    second.reject(new Error('offline'));
+    await two;
+    expect(callbacks.readShot().assetReferences?.[0]).toMatchObject({ id: 92, variantId: 72 });
+  });
+
   it('serializes writes for one storyboard and preserves a newer edit when the old write fails', async () => {
     const { editor, callbacks, shot } = setup();
     const first = pending();

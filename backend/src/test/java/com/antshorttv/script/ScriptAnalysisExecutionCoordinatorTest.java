@@ -19,7 +19,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 class ScriptAnalysisExecutionCoordinatorTest {
     @Test
-    void createsANewReservedExecutionWhenRetryingACanceledAnalysis() {
+    void reservesWithTheTaskSnapshotWhenRetryingACanceledAnalysis() {
         ScriptAnalysisTaskMapper taskMapper = mock(ScriptAnalysisTaskMapper.class);
         ScriptVersionMapper versionMapper = mock(ScriptVersionMapper.class);
         ProjectAiConfigService projectAiConfig = mock(ProjectAiConfigService.class);
@@ -29,6 +29,8 @@ class ScriptAnalysisExecutionCoordinatorTest {
             taskMapper, versionMapper, projectAiConfig, executionService, responseMapper);
         var modelLookup = mock(com.antshorttv.workflowagent.agent.WorkflowAgentModelLookup.class);
         ReflectionTestUtils.setField(coordinator, "workflowAgentModelLookup", modelLookup);
+        var configSnapshot = mock(ScriptAnalysisConfigSnapshotService.class);
+        ReflectionTestUtils.setField(coordinator, "configSnapshotService", configSnapshot);
 
         ScriptAnalysisTaskEntity task = new ScriptAnalysisTaskEntity();
         task.setId(22L);
@@ -48,7 +50,7 @@ class ScriptAnalysisExecutionCoordinatorTest {
 
         when(executionService.requireTaskForUpdate(79014L)).thenReturn(canceled);
         when(versionMapper.selectById(18L)).thenReturn(version);
-        when(projectAiConfig.resolveModelId(4L, 27L, "TEXT")).thenReturn(7L);
+        when(configSnapshot.modelIdFor(22L)).thenReturn(7L);
         when(executionService.restartCanceledWithReservation(
             eq(79014L), eq(22L), eq(7L), contains("79014"), contains("79014"), anyMap(), anyMap()
         )).thenReturn(restarted);

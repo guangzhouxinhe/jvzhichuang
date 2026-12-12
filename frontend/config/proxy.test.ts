@@ -5,7 +5,8 @@ import { createProxy } from '@umijs/bundler-utils/dist/proxy';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import proxy from './proxy';
 
-const mediaPath = '/materials/1/44/images/202610/131/task-215-1/derived/display.png';
+const mediaPath =
+  '/materials/1/44/images/202610/131/task-215-1/derived/display.png';
 const signature = `?sign=${'a'.repeat(64)}&t=68e51d80`;
 const headers = {
   Cookie: 'ANT_SHORT_SESSION=fixture-session',
@@ -21,15 +22,21 @@ async function listen(server: Server) {
 }
 
 const read = (url: string, requestHeaders: Record<string, string> = {}) =>
-  new Promise<{ status: number; headers: import('node:http').IncomingHttpHeaders; body: string }>((resolve, reject) => {
+  new Promise<{
+    status: number;
+    headers: import('node:http').IncomingHttpHeaders;
+    body: string;
+  }>((resolve, reject) => {
     get(url, { headers: requestHeaders }, (response) => {
       const chunks: Buffer[] = [];
       response.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
-      response.on('end', () => resolve({
-        status: response.statusCode ?? 0,
-        headers: response.headers,
-        body: Buffer.concat(chunks).toString(),
-      }));
+      response.on('end', () =>
+        resolve({
+          status: response.statusCode ?? 0,
+          headers: response.headers,
+          body: Buffer.concat(chunks).toString(),
+        }),
+      );
     }).on('error', reject);
   });
 
@@ -46,29 +53,54 @@ describe('local development media proxy', () => {
         response.writeHead(401).end('unauthorized');
         return;
       }
-      response.writeHead(302, {
-        Location: request.url === '/api/foreign'
-          ? 'https://other.example.test/image.png'
-          : `https://antvcdn.aixmax.cn${mediaPath}${signature}`,
-      }).end();
+      response
+        .writeHead(302, {
+          Location:
+            request.url === '/api/foreign'
+              ? 'https://other.example.test/image.png'
+              : `https://antvcdn.aixmax.cn${mediaPath}${signature}`,
+        })
+        .end();
     });
     servers.push(api);
     const apiTarget = await listen(api);
     const cdn = createServer((request, response) => {
       receivedHeaders = request.headers;
       receivedPath = request.url;
-      const allowed = request.headers.referer === 'https://antv.aixmax.cn/' &&
+      const allowed =
+        request.headers.referer === 'https://antv.aixmax.cn/' &&
         request.url === `${mediaPath}${signature}`;
-      response.writeHead(allowed ? 200 : 403, { 'Content-Type': 'image/png' }).end('fixture-image');
+      response
+        .writeHead(allowed ? 200 : 403, { 'Content-Type': 'image/png' })
+        .end('fixture-image');
     });
     servers.push(cdn);
     const cdnTarget = await listen(cdn);
-    const mediaProxy = proxy.dev['/__dev-media/materials/' as keyof typeof proxy.dev];
+    const mediaProxy =
+      proxy.dev['/__dev-media/materials/' as keyof typeof proxy.dev];
     const app = express();
-    createProxy({
-      '/api/': { ...proxy.dev['/api/'], target: apiTarget, logLevel: 'silent' },
-      ...(mediaProxy ? { '/__dev-media/materials/': { ...mediaProxy, target: cdnTarget } } : {}),
-    }, app);
+    createProxy(
+      {
+        '/api/': {
+          ...proxy.dev['/api/'],
+          target: apiTarget,
+          logLevel: 'silent',
+        },
+        ...(proxy.dev['/materials/' as keyof typeof proxy.dev]
+          ? {
+              '/materials/': {
+                ...proxy.dev['/materials/' as keyof typeof proxy.dev],
+                target: apiTarget,
+                logLevel: 'silent',
+              },
+            }
+          : {}),
+        ...(mediaProxy
+          ? { '/__dev-media/materials/': { ...mediaProxy, target: cdnTarget } }
+          : {}),
+      },
+      app,
+    );
     app.use((_request, response) => response.status(404).end());
     const local = createServer(app);
     servers.push(local);
@@ -76,13 +108,23 @@ describe('local development media proxy', () => {
   });
 
   afterEach(async () => {
-    await Promise.all(servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
+    await Promise.all(
+      servers.map(
+        (server) =>
+          new Promise<void>((resolve) => server.close(() => resolve())),
+      ),
+    );
   });
 
   it('loads an authorized signed CDN image through the local origin without forwarding app credentials', async () => {
-    const redirect = await read(`${baseUrl}/api/projects/44/ai-image-results/131/thumbnail`, headers);
+    const redirect = await read(
+      `${baseUrl}/api/projects/44/ai-image-results/131/thumbnail`,
+      headers,
+    );
     expect(redirect.status).toBe(302);
-    expect(redirect.headers.location).toBe(`/__dev-media${mediaPath}${signature}`);
+    expect(redirect.headers.location).toBe(
+      `/__dev-media${mediaPath}${signature}`,
+    );
 
     const image = await read(`${baseUrl}${redirect.headers.location}`, headers);
     expect(image.status).toBe(200);
@@ -96,9 +138,26 @@ describe('local development media proxy', () => {
   });
 
   it('preserves backend authentication checks and unrelated redirects', async () => {
-    expect((await read(`${baseUrl}/api/projects/44/ai-image-results/131/thumbnail`)).status).toBe(401);
-    expect((await read(`${baseUrl}/api/foreign`, headers)).headers.location)
-      .toBe('https://other.example.test/image.png');
+    expect(
+      (await read(`${baseUrl}/api/projects/44/ai-image-results/131/thumbnail`))
+        .status,
+    ).toBe(401);
+    expect(
+      (await read(`${baseUrl}/api/foreign`, headers)).headers.location,
+    ).toBe('https://other.example.test/image.png');
+  });
+
+  it('routes private material previews through backend authentication and signed delivery', async () => {
+    expect((await read(`${baseUrl}${mediaPath}`)).status).toBe(401);
+    const redirect = await read(`${baseUrl}${mediaPath}`, headers);
+    expect(redirect.status).toBe(302);
+    expect(redirect.headers.location).toBe(
+      `/__dev-media${mediaPath}${signature}`,
+    );
+    expect(
+      (await read(`${baseUrl}${redirect.headers.location}`, headers)).status,
+    ).toBe(200);
+    expect(receivedHeaders.cookie).toBeUndefined();
   });
 
   it('does not configure this media proxy for production-like environments', () => {

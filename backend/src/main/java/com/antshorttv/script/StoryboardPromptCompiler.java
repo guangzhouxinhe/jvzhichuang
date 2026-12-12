@@ -34,6 +34,26 @@ public class StoryboardPromptCompiler {
             formalLabels.add(reference.compiledLabel());
         }
         for (JsonNode node : document.path("nodes")) {
+            // Voice attachments and character instructions are compiled by CharacterVoiceVideoReferences.
+            if ("voice".equals(node.path("type").asText())) continue;
+            if ("duration".equals(node.path("type").asText())) {
+                text.append(node.path("seconds").decimalValue().stripTrailingZeros().toPlainString()).append('s');
+                continue;
+            }
+            if ("dialogue".equals(node.path("type").asText())) {
+                text.append(switch (node.path("kind").asText()) {
+                    case "NARRATION" -> "[旁白 VO] ";
+                    case "INNER_OS" -> "[内心 OS] ";
+                    default -> "[对白] ";
+                });
+                String speaker = node.path("speakerName").asText("");
+                var prefix = java.util.regex.Pattern.compile("^\\s*([^\\r\\n:：]+?)\\s*[:：]").matcher(node.path("text").asText());
+                if (!speaker.isBlank() && !(prefix.find() && speaker.equals(prefix.group(1)))) {
+                    text.append(speaker).append('：');
+                }
+                text.append(node.path("text").asText());
+                continue;
+            }
             if ("text".equals(node.path("type").asText())) {
                 text.append(node.path("text").asText());
                 continue;

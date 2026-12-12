@@ -59,10 +59,10 @@ public class LocalImageUploadService {
     private AiImageResultEntity store(Long tenantId, Long projectId, String targetType, Long targetId, VerifiedMediaUpload upload, String key) {
         try {
             byte[] bytes;
-            try (var input = storage.resource(upload.objectKey()).getInputStream()) {
+            try (var input = storage.originalImageResource(upload.objectKey()).getInputStream()) {
                 bytes = input.readNBytes(MAX_BYTES + 1);
             }
-            if (bytes.length != upload.size() || bytes.length > MAX_BYTES) throw invalidImage();
+            if (bytes.length != upload.size()) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "读取的原图与上传记录大小不一致，请重新上传。");
             int width, height;
             try (var input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
                 var readers = ImageIO.getImageReaders(input);

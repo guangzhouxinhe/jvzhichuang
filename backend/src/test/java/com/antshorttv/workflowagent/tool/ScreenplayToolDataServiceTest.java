@@ -1056,6 +1056,81 @@ class ScreenplayToolDataServiceTest {
     }
 
     @Test
+    void storyboardExcludesOpeningReferenceBlocksWithoutRenumberingRealDialogue() {
+        String source = "故事梗概：\r\n暴雨夜姐弟投奔父亲。\r\n人物小传：\r\n"
+            + "沈念：女，14岁。\r\n罗玉珍：女，38岁。\r\n第一集\r\n"
+            + "1-1路上 夜 外\r\n▲沈念背起弟弟。\r\n旁白：那晚下着大雨。";
+        jdbc.update("update script_episode set episode_no = 1, content = ? where id = ?", source, episodeId);
+        var storyboard = episodeContext();
+        storyboard.runState().put("storyboardSourceOnly", true);
+        JsonNode episode = service.readCurrentEpisode(storyboard);
+
+        assertThat(episode.path("content").asText()).startsWith("第一集")
+            .doesNotContain("人物小传", "罗玉珍", "投奔父亲");
+        assertThat(episode.path("sourceSegments").findValuesAsText("id"))
+            .containsExactly("S0006", "S0007", "S0008", "S0009");
+        var segments = storyboard.runState().require("currentEpisodeSourceSegments", List.class);
+        var narration = (EpisodeSourceSegmenter.EpisodeSourceSegment) segments.get(3);
+        assertThat(narration.type()).isEqualTo(EpisodeSourceSegmenter.SourceSegmentType.NARRATION);
+        assertThat(storyboard.runState().require("currentEpisodeContent", String.class)
+            .substring(narration.startOffset(), narration.endOffset())).isEqualTo("旁白：那晚下着大雨。");
+        assertThat(jdbc.queryForObject("select content from script_episode where id = ?", String.class, episodeId))
+            .isEqualTo(source);
+        assertThat(service.readCurrentEpisode(summaryContext()).path("content").asText()).isEqualTo(source);
+    }
+
+    @Test
+    void storyboardKeepsARealColdOpenBeforeAnEpisodeHeading() {
+        String source = "人物小传：\n罗玉珍：女，38岁。\n序幕：雨夜\n"
+            + "▲有人敲门。\n旁白：我记得那场雨。\n第一集\n▲沈念转身。";
+        jdbc.update("update script_episode set episode_no = 1, content = ? where id = ?", source, episodeId);
+
+        var storyboard = episodeContext();
+        storyboard.runState().put("storyboardSourceOnly", true);
+        JsonNode episode = service.readCurrentEpisode(storyboard);
+
+        assertThat(episode.path("content").asText()).startsWith("序幕：雨夜")
+            .contains("▲有人敲门。", "旁白：我记得那场雨。", "▲沈念转身。").doesNotContain("罗玉珍");
+        assertThat(episode.path("sourceSegments").findValuesAsText("id"))
+            .containsExactly("S0003", "S0004", "S0005", "S0006", "S0007");
+    }
+
+    @Test
+    void formalStoryboardReadSharesFilteredSourceWithDialogueOnlyForEpisodeOne() {
+        String source = "沈念：女，14岁。\n门外有人敲门。\n旁白：我记得那场雨。\n第一集\n1-1客厅";
+        long firstEpisodeId = jdbc.queryForObject(
+            "select id from script_episode where project_id = ? and episode_no = 1", Long.class, projectId);
+        jdbc.update("update script_episode set content = ? where id in (?, ?)", source, firstEpisodeId, episodeId);
+        var first = new ToolExecutionContext(tenantId, context.userId(), projectId, firstEpisodeId,
+            scriptId, null, null, 777L, Set.of("MENU:PROJECTS"), null, new WorkflowToolRunState());
+        var second = episodeContext();
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        FirstEpisodeStoryboardSource.Classifier classify = (candidates, limit) ->
+            json.createObjectNode().put("firstStorySegmentId", "S0002");
+        first.runState().put(ScreenplayToolDataService.STORYBOARD_SOURCE_ONLY, true);
+        first.runState().put("protectedSourceRanges", List.of());
+        first.runState().put(FirstEpisodeStoryboardSource.CLASSIFIER, classify);
+        second.runState().put(ScreenplayToolDataService.STORYBOARD_SOURCE_ONLY, true);
+        second.runState().put(FirstEpisodeStoryboardSource.CLASSIFIER,
+            (FirstEpisodeStoryboardSource.Classifier) (candidates, limit) -> {
+                throw new AssertionError("Episode two must not call the classifier");
+            });
+
+        JsonNode episode = service.readCurrentEpisode(first);
+
+        assertThat(episode.path("content").asText()).isEqualTo(source.substring(source.indexOf('\n') + 1));
+        assertThat(episode.path("sourceSegments").findValuesAsText("id"))
+            .containsExactly("S0002", "S0003", "S0004", "S0005");
+        var trusted = first.runState().require("currentEpisodeSourceSegments", List.class);
+        assertThat(trusted).hasSize(4);
+        var narration = (EpisodeSourceSegmenter.EpisodeSourceSegment) trusted.get(1);
+        assertThat(narration.type()).isEqualTo(EpisodeSourceSegmenter.SourceSegmentType.NARRATION);
+        assertThat(narration.id()).isEqualTo("S0003");
+        assertThat(first.runState().require("currentEpisodeContent", String.class)).isEqualTo(source);
+        assertThat(service.readCurrentEpisode(second).path("content").asText()).isEqualTo(source);
+    }
+
+    @Test
     void trustedStoryboardExecutionReadsCurrentEpisodeWithoutHttpPrincipalPermissionLookup() {
         ToolExecutionContext storyboardContext = new ToolExecutionContext(
             tenantId, context.userId(), projectId, episodeId, scriptId, 9001L, null, 8001L,

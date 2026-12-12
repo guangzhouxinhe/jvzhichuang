@@ -9,6 +9,7 @@ import com.antshorttv.workflowagent.run.WorkflowAgentModelCall;
 import com.antshorttv.workflowagent.run.WorkflowAgentRunInput;
 import com.antshorttv.workflowagent.run.WorkflowAgentRunResult;
 import com.antshorttv.workflowagent.run.WorkflowAgentRunner;
+import com.antshorttv.workflowagent.tool.FirstEpisodeStoryboardSource;
 import com.antshorttv.workflowagent.tool.StoryboardToolDataService;
 import java.util.List;
 import java.util.Map;
@@ -58,6 +59,24 @@ public class StoryboardAgentAdapter {
         AiExecutionContext executionContext,
         boolean overwriteMaterials
     ) {
+        return execute(operation, episodeId, executionContext, overwriteMaterials, false);
+    }
+
+    public Execution execute(
+        ScriptAiOperationEntity operation,
+        Long episodeId,
+        AiExecutionContext executionContext,
+        boolean overwriteMaterials,
+        boolean overwritePrompts
+    ) {
+        List<Map<String, String>> protectedRanges;
+        try {
+            protectedRanges = overwritePrompts
+                ? storyboards.protectedSourceRanges(operation.tenantId, operation.projectId, episodeId, true)
+                : storyboards.protectedSourceRanges(operation.tenantId, operation.projectId, episodeId);
+        } catch (com.antshorttv.common.BusinessException exception) {
+            throw new NonRetryableStoryboardException(exception.getMessage(), exception);
+        }
         Long modelId = executionContext.task().resolvedModelId == null
             ? executionContext.task().requestedModelId : executionContext.task().resolvedModelId;
         EpisodePromptContextService.Prepared prepared = contexts == null
@@ -70,7 +89,8 @@ public class StoryboardAgentAdapter {
             executionContext.task().executionVersion, modelId, null,
             prepared == null ? null : prepared.commonPrefix(),
             prepared == null ? null : prepared.cacheKey(), Map.of())
-            .withTrustedToolState(Map.of("materialOverwrite", overwriteMaterials));
+            .withTrustedToolState(Map.of("materialOverwrite", overwriteMaterials, "overwritePrompts", overwritePrompts,
+                "protectedSourceRanges", protectedRanges, FirstEpisodeStoryboardSource.TRUSTED_RUN, true));
         try {
             WorkflowAgentRunResult run = runner.runFormal(input);
             if (!storyboards.hasCompleteRunSet(

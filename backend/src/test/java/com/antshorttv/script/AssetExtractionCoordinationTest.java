@@ -302,7 +302,8 @@ class AssetExtractionCoordinationTest {
         var context=new com.antshorttv.workflowagent.tool.ToolExecutionContext(tenant,tenant,project,episode,script,operation.id,null,run,
             execution.task().id,execution.claim().attemptId(),execution.task().executionVersion,
             java.util.Set.of("SCRIPT:VIEW","SCRIPT:EDIT"),null,state,null);
-        tools.readCurrentEpisode(context);
+        var episodeInput=tools.readCurrentEpisode(context);
+        assertThat(episodeInput.path("propIdentityRules").asText()).contains("张三的手机", "张三的新手机", "张三的旧手机", "张三坏掉的手机", "归属不明不得猜测");
         tools.saveEpisodeAssets(context,new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
             {"schemaVersion":1,"characters":[],"characterLooks":[],"scenes":[],"props":[
              {"localKey":"p1","name":"徽章","aliases":[],"evidence":"徽章","prompt":"金色圆形徽章"}],"propVariants":[]}

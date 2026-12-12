@@ -7,6 +7,21 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class EpisodePromptContextServiceTest {
+    @Test void firstEpisodeStoryboardDoesNotLoadUnfilteredCachedPrefix() {
+        var jdbc = mock(JdbcTemplate.class);
+        var repository = mock(EpisodePromptContextRepository.class);
+        var service = new EpisodePromptContextService(jdbc, new EpisodePromptContextFactory(new ObjectMapper()), repository);
+        when(jdbc.queryForList(anyString(), any(Object[].class)))
+            .thenReturn(java.util.List.of(java.util.Map.of("episode_no", 1, "content", "人物小传：", "content_fingerprint", "fp")));
+        var operation = new ScriptAiOperationEntity();
+        operation.tenantId = 1L;
+        operation.projectId = 2L;
+        operation.scriptId = 3L;
+
+        assertThat(service.prepareStoryboard(operation, 4L, 5L)).isNull();
+        verifyNoInteractions(repository);
+    }
+
     @Test void reextractionRejectsMissingModelBeforeAnyDatabaseRead() {
         var jdbc=mock(JdbcTemplate.class);
         var repository=mock(EpisodePromptContextRepository.class);

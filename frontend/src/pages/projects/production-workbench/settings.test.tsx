@@ -1144,6 +1144,28 @@ describe('ProductionWorkbenchSettings', () => {
     expect(screen.getByRole('button', { name: `查看${name}视觉形象` })).toBeInTheDocument();
   });
 
+  it('finds characters by a partial alias and shows aliases in the visual gallery', async () => {
+    mocks.queryAssetSettingsSummary.mockResolvedValue({ data: {
+      ...workspace,
+      characters: [
+        { ...workspace.characters[0], name: '助理', aliases: ['恒远助理', '行政助理'] },
+        { ...workspace.characters[0], id: 99, name: '天盛助理', aliases: [] },
+      ],
+    } });
+    render(<ProductionWorkbenchSettings />);
+    await screen.findByRole('button', { name: '查看天盛助理视觉形象' });
+    const input = screen.getByRole('textbox', { name: '搜索资产' });
+    fireEvent.change(input, { target: { value: ' 恒远 ' } });
+    expect(screen.queryByRole('button', { name: '查看天盛助理视觉形象' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '查看助理视觉形象' }));
+    const gallery = within(await screen.findByRole('region', { name: '视觉形象画廊' }));
+    expect(gallery.getByText('别名：恒远助理、行政助理')).toBeInTheDocument();
+    fireEvent.click(gallery.getByRole('button', { name: '关闭视觉形象' }));
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: '查看天盛助理视觉形象' }));
+    expect(within(await screen.findByRole('region', { name: '视觉形象画廊' })).getByText('别名：无')).toBeInTheDocument();
+  });
+
   it('selects only search matches and clears hidden selections when the query or category changes', async () => {
     mocks.queryAssetSettingsSummary.mockResolvedValue({ data: {
       projectId: 1,

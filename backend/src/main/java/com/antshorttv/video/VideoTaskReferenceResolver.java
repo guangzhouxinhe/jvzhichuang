@@ -40,6 +40,7 @@ public class VideoTaskReferenceResolver {
         Map<String, Object> row = switch (reference.sourceType()) {
             case "ASSET_VISUAL_VARIANT" -> imageVariant(tenantId, projectId, reference.sourceId());
             case "STORYBOARD_FIRST_FRAME" -> storyboardFirstFrame(tenantId, projectId, reference.sourceId());
+            case "VIDEO_FRAME" -> videoFrame(tenantId, projectId, reference);
             case "IMAGE_MATERIAL", "VIDEO_MATERIAL", "AUDIO_MATERIAL" ->
                 material(tenantId, projectId, reference);
             default -> throw invalid(reference, "不支持的素材来源。");
@@ -100,6 +101,27 @@ public class VideoTaskReferenceResolver {
              where s.id = ? and s.tenant_id = ? and s.project_id = ? and s.deleted_at is null
             """, storyboardId, tenantId, projectId);
         return requireOne(rows, "分镜首帧不存在、已删除或未生成有效图片。");
+    }
+
+    private Map<String, Object> videoFrame(
+        Long tenantId, Long projectId, StoryboardPromptCompiler.Reference reference
+    ) {
+        if (!"IMAGE".equals(reference.mediaType())) {
+            throw invalid(reference, "视频帧必须作为图片引用。");
+        }
+        return requireOne(jdbc.queryForList("""
+            select concat('EP', s.episode_no, ' · 分镜 ', s.shot_no,
+                          ' · 视频版本 #', f.source_video_result_id, ' · ', f.frame_time_seconds, 's') display_name,
+                   r.storage_path, r.image_url media_url, r.mime_type, r.file_size,
+                   r.width, r.height, null duration_seconds, null fps, null media_format
+              from ai_image_result r
+              join video_frame_capture f on f.image_result_id=r.id
+                   and f.tenant_id=r.tenant_id and f.project_id=r.project_id
+              join storyboard s on s.id=f.storyboard_id
+                   and s.tenant_id=r.tenant_id and s.project_id=r.project_id
+             where r.id=? and r.tenant_id=? and r.project_id=?
+                   and r.target_type='VIDEO_FRAME' and r.target_id=f.storyboard_id and r.status='ACTIVE'
+            """, reference.sourceId(), tenantId, projectId), "视频帧不存在、已删除或不可用。");
     }
 
     private Map<String, Object> material(

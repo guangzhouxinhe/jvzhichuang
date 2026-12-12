@@ -249,13 +249,26 @@
   border-color: var(--app-color-primary, #6258ed);
   background: var(--app-color-primary-bg, #f0edff);
 }
-.audioRow label {
+.audioChoice {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.audioChoice label {
   display: flex;
   gap: 12px;
   align-items: center;
   flex: 1;
   min-width: 0;
   cursor: pointer;
+}
+.audioChoice:has(button) label {
+  flex: 0 1 auto;
+}
+.audioChoice > span {
+  flex-shrink: 0;
 }
 .audioRow label > span {
   min-width: 0;
@@ -272,7 +285,7 @@
   flex-shrink: 0;
   accent-color: var(--app-color-primary, #6258ed);
 }
-.audioRow :global(.ant-btn) {
+.audioRow > :global(.ant-btn) {
   border: 1px solid var(--app-color-border-secondary, #eeedf5);
   border-radius: 50%;
   width: 29px;

@@ -12,7 +12,71 @@ class VideoReferenceSubsetSelectorTest {
     private final ObjectMapper json = new ObjectMapper();
 
     @Test
-    void ranksRolesDeduplicatesMixedMediaAndReportsModelLimitOmissions() throws Exception {
+    void preservesAttachmentNumberingWhenRolePriorityDiffersFromDocumentOrder() throws Exception {
+        var firstImage = resolved("IMAGE", 41L, "SUPPORTING", 0, true, null);
+        var secondImage = resolved("IMAGE", 42L, "MAIN", 1, true, null);
+        var selection = new VideoReferenceSubsetSelector().select(List.of(firstImage, secondImage),
+            json.readTree("{\"image\":{\"maxCount\":2}}"));
+        assertThat(selection.kept()).extracting(item -> item.reference().sourceId())
+            .containsExactly(41L, 42L);
+        assertThat(selection.kept()).extracting(item -> item.reference().compiledLabel())
+            .containsExactly("IMAGE1", "IMAGE2");
+    }
+
+    @Test
+    void rejectsDroppingInlineReferencesAtModelLimits() throws Exception {
+        for (String media : List.of("IMAGE", "VIDEO", "AUDIO")) {
+            var explicit = resolved(media, 45L, null, 2, false, new BigDecimal("3"));
+            var constraints = json.readTree("{\"" + media.toLowerCase() + "\":{\"maxCount\":0}}");
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                new VideoReferenceSubsetSelector().select(List.of(explicit), constraints))
+                .isInstanceOf(com.antshorttv.common.BusinessException.class)
+                .hasMessageContaining("ref-45");
+        }
+    }
+
+    @Test
+    void rejectsDroppingInlineTimedMediaButAllowsDeduplication() throws Exception {
+        for (String media : List.of("VIDEO", "AUDIO")) {
+            var explicit = resolved(media, 45L, null, 2, false, new BigDecimal("3"));
+            var constraints = json.readTree("{\"" + media.toLowerCase()
+                + "\":{\"maxTotalDurationSeconds\":2}}");
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                new VideoReferenceSubsetSelector().select(List.of(explicit), constraints))
+                .isInstanceOf(com.antshorttv.common.BusinessException.class);
+        }
+        var image = resolved("IMAGE", 45L, null, 2, false, null);
+        var selection = new VideoReferenceSubsetSelector().select(List.of(image, image),
+            json.readTree("{\"image\":{\"maxCount\":1}}"));
+        assertThat(selection.kept()).containsExactly(image);
+        assertThat(selection.omitted()).singleElement().satisfies(item ->
+            assertThat(item.reason()).isEqualTo("DUPLICATE_MEDIA"));
+    }
+
+    @Test
+    void rejectsCombinedContinuationAndBoundVideoOverflow() throws Exception {
+        var required = resolved("VIDEO", 42L, "CONTINUATION", 99, false, new BigDecimal("2"));
+        var optional = resolved("VIDEO", 20L, "MAIN", 0, true, new BigDecimal("5"));
+        var constraints = json.readTree("{\"video\":{\"maxCount\":1,\"maxTotalDurationSeconds\":5}}");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            new VideoReferenceSubsetSelector().select(List.of(optional, required), constraints))
+            .isInstanceOf(com.antshorttv.common.BusinessException.class);
+    }
+
+    @Test
+    void rejectsLimitsThatWouldDiscardRequiredContinuation() throws Exception {
+        var required = resolved("VIDEO", 42L, "CONTINUATION", 0, false, new BigDecimal("2"));
+        for (String rules : List.of("{\"video\":{\"maxCount\":0}}",
+            "{\"video\":{\"maxTotalDurationSeconds\":1}}")) {
+            var constraints = json.readTree(rules);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                new VideoReferenceSubsetSelector().select(List.of(required), constraints))
+                .isInstanceOf(com.antshorttv.common.BusinessException.class);
+        }
+    }
+
+    @Test
+    void rejectsFormalImageOverflowInsteadOfLeavingDanglingPromptLabels() throws Exception {
         var references = List.of(
             resolved("IMAGE", 4L, "TRANSITION", 3, true, null),
             resolved("VIDEO", 20L, null, 4, false, new BigDecimal("5")),
@@ -26,18 +90,10 @@ class VideoReferenceSubsetSelectorTest {
              "audio":{"maxCount":1,"maxTotalDurationSeconds":10}}
             """);
 
-        VideoReferenceSubsetSelector.Selection selection =
-            new VideoReferenceSubsetSelector().select(references, constraints);
-
-        assertThat(selection.kept()).extracting(item -> item.reference().sourceId())
-            .containsExactly(1L, 2L, 20L, 30L);
-        assertThat(selection.omitted()).extracting(
-            VideoReferenceSubsetSelector.OmittedReference::sourceId,
-            VideoReferenceSubsetSelector.OmittedReference::reason)
-            .contains(
-                org.assertj.core.groups.Tuple.tuple(1L, "DUPLICATE_MEDIA"),
-                org.assertj.core.groups.Tuple.tuple(3L, "MODEL_COUNT_LIMIT"),
-                org.assertj.core.groups.Tuple.tuple(4L, "MODEL_COUNT_LIMIT"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            new VideoReferenceSubsetSelector().select(references, constraints))
+            .isInstanceOf(com.antshorttv.common.BusinessException.class)
+            .hasMessageContaining("ref-3");
     }
 
     private VideoTaskReferenceResolver.ResolvedReference resolved(

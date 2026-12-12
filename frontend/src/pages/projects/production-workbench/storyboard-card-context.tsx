@@ -1,4 +1,5 @@
 import type { ProjectModelOption } from './ai-config/service';
+import { PromptAssistantProvider } from './PromptAssistant';
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import type { PointEstimateOperation } from '@/services/point-estimate';
 import type { StoryboardEditorController } from './useStoryboardEditorController';
@@ -38,9 +39,10 @@ type ProviderProps = {
     generate: (reference: StoryboardAssetReference, key: string) => Promise<void>;
     generating: ReadonlySet<string>;
     loadVariants: (type: StoryboardAssetReference['assetType'], id: number, selected?: number | null, current?: number, pageSize?: number) => Promise<void>;
+    generateMissing?: (storyboard: StoryboardShot) => Promise<void>;
   };
   actions: {
-    add: (shot: StoryboardShot) => void; copy: (shot: StoryboardShot) => void; remove: (shot: StoryboardShot) => Promise<boolean>;
+    add: (shot: StoryboardShot, position: 'BEFORE' | 'AFTER') => Promise<void>; copy: (shot: StoryboardShot, position: 'BEFORE' | 'AFTER') => Promise<void>; remove: (shot: StoryboardShot) => Promise<boolean>;
     capture: (resultId: number, storyboardNo: number) => void;
     extractAudio?: (resultId: number, storyboardNo: number) => void;
     erase: (resultId: number, storyboardNo: number) => void;
@@ -122,7 +124,7 @@ export function StoryboardCardProvider(input: ProviderProps) {
     resources.episodes, referenceOptions, referenceThumbnails, resources.model, resources.modelId, resources.videoModels, resources.onModelChange, resources.aspectRatio, resources.modelConstraints, assets.generating,
   ]);
   return <ScopeContext.Provider value={scope}><ResourceContext.Provider value={shared}>
-    {input.children}
+    <PromptAssistantProvider key={input.projectId} projectId={input.projectId}>{input.children}</PromptAssistantProvider>
   </ResourceContext.Provider></ScopeContext.Provider>;
 }
 
@@ -196,8 +198,8 @@ export function useStoryboardMedia(id: number) {
 export function useStoryboardCardActions(id: number) {
   const scope = useScope();
   return useMemo(() => ({
-    add: () => scope.current.actions.add(shotFor(scope, id)),
-    copy: () => scope.current.actions.copy(shotFor(scope, id)),
+    add: (position: 'BEFORE' | 'AFTER') => scope.current.actions.add(shotFor(scope, id), position),
+    copy: (position: 'BEFORE' | 'AFTER') => scope.current.actions.copy(shotFor(scope, id), position),
     remove: () => scope.current.actions.remove(shotFor(scope, id)),
     capture: (resultId: number, storyboardNo: number) => scope.current.actions.capture(resultId, storyboardNo),
     extractAudio: (resultId: number, storyboardNo: number) => scope.current.actions.extractAudio?.(resultId, storyboardNo),
@@ -205,5 +207,6 @@ export function useStoryboardCardActions(id: number) {
     uploaded: (reference: Reference) => scope.current.assets.uploaded(reference),
     generateReferenceImage: (reference: StoryboardAssetReference, key: string) => scope.current.assets.generate(reference, key),
     loadVariants: (type: StoryboardAssetReference['assetType'], assetId: number, selected?: number | null, current?: number, pageSize?: number) => scope.current.assets.loadVariants(type, assetId, selected, current, pageSize),
+    generateMissing: () => scope.current.assets.generateMissing?.(shotFor(scope, id)) ?? Promise.resolve(),
   }), [scope, id]);
 }

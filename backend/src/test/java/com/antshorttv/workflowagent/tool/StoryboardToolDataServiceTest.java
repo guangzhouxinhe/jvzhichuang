@@ -21,10 +21,22 @@ import org.springframework.jdbc.core.JdbcTemplate;
 @SpringBootTest
 class StoryboardToolDataServiceTest {
     @Autowired private StoryboardToolDataService service;
+    @Autowired private ScreenplayToolDataService screenplay;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ObjectMapper json;
     @Autowired private EpisodeSourceSegmenter segmenter;
+    @Autowired private org.springframework.transaction.PlatformTransactionManager transactions;
     @Autowired private StoryboardPromptCompiler promptCompiler;
+    @Autowired private com.antshorttv.video.CharacterVoiceVideoReferences voiceReferences;
+    @Autowired private com.antshorttv.video.AiVideoTaskService videoTasks;
+    @Autowired private WorkflowToolRegistry tools;
+    @Autowired private com.antshorttv.workflowagent.run.WorkflowAgentRunRepository runs;
+    @Autowired private com.antshorttv.workflowagent.agent.WorkflowAgentService agents;
+    @Autowired private com.antshorttv.workflowagent.skill.WorkflowSkillService skills;
+    @org.springframework.boot.test.mock.mockito.SpyBean
+    private com.antshorttv.rbac.ProjectPermissionGuard projectPermissions;
+    @org.springframework.boot.test.mock.mockito.SpyBean
+    private com.antshorttv.storage.ObjectStorageService objectStorage;
 
     @org.springframework.boot.test.mock.mockito.SpyBean
     private com.antshorttv.script.StoryboardAssetReferenceRepository referenceRepository;
@@ -72,10 +84,381 @@ class StoryboardToolDataServiceTest {
     void freshStoryboardsDoNotRetireReferencesForNewIds() throws Exception {
         JsonNode saved = service.saveEpisodeStoryboards(context(), validPayload());
         assertThat(saved.path("storyboardCount").asInt()).isGreaterThan(0);
+        new WorkflowToolSchemaValidator().validate(new ScreenplayToolConfiguration()
+            .saveEpisodeStoryboardsTool(null, json).outputSchema(), saved);
         org.mockito.Mockito.verify(referenceRepository, org.mockito.Mockito.never()).replace(
             org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(),
             org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyList(),
             org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void openingReferenceBlockDoesNotReachSavedSourceOrVideoPrompt() throws Exception {
+        String text = "故事梗概：\n姐姐雨夜逃离旧屋。\n人物小传：\nSerena：古堡继承人。\n第一集\n"
+            + "▲Serena推开门。\nSerena：别动。\n▲门在身后关上。";
+        insertCharacter("Serena", "serena");
+        jdbc.update("update script_episode set content = ? where id = ?", text, episodeId);
+        ToolExecutionContext run = context();
+        run.runState().put(ScreenplayToolDataService.STORYBOARD_SOURCE_ONLY, true);
+        screenplay.readCurrentEpisode(run);
+        JsonNode payload = validPayload();
+        ((ObjectNode) payload.path("storyboards").get(0)).put("sourceTo", "S0008");
+
+        long id = service.saveEpisodeStoryboards(run, payload).path("storyboardIds").get(0).asLong();
+        var saved = jdbc.queryForMap("select shot_plan_json, video_prompt, dialogue from storyboard where id = ?", id);
+        assertThat(json.readTree(saved.get("shot_plan_json").toString()).path("sourceText").asText())
+            .isEqualTo("▲Serena推开门。\nSerena：别动。\n▲门在身后关上。");
+        assertThat(saved.get("video_prompt").toString()).contains("别动。").doesNotContain("继承人", "逃离旧屋");
+        assertThat(saved.get("dialogue").toString()).contains("别动。").doesNotContain("继承人");
+    }
+
+    @Test
+    void rejectsUnknownVideoFrameWithoutReplacingExistingStoryboards() throws Exception {
+        JsonNode payload = validPayload();
+        ((ObjectNode) payload.path("storyboards").get(0)).putArray("videoFrameIds").add(999999999L);
+        assertThatThrownBy(() -> service.saveEpisodeStoryboards(context(), payload)).hasMessageContaining("视频帧不存在");
+        assertThat(jdbc.queryForObject("select visual_description from storyboard where episode_id=? and deleted_at is null",
+            String.class, episodeId)).isEqualTo("old storyboard");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"2,false", "2,true", "3,false", "3,true"})
+    void materialOverwriteDoesNotAuthorizeDiscardingManualPromptEdits(int version, boolean overwrite) throws Exception {
+        String nodes = version == 2
+            ? "[{\"type\":\"text\",\"text\":\"Manually revised prompt\"}]"
+            : "[{\"type\":\"duration\",\"shotId\":\"manual\",\"seconds\":2.5}]";
+        String document = "{\"version\":" + version + ",\"manuallyEdited\":true,\"nodes\":" + nodes + "}";
+        jdbc.update("update storyboard set prompt_document_json=? where episode_id=?", document, episodeId);
+        JsonNode payload = validPayload();
+        assertThatThrownBy(() -> service.saveEpisodeStoryboards(context(overwrite), payload))
+            .hasMessageContaining("人工编辑");
+        assertThat(jdbc.queryForObject("select prompt_document_json from storyboard where episode_id=? and deleted_at is null",
+            String.class, episodeId)).isEqualTo(document);
+        assertThat(jdbc.queryForObject("select count(*) from storyboard where episode_id=?", Integer.class, episodeId)).isEqualTo(1);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"{", "", "null", "[]", "{}"})
+    void malformedExistingDocumentCannotBeOverwrittenByReparse(String document) throws Exception {
+        jdbc.update("update storyboard set prompt_document_json=? where episode_id=?", document, episodeId);
+        JsonNode payload = validPayload();
+        assertThatThrownBy(() -> service.saveEpisodeStoryboards(context(), payload))
+            .hasMessageContaining("无法读取");
+        assertThat(jdbc.queryForObject("select prompt_document_json from storyboard where episode_id=? and deleted_at is null",
+            String.class, episodeId)).isEqualTo(document);
+    }
+
+    @Test
+    void explicitPromptOverwriteReplacesManualBoardAndBuildsFreshTags() throws Exception {
+        JsonNode first = service.saveEpisodeStoryboards(context(), validPayload());
+        long oldId = first.path("storyboardIds").get(0).asLong();
+        jdbc.update("update storyboard set prompt_document_json=?,video_prompt='Manual prompt' where id=?",
+            "{\"version\":3,\"manuallyEdited\":true,\"nodes\":[{\"type\":\"text\",\"text\":\"Manual prompt\"}]}", oldId);
+        var overwrite = context();
+        overwrite.runState().put("overwritePrompts", true);
+        JsonNode result = service.saveEpisodeStoryboards(overwrite, validPayload());
+        long newId = result.path("storyboardIds").get(0).asLong();
+        assertThat(newId).isNotEqualTo(oldId);
+        assertThat(result.path("preservedStoryboardCount").asInt()).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from storyboard where id=? and deleted_at is not null", Integer.class, oldId)).isEqualTo(1);
+        String document = jdbc.queryForObject("select prompt_document_json from storyboard where id=?", String.class, newId);
+        assertThat(document).contains("\"duration\"", "\"dialogue\"").doesNotContain("Manual prompt", "\"manuallyEdited\":true");
+    }
+
+    @Test
+    void explicitPromptOverwriteRefreshesTheSameVideoBackedStoryboard() throws Exception {
+        long id = service.saveEpisodeStoryboards(context(), validPayload()).path("storyboardIds").get(0).asLong();
+        long videoId = addActiveVideo(id);
+        jdbc.update("update storyboard set current_video_result_id=?, current_video_url='/existing.mp4', video_prompt='Old prompt' where id=?",
+            videoId, id);
+        var overwrite = context();
+        overwrite.runState().put("overwritePrompts", true);
+        JsonNode payload = validPayload();
+        ((ObjectNode) payload.path("storyboards").get(0).path("shots").get(0)).put("action", "固定镜头拍摄安静的开场");
+        long sceneId = insertScene("走廊", "走廊");
+        ((ArrayNode) payload.path("storyboards").get(0).path("usedAssetKeys").path("scenes")).add("s_" + sceneId);
+
+        JsonNode result = service.saveEpisodeStoryboards(overwrite, payload);
+
+        assertThat(result.path("storyboardIds").get(0).asLong()).isEqualTo(id);
+        assertThat(jdbc.queryForObject("select current_video_result_id from storyboard where id=? and deleted_at is null",
+            Long.class, id)).isEqualTo(videoId);
+        assertThat(jdbc.queryForObject("select current_video_url from storyboard where id=?", String.class, id)).isEqualTo("/existing.mp4");
+        assertThat(jdbc.queryForObject("select video_prompt from storyboard where id=?", String.class, id)).contains("安静的开场");
+        assertThat(jdbc.queryForObject("select prompt_document_json from storyboard where id=?", String.class, id)).contains("安静的开场");
+        assertThat(jdbc.queryForObject("select asset_id from storyboard_asset_reference where storyboard_id=? and retired_at is null",
+            Long.class, id)).isEqualTo(sceneId);
+        assertThat(jdbc.queryForObject("select storyboard_id from ai_video_result where id=? and status='ACTIVE'",
+            Long.class, videoId)).isEqualTo(id);
+        assertThat(service.hasCompleteRunSet(tenantId, projectId, episodeId, 700L)).isTrue();
+    }
+
+    @Test
+    void historyWithoutSelectedVideoRejectsChangedSourceBoundaryWithoutReplacingAnyStoryboard() throws Exception {
+        var original = validPayload();
+        ArrayNode boards = (ArrayNode) original.path("storyboards");
+        ObjectNode first = (ObjectNode) boards.get(0);
+        ObjectNode second = first.deepCopy();
+        first.put("sourceTo", "S0002");
+        second.put("storyboardNo", 2);
+        boards.add(second);
+        var saved = service.saveEpisodeStoryboards(context(), original);
+        long firstId = saved.path("storyboardIds").get(0).asLong();
+        long secondId = saved.path("storyboardIds").get(1).asLong();
+        long videoId = addActiveVideo(firstId);
+        var overwrite = context();
+        overwrite.runState().put("overwritePrompts", true);
+
+        assertThatThrownBy(() -> service.saveEpisodeStoryboards(overwrite, validPayload())).hasMessageContaining("来源范围");
+
+        assertThat(jdbc.queryForList("select id from storyboard where episode_id=? and deleted_at is null order by storyboard_no",
+            Long.class, episodeId)).containsExactly(firstId, secondId);
+        assertThat(jdbc.queryForObject("select storyboard_id from ai_video_result where id=? and status='ACTIVE'",
+            Long.class, videoId)).isEqualTo(firstId);
+        assertThat(service.hasCompleteRunSet(tenantId, projectId, episodeId, 700L)).isTrue();
+    }
+
+    private long addActiveVideo(long storyboardId) {
+        jdbc.update("""
+            insert into ai_video_task
+              (tenant_id,project_id,storyboard_id,provider_code,model,prompt,duration_seconds,aspect_ratio,status,created_by,created_at,updated_at)
+            values (?,?,?,'test','test','prompt',4,'16:9','SUCCEEDED',?,now(),now())
+            """, tenantId, projectId, storyboardId, userId);
+        long taskId = jdbc.queryForObject("select id from ai_video_task where storyboard_id=?", Long.class, storyboardId);
+        jdbc.update("""
+            insert into ai_video_result (tenant_id,project_id,storyboard_id,task_id,video_url,storage_path,is_selected,status,created_at,updated_at)
+            values (?,?,?,?,'/existing.mp4','existing.mp4',false,'ACTIVE',now(),now())
+            """, tenantId, projectId, storyboardId, taskId);
+        return jdbc.queryForObject("select id from ai_video_result where task_id=?", Long.class, taskId);
+    }
+
+    @Test
+    void reparsingPreservesManualBoardIdentityAndTracksItWithoutChangingOriginalRun() throws Exception {
+        service.saveEpisodeStoryboards(context(), validPayload());
+        Long board = jdbc.queryForObject("select id from storyboard where episode_id=? and deleted_at is null", Long.class, episodeId);
+        ObjectNode manual = (ObjectNode) json.readTree(jdbc.queryForObject("select prompt_document_json from storyboard where id=?", String.class, board));
+        manual.put("manuallyEdited", true);
+        String original = json.writeValueAsString(manual);
+        jdbc.update("update storyboard set prompt_document_json=?,video_prompt='User edited prompt' where id=?", original, board);
+        var old = context();
+        var next = new ToolExecutionContext(tenantId, userId, projectId, episodeId, scriptId,
+            500L, null, 701L, 800L, 900L, 1, old.permissions(), old.deadline(), old.runState());
+        service.requireReparseAllowed(tenantId, projectId, episodeId);
+        assertThat(service.protectedSourceRanges(tenantId, projectId, episodeId))
+            .containsExactly(java.util.Map.of("sourceFrom", "S0001", "sourceTo", "S0003"));
+        JsonNode result = service.saveEpisodeStoryboards(next, validPayload());
+        assertThat(result.path("storyboardIds").get(0).asLong()).isEqualTo(board);
+        assertThat(result.path("preservedStoryboardCount").asInt()).isEqualTo(1);
+        new WorkflowToolSchemaValidator().validate(new ScreenplayToolConfiguration()
+            .saveEpisodeStoryboardsTool(null, json).outputSchema(), result);
+        assertThat(jdbc.queryForObject("select prompt_document_json from storyboard where id=?", String.class, board)).isEqualTo(original);
+        assertThat(jdbc.queryForObject("select video_prompt from storyboard where id=?", String.class, board)).isEqualTo("User edited prompt");
+        assertThat(jdbc.queryForObject("select generated_by_run_id from storyboard where id=?", Long.class, board)).isEqualTo(700L);
+        assertThat(service.hasCompleteRunSet(tenantId, projectId, episodeId, 701L)).isTrue();
+        service.annotateRunDiagnostics(tenantId, projectId, episodeId, 701L, 1, 0);
+        assertThat(jdbc.queryForObject("select prompt_document_json from storyboard where id=?", String.class, board)).isEqualTo(original);
+        String oldPlan = jdbc.queryForObject("select shot_plan_json from storyboard where id=?", String.class, board);
+        ObjectNode changedRange = (ObjectNode) json.readTree(oldPlan);
+        changedRange.put("sourceTo", "S0002");
+        jdbc.update("update storyboard set shot_plan_json=? where id=?", json.writeValueAsString(changedRange), board);
+        assertThatThrownBy(() -> service.saveEpisodeStoryboards(next, validPayload())).hasMessageContaining("来源范围");
+        assertThat(jdbc.queryForObject("select prompt_document_json from storyboard where id=? and deleted_at is null", String.class, board)).isEqualTo(original);
+        jdbc.update("update storyboard set shot_plan_json=? where id=?", oldPlan, board);
+        jdbc.update("update script_episode set content_fingerprint='changed' where id=?", episodeId);
+        assertThatThrownBy(() -> service.requireReparseAllowed(tenantId, projectId, episodeId)).hasMessageContaining("原文已变化");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {0, 1})
+    void reparsesUneditedBoardWhileKeepingManualBoardInTheSameEpisode(int deletedMember) throws Exception {
+        JsonNode payload = validPayload();
+        ArrayNode boards = (ArrayNode) payload.path("storyboards");
+        ObjectNode first = (ObjectNode) boards.get(0);
+        ObjectNode second = first.deepCopy();
+        first.put("sourceTo", "S0002");
+        second.put("storyboardNo", 2);
+        boards.add(second);
+        service.saveEpisodeStoryboards(context(), payload);
+        var oldIds = jdbc.queryForList("select id from storyboard where episode_id=? and deleted_at is null order by storyboard_no", Long.class, episodeId);
+        String oldDocument = jdbc.queryForObject("select prompt_document_json from storyboard where id=?", String.class, oldIds.get(0));
+        ObjectNode manual = (ObjectNode) json.readTree(oldDocument);
+        manual.put("manuallyEdited", true);
+        String retained = json.writeValueAsString(manual);
+        jdbc.update("update storyboard set prompt_document_json=? where id=?", retained, oldIds.get(0));
+        var old = context();
+        var next = new ToolExecutionContext(tenantId, userId, projectId, episodeId, scriptId,
+            500L, null, 701L, 800L, 900L, 1, old.permissions(), old.deadline(), old.runState());
+        JsonNode saved = service.saveEpisodeStoryboards(next, payload);
+        assertThat(saved.path("preservedStoryboardCount").asInt()).isEqualTo(1);
+        assertThat(saved.path("storyboardIds").get(0).asLong()).isEqualTo(oldIds.get(0));
+        assertThat(saved.path("storyboardIds").get(1).asLong()).isNotEqualTo(oldIds.get(1));
+        assertThat(jdbc.queryForObject("select count(*) from storyboard where id=? and deleted_at is not null", Integer.class, oldIds.get(1))).isEqualTo(1);
+        assertThat(service.hasCompleteRunSet(tenantId, projectId, episodeId, 701L)).isTrue();
+        assertThat(service.hasCompleteRunSet(tenantId, projectId, episodeId, 700L)).isFalse();
+        service.annotateRunDiagnostics(tenantId, projectId, episodeId, 701L, 2, 1);
+        assertThat(jdbc.queryForObject("select prompt_document_json from storyboard where id=?", String.class, oldIds.get(0))).isEqualTo(retained);
+        JsonNode repeated = service.saveEpisodeStoryboards(next, payload);
+        assertThat(repeated.path("storyboardIds").get(0).asLong()).isEqualTo(oldIds.get(0));
+        assertThat(service.hasCompleteRunSet(tenantId, projectId, episodeId, 701L)).isTrue();
+        assertThat(jdbc.queryForObject("select count(*) from storyboard_run_member where tenant_id=? and run_id=701", Integer.class, tenantId)).isEqualTo(2);
+        jdbc.update("update storyboard set deleted_at=now() where id=?", repeated.path("storyboardIds").get(deletedMember).asLong());
+        assertThat(service.hasCompleteRunSet(tenantId, projectId, episodeId, 701L)).isFalse();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void reparseWaitsForConcurrentManualCommitAndPreservesLatestDocument(boolean sourceChanged) throws Exception {
+        JsonNode payload = validPayload();
+        Long board = service.saveEpisodeStoryboards(context(), payload).path("storyboardIds").get(0).asLong();
+        service.requireReparseAllowed(tenantId, projectId, episodeId);
+        assertThat(service.protectedSourceRanges(tenantId, projectId, episodeId)).isEmpty();
+        ObjectNode manual = (ObjectNode) json.readTree(jdbc.queryForObject(
+            "select prompt_document_json from storyboard where id=?", String.class, board));
+        manual.put("manuallyEdited", true);
+        String latestDocument = json.writeValueAsString(manual);
+        var old = context();
+        var next = new ToolExecutionContext(tenantId, userId, projectId, episodeId, scriptId,
+            500L, null, 701L, 800L, 900L, 1, old.permissions(), old.deadline(), old.runState());
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var pending = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<JsonNode>>();
+        try {
+            new org.springframework.transaction.support.TransactionTemplate(transactions).executeWithoutResult(status -> {
+                jdbc.queryForObject("select id from script_episode where id=? for update", Long.class, episodeId);
+                jdbc.update("update storyboard set prompt_document_json=?,video_prompt='Concurrent manual edit' where id=?",
+                    latestDocument, board);
+                if (sourceChanged) jdbc.update("update script_episode set content_fingerprint='concurrent-change' where id=?", episodeId);
+                pending.set(executor.submit(() -> {
+                    started.countDown();
+                    return service.saveEpisodeStoryboards(next, payload);
+                }));
+                try {
+                    assertThat(started.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                    assertThatThrownBy(() -> pending.get().get(250, java.util.concurrent.TimeUnit.MILLISECONDS))
+                        .isInstanceOf(java.util.concurrent.TimeoutException.class);
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(error);
+                }
+            });
+            if (sourceChanged) {
+                assertThatThrownBy(() -> pending.get().get(10, java.util.concurrent.TimeUnit.SECONDS))
+                    .isInstanceOf(java.util.concurrent.ExecutionException.class)
+                    .hasCauseInstanceOf(WorkflowToolValidationException.class)
+                    .hasMessageContaining("当前剧集内容已变化");
+            } else {
+                JsonNode saved = pending.get().get(10, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(saved.path("storyboardIds").get(0).asLong()).isEqualTo(board);
+                assertThat(saved.path("preservedStoryboardCount").asInt()).isEqualTo(1);
+            }
+            assertThat(jdbc.queryForObject("select prompt_document_json from storyboard where id=?", String.class, board))
+                .isEqualTo(latestDocument);
+            assertThat(jdbc.queryForObject("select video_prompt from storyboard where id=?", String.class, board))
+                .isEqualTo("Concurrent manual edit");
+            assertThat(service.hasCompleteRunSet(tenantId, projectId, episodeId, 701L)).isEqualTo(!sourceChanged);
+        } finally {
+            executor.shutdownNow();
+            assertThat(executor.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void failedMixedReparseRollsBackRetirementAndPreservedMembership() throws Exception {
+        JsonNode payload = validPayload();
+        ArrayNode boards = (ArrayNode) payload.path("storyboards");
+        ObjectNode first = (ObjectNode) boards.get(0);
+        ObjectNode second = first.deepCopy();
+        first.put("sourceTo", "S0002");
+        second.put("storyboardNo", 2);
+        boards.add(second);
+        service.saveEpisodeStoryboards(context(), payload);
+        var oldIds = jdbc.queryForList("select id from storyboard where episode_id=? and deleted_at is null order by storyboard_no", Long.class, episodeId);
+        ObjectNode manual = (ObjectNode) json.readTree(jdbc.queryForObject("select prompt_document_json from storyboard where id=?", String.class, oldIds.get(0)));
+        manual.put("manuallyEdited", true);
+        String retained = json.writeValueAsString(manual);
+        jdbc.update("update storyboard set prompt_document_json=? where id=?", retained, oldIds.get(0));
+        var old = context();
+        var next = new ToolExecutionContext(tenantId, userId, projectId, episodeId, scriptId,
+            500L, null, 701L, 800L, 900L, 1, old.permissions(), old.deadline(), old.runState());
+        String constraint = "reject_reparse_" + tenantId;
+        jdbc.execute("alter table storyboard add constraint " + constraint
+            + " check (tenant_id <> " + tenantId + " or generated_by_run_id <> 701)");
+        try {
+            assertThatThrownBy(() -> service.saveEpisodeStoryboards(next, payload))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+            assertThat(jdbc.queryForList("select id from storyboard where episode_id=? and deleted_at is null order by storyboard_no", Long.class, episodeId))
+                .containsExactlyElementsOf(oldIds);
+            assertThat(jdbc.queryForObject("select count(*) from storyboard_run_member where tenant_id=? and run_id=701", Integer.class, tenantId)).isZero();
+            assertThat(jdbc.queryForObject("select prompt_document_json from storyboard where id=?", String.class, oldIds.get(0))).isEqualTo(retained);
+            assertThat(service.hasCompleteRunSet(tenantId, projectId, episodeId, 701L)).isFalse();
+        } finally {
+            jdbc.execute("alter table storyboard drop constraint " + constraint);
+        }
+        JsonNode saved = service.saveEpisodeStoryboards(next, payload);
+        assertThat(saved.path("storyboardIds").get(0).asLong()).isEqualTo(oldIds.get(0));
+        assertThat(service.hasCompleteRunSet(tenantId, projectId, episodeId, 701L)).isTrue();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"false,false", "true,false", "false,true"})
+    void savesCrossEpisodeFrameAsStableMention(boolean retiredSource, boolean sameEpisode) throws Exception {
+        long sourceId = tenantId + 10_000_000;
+        long frameId = sourceId + 1;
+        jdbc.update("""
+            insert into storyboard(id,tenant_id,project_id,episode_no,shot_no,visual_description,status,created_by,created_at,updated_at)
+            values(?,?,?,7,9,'source','DRAFT',?,now(),now())
+            """, sourceId, tenantId, projectId, userId);
+        if (sameEpisode) jdbc.update("update storyboard set episode_id=?,script_id=?,episode_no=1 where id=?",
+            episodeId, scriptId, sourceId);
+        jdbc.update("""
+            insert into ai_image_result(id,tenant_id,project_id,target_type,target_id,image_url,storage_path,mime_type,width,height,file_size,is_selected,status,created_at,updated_at)
+            values(?,?,?,'VIDEO_FRAME',?,'/frame','frames/original.png','image/png',720,1280,1000,false,'ACTIVE',now(),now())
+            """, frameId, tenantId, projectId, sourceId);
+        jdbc.update("""
+            insert into video_frame_capture(image_result_id,tenant_id,project_id,source_video_result_id,storyboard_id,frame_time_seconds,session_token,created_by,created_at)
+            values(?,?,?,90,?,2.5,?,?,now())
+            """, frameId, tenantId, projectId, sourceId, UUID.randomUUID().toString(), userId);
+        JsonNode payload = validPayload();
+        ((ObjectNode) payload.path("storyboards").get(0)).putArray("videoFrameIds").add(frameId);
+        if (retiredSource) jdbc.update("update storyboard set deleted_at=now() where id=?", sourceId);
+        service.saveEpisodeStoryboards(context(), payload);
+        JsonNode document = json.readTree(jdbc.queryForObject(
+            "select prompt_document_json from storyboard where episode_id=? and deleted_at is null", String.class, episodeId));
+        assertThat(document.path("nodes").findValuesAsText("sourceType")).contains("VIDEO_FRAME");
+        JsonNode frame = java.util.stream.StreamSupport.stream(document.path("nodes").spliterator(), false)
+            .filter(node -> "VIDEO_FRAME".equals(node.path("sourceType").asText())).findFirst().orElseThrow();
+        assertThat(frame.path("sourceId").asLong()).isEqualTo(frameId);
+        assertThat(frame.path("displayName").asText()).contains(sameEpisode ? "EP1" : "EP7", "9", "2.5");
+        var compiled = promptCompiler.compile(document, List.of());
+        assertThat(compiled.references()).anySatisfy(reference -> {
+            assertThat(reference.sourceType()).isEqualTo("VIDEO_FRAME");
+            assertThat(reference.sourceId()).isEqualTo(frameId);
+        });
+        if (sameEpisode) {
+            assertThat(jdbc.queryForObject("select deleted_at from storyboard where id=?", java.sql.Timestamp.class, sourceId)).isNotNull();
+            assertThat(jdbc.queryForObject("select status from ai_image_result where id=?", String.class, frameId)).isEqualTo("ACTIVE");
+            service.saveEpisodeStoryboards(context(), payload);
+            JsonNode reparsed = json.readTree(jdbc.queryForObject(
+                "select prompt_document_json from storyboard where episode_id=? and deleted_at is null", String.class, episodeId));
+            assertThat(promptCompiler.compile(reparsed, List.of()).references()).anySatisfy(reference -> {
+                assertThat(reference.sourceType()).isEqualTo("VIDEO_FRAME");
+                assertThat(reference.sourceId()).isEqualTo(frameId);
+            });
+        }
+    }
+
+    @Test
+    void rejectsMismatchedFrameWithoutRetiringSavedStoryboards() throws Exception {
+        savesCrossEpisodeFrameAsStableMention(false, false);
+        long frameId = tenantId + 10_000_001;
+        var before = jdbc.queryForList("select id,prompt_document_json from storyboard where episode_id=? and deleted_at is null", episodeId);
+        jdbc.update("update ai_image_result set target_id=target_id+100 where id=?", frameId);
+        JsonNode payload = validPayload();
+        ((ObjectNode) payload.path("storyboards").get(0)).putArray("videoFrameIds").add(frameId);
+        assertThatThrownBy(() -> service.saveEpisodeStoryboards(context(), payload))
+            .hasMessageContaining("视频帧");
+        assertThat(jdbc.queryForList("select id,prompt_document_json from storyboard where episode_id=? and deleted_at is null", episodeId))
+            .isEqualTo(before);
     }
 
     @Test
@@ -109,6 +492,237 @@ class StoryboardToolDataServiceTest {
     }
 
     @Test
+    void bindsSourceSpeechToUniqueCharacterWithoutRewritingItsOriginalText() throws Exception {
+        Long character = insertCharacter("Serena", "serena");
+        service.saveEpisodeStoryboards(context(), validPayload());
+        JsonNode document = json.readTree(jdbc.queryForObject(
+            "select prompt_document_json from storyboard where episode_id=? and deleted_at is null", String.class, episodeId));
+        var sounds = new java.util.ArrayList<JsonNode>();
+        document.path("nodes").forEach(node -> { if ("dialogue".equals(node.path("type").asText())) sounds.add(node); });
+        assertThat(sounds).singleElement().satisfies(node -> {
+            assertThat(node.path("speakerId").asLong()).isEqualTo(character);
+            assertThat(node.path("speakerName").asText()).isEqualTo("Serena");
+            assertThat(node.path("text").asText()).isEqualTo("Serena: No...");
+            assertThat(node.path("voiceMode").asText()).isEqualTo("INHERIT");
+        });
+        Long other = insertCharacter("Other", "other");
+        jdbc.update("update character_asset set content_json=? where id=?", "{\"aliases\":[\"Serena\"]}", other);
+        service.saveEpisodeStoryboards(context(), validPayload());
+        JsonNode ambiguous = json.readTree(jdbc.queryForObject(
+            "select prompt_document_json from storyboard where episode_id=? and deleted_at is null", String.class, episodeId));
+        ambiguous.path("nodes").forEach(node -> {
+            if ("dialogue".equals(node.path("type").asText())) {
+                assertThat(node.has("speakerId")).isFalse();
+                assertThat(node.path("speakerResolution").asText()).isEqualTo("AMBIGUOUS");
+            }
+        });
+    }
+
+    @Test
+    void ignoresMergedCharactersWhenBindingSpeech() throws Exception {
+        Long active = insertCharacter("Serena", "serena");
+        Long merged = insertCharacter("Old Serena", "old serena");
+        jdbc.update("update character_asset set content_json=?,merge_target_id=? where id=?",
+            "{\"aliases\":[\"Serena\"]}", active, merged);
+        service.saveEpisodeStoryboards(context(), validPayload());
+        JsonNode document = json.readTree(jdbc.queryForObject(
+            "select prompt_document_json from storyboard where episode_id=? and deleted_at is null", String.class, episodeId));
+        var sounds = java.util.stream.StreamSupport.stream(document.path("nodes").spliterator(), false)
+            .filter(node -> "dialogue".equals(node.path("type").asText())).toList();
+        assertThat(sounds).singleElement().satisfies(node -> {
+            assertThat(node.path("speakerId").asLong()).isEqualTo(active);
+            assertThat(node.path("voiceMode").asText()).isEqualTo("INHERIT");
+        });
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void bindsExplicitVoiceBySourceSegmentAndRejectsRetiredResource(boolean preserveManual) throws Exception {
+        Long speaker = insertCharacter("Serena", "serena");
+        String hash = UUID.randomUUID().toString().replace("-", "").repeat(2);
+        jdbc.update("""
+            insert into system_audio_asset(name,source_path,content_sha256,storage_path,mime_type,
+              file_size,duration_seconds,status,created_at,updated_at)
+            values ('Agent voice','test',?,?,'audio/wav',100,2,'ACTIVE',now(),now())
+            """, hash, "materials/0/system_audio/202612/" + hash + "/v1/original.wav");
+        Long audio = jdbc.queryForObject("select id from system_audio_asset where content_sha256=?", Long.class, hash);
+        JsonNode payload = validPayload();
+        ((ObjectNode) payload.path("storyboards").get(0)).putArray("voiceReferences").addObject()
+            .put("sourceSegmentId", "S0002").put("resourceType", "SYSTEM_AUDIO_ASSET").put("resourceId", audio);
+        Long preservedId = null;
+        String preservedDocument = null;
+        if (preserveManual) {
+            JsonNode initial = service.saveEpisodeStoryboards(context(), payload);
+            preservedId = initial.path("storyboardIds").get(0).asLong();
+            ObjectNode document = (ObjectNode) json.readTree(jdbc.queryForObject(
+                "select prompt_document_json from storyboard where id=?", String.class, preservedId));
+            document.put("manuallyEdited", true);
+            preservedDocument = json.writeValueAsString(document);
+            jdbc.update("update storyboard set prompt_document_json=? where id=?", preservedDocument, preservedId);
+        }
+        var invocation = org.mockito.Mockito.mock(com.antshorttv.ai.AiInvocationService.class);
+        var runner = new com.antshorttv.workflowagent.run.WorkflowAgentRunner(agents, skills, tools,
+            new WorkflowToolSchemaValidator(), invocation, runs,
+            org.mockito.Mockito.mock(com.antshorttv.workflowagent.run.WorkflowAgentScopeGuard.class),
+            new com.antshorttv.workflowagent.WorkflowAgentProperties(), json);
+        var now = java.time.LocalDateTime.now();
+        Long agentId = jdbc.queryForObject("select id from ai_workflow_agent where code='short-drama-storyboard'", Long.class);
+        Long modelId = jdbc.queryForObject("select id from ai_model where code='gpt-6-astra'", Long.class);
+        var agent = new com.antshorttv.workflowagent.agent.WorkflowAgentRecord(agentId, "short-drama-storyboard",
+            "Reference test", "", "Plan the episode", modelId, new java.math.BigDecimal("0.2"), 8192, 14,
+            "ENABLED", 0L, userId, userId, now, now, List.of(), List.of("read_current_episode",
+                "read_adjacent_episodes", "read_script_analysis", "read_project_context", "read_script_assets",
+                "search_voice_references", "save_episode_storyboards"));
+        var lookup = new com.antshorttv.ai.AiToolCall("lookup", "search_voice_references",
+            "{\"resourceType\":\"SYSTEM_AUDIO_ASSET\",\"resourceId\":" + audio + "}");
+        var save = new com.antshorttv.ai.AiToolCall("save", "save_episode_storyboards", json.writeValueAsString(payload));
+        org.mockito.Mockito.when(invocation.invokeText(org.mockito.ArgumentMatchers.any())).thenReturn(
+            com.antshorttv.ai.AiInvocationResult.text("reference-test", new com.antshorttv.ai.AiTextResponse(
+                null, "lookup-test", 1, 1, 2, 1L, java.util.Map.of(), "tool_calls", false, List.of(lookup)), null, null),
+            com.antshorttv.ai.AiInvocationResult.text("reference-test", new com.antshorttv.ai.AiTextResponse(
+                null, "save-test", 1, 1, 2, 1L, java.util.Map.of(), "tool_calls", false, List.of(save)), null, null));
+        var result = runner.runFormal(new com.antshorttv.workflowagent.run.WorkflowAgentExecutionPlan(agent, List.of(), tenantId),
+            new com.antshorttv.workflowagent.run.WorkflowAgentRunInput("short-drama-storyboard", "Plan the episode",
+                tenantId, projectId, episodeId, scriptId, 500L, null, userId, 800L, 900L, 1, null)
+                .withTrustedToolState(java.util.Map.of("protectedSourceRanges", service.protectedSourceRanges(tenantId, projectId, episodeId))));
+        assertThat(jdbc.queryForObject("select status from ai_workflow_agent_run where id=?", String.class, result.runId()))
+            .isEqualTo("SUCCESS");
+        assertThat(json.readTree(result.output()).path("preservedStoryboardCount").asInt(-1)).isEqualTo(preserveManual ? 1 : 0);
+        assertThat(service.hasCompleteRunSet(tenantId, projectId, episodeId, result.runId())).isTrue();
+        assertThat(jdbc.queryForList("select tool_code from ai_workflow_agent_run_step where run_id=? and step_type='TOOL' and status='SUCCESS' order by step_no",
+            String.class, result.runId())).containsExactlyElementsOf(agent.toolCodes());
+        String stored = jdbc.queryForObject("select prompt_document_json from storyboard where episode_id=? and deleted_at is null",
+            String.class, episodeId);
+        if (preserveManual) {
+            assertThat(stored).isEqualTo(preservedDocument);
+            assertThat(json.readTree(result.output()).path("storyboardIds").get(0).asLong()).isEqualTo(preservedId);
+        }
+        var sounds = java.util.stream.StreamSupport.stream(json.readTree(stored).path("nodes").spliterator(), false)
+            .filter(node -> "dialogue".equals(node.path("type").asText())).toList();
+        assertThat(sounds).singleElement().satisfies(node -> {
+            assertThat(node.path("speakerId").asLong()).isEqualTo(speaker);
+            assertThat(node.path("text").asText()).isEqualTo("Serena: No...");
+            assertThat(node.path("voiceMode").asText()).isEqualTo("EXPLICIT");
+            assertThat(node.path("voice").path("resourceId").asLong()).isEqualTo(audio);
+            assertThat(node.path("voice").path("sourceProjectId").asLong()).isEqualTo(projectId);
+        });
+        org.mockito.Mockito.doReturn(new com.antshorttv.security.TenantContext(userId, tenantId, 1L, "OWNER"))
+            .when(projectPermissions).require(tenantId, projectId, "AI_VOICE_TASK:VIEW");
+        org.mockito.Mockito.doReturn(new com.antshorttv.security.TenantContext(userId, tenantId, 1L, "OWNER"))
+            .when(projectPermissions).require(tenantId, projectId, "STORYBOARD:VIEW");
+        org.mockito.Mockito.doReturn(new com.antshorttv.security.TenantContext(userId, tenantId, 1L, "OWNER"))
+            .when(projectPermissions).require(tenantId, projectId, "AI_VIDEO_TASK:VIEW");
+        String storageKey = "materials/0/system_audio/202612/" + hash + "/v1/original.wav";
+        org.mockito.Mockito.doReturn("https://media.example/agent-voice.wav").when(objectStorage)
+            .modelAccessUrl(org.mockito.ArgumentMatchers.eq(storageKey), org.mockito.ArgumentMatchers.any(java.time.Duration.class));
+        Long boardId = jdbc.queryForObject("select id from storyboard where episode_id=? and deleted_at is null", Long.class, episodeId);
+        var savedDocument = json.readTree(stored);
+        var compiled = promptCompiler.compile(savedDocument);
+        var augmentation = voiceReferences.append(tenantId, projectId, boardId, List.of(), savedDocument);
+        assertThat(augmentation.references()).singleElement().satisfies(reference -> {
+            assertThat(reference.reference().mediaType()).isEqualTo("AUDIO");
+            assertThat(reference.reference().sourceType()).isEqualTo("SYSTEM_AUDIO_ASSET");
+            assertThat(reference.reference().sourceId()).isEqualTo(audio);
+            assertThat(reference.objectStoragePath()).isEqualTo(storageKey);
+        });
+        assertThat(augmentation.assignments()).singleElement().satisfies(assignment -> {
+            assertThat(assignment.characterId()).isEqualTo(speaker);
+            assertThat(assignment.resourceId()).isEqualTo(audio);
+        });
+        assertThat(augmentation.prompt(compiled.text(), augmentation.references()))
+            .contains("Serena: No...", "音频1", "3.8s");
+        var model = new com.antshorttv.ai.AiModelEntity();
+        model.setId(99L);
+        model.setModelCode("ep-agent-voice");
+        model.setConfigJson(jdbc.queryForObject("select config_json from ai_model where code='SEEDANCE_2_0_MINI'", String.class));
+        var project = new com.antshorttv.project.ProjectEntity();
+        project.aspectRatio = "9:16";
+        project.videoResolution = "720p";
+        var storyboard = new com.antshorttv.script.StoryboardEntity();
+        storyboard.id = boardId; storyboard.tenantId = tenantId; storyboard.projectId = projectId;
+        storyboard.promptDocumentJson = stored;
+        Object prepared = com.antshorttv.video.AgentVoiceRequestTestSupport.prepare(videoTasks, project, storyboard, model, compiled.text());
+        var task = new com.antshorttv.video.AiVideoTaskEntity();
+        task.prompt = compiled.text(); task.generateAudio = true; task.durationSeconds = 13;
+        task.aspectRatio = "9:16"; task.resolution = "720p";
+        task.compiledPrompt = org.springframework.test.util.ReflectionTestUtils.invokeMethod(prepared, "compiledPrompt");
+        task.requestSnapshotJson = org.springframework.test.util.ReflectionTestUtils.invokeMethod(prepared, "snapshotJson");
+        assertThat(task.requestSnapshotJson).contains("EXPLICIT", "S0002", "SYSTEM_AUDIO_ASSET", storageKey);
+        var received = new java.util.concurrent.atomic.AtomicReference<JsonNode>();
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v3/contents/generations/tasks", exchange -> {
+            received.set(json.readTree(exchange.getRequestBody().readAllBytes()));
+            byte[] response = "{\"id\":\"agent-voice-test\",\"status\":\"queued\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, response.length);
+            try (var output = exchange.getResponseBody()) { output.write(response); }
+        });
+        server.start();
+        try {
+            var codec = new com.antshorttv.ai.AiSecretCodec("agent-voice-test-key");
+            var config = new com.antshorttv.ai.AiProviderConfigEntity();
+            config.setBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v3");
+            config.setApiKeyCipher(codec.encrypt("test-key"));
+            new com.antshorttv.video.SeedanceArkVideoProviderAdapter(codec, json).submit(config, model, task, "agent-voice-test");
+            var content = received.get().path("content");
+            assertThat(content.get(0).path("text").asText()).isEqualTo(task.compiledPrompt)
+                .contains("Serena: No...", "3.8s", "音频1");
+            var audioEntries = java.util.stream.StreamSupport.stream(content.spliterator(), false)
+                .filter(entry -> "audio_url".equals(entry.path("type").asText())).toList();
+            assertThat(audioEntries).singleElement().satisfies(entry -> {
+                assertThat(entry.path("role").asText()).isEqualTo("reference_audio");
+                assertThat(entry.path("audio_url").path("url").asText()).isEqualTo("https://media.example/agent-voice.wav");
+            });
+        } finally { server.stop(0); }
+        JsonNode externalScope = payload.deepCopy();
+        ((ObjectNode) externalScope.path("storyboards").get(0).path("voiceReferences").get(0))
+            .put("sourceProjectId", projectId + 1);
+        assertThatThrownBy(() -> service.saveEpisodeStoryboards(context(), externalScope))
+            .hasMessageContaining("音色引用包含不支持的字段");
+        JsonNode duplicate = payload.deepCopy();
+        ArrayNode duplicatedReferences = (ArrayNode) duplicate.path("storyboards").get(0).path("voiceReferences");
+        duplicatedReferences.add(duplicatedReferences.get(0).deepCopy());
+        assertThatThrownBy(() -> service.saveEpisodeStoryboards(context(), duplicate)).hasMessageContaining("音色");
+        JsonNode wrongSegment = payload.deepCopy();
+        ((ObjectNode) wrongSegment.path("storyboards").get(0).path("voiceReferences").get(0))
+            .put("sourceSegmentId", "S0001");
+        assertThatThrownBy(() -> service.saveEpisodeStoryboards(context(), wrongSegment)).hasMessageContaining("音色");
+        Long ambiguous = insertCharacter("Other speaker", "other speaker");
+        jdbc.update("update character_asset set content_json=? where id=?", "{\"aliases\":[\"Serena\"]}", ambiguous);
+        assertThatThrownBy(() -> service.saveEpisodeStoryboards(context(), payload)).hasMessageContaining("音色");
+        jdbc.update("update character_asset set content_json='{}' where id=?", ambiguous);
+        jdbc.update("update system_audio_asset set status='DELETED' where id=?", audio);
+        assertThatThrownBy(() -> service.saveEpisodeStoryboards(context(), payload)).hasMessageContaining("音色");
+        assertThat(jdbc.queryForObject("select prompt_document_json from storyboard where episode_id=? and deleted_at is null",
+            String.class, episodeId)).isEqualTo(stored);
+    }
+
+    @Test
+    void preservesIndividualSoundSegmentsAndTheirOrderInPromptNodes() throws Exception {
+        String script = "Serena: First\n旁白: Between\nRowan: Last";
+        ToolExecutionContext execution = context();
+        execution.runState().put("currentEpisodeContent", script);
+        execution.runState().put("currentEpisodeSourceSegments", segmenter.segment(script));
+        JsonNode payload = validPayload();
+        ((ObjectNode) payload.path("storyboards").get(0).path("shots").get(0))
+            .putArray("soundSegmentIds").add("S0001").add("S0002").add("S0003");
+        service.saveEpisodeStoryboards(execution, payload);
+        JsonNode document = json.readTree(jdbc.queryForObject(
+            "select prompt_document_json from storyboard where episode_id=? and deleted_at is null",
+            String.class, episodeId));
+        var sounds = new java.util.ArrayList<JsonNode>();
+        document.path("nodes").forEach(node -> {
+            if ("dialogue".equals(node.path("type").asText())) sounds.add(node);
+        });
+        assertThat(sounds).extracting(node -> node.path("text").asText())
+            .containsExactly("Serena: First", "旁白: Between", "Rowan: Last");
+        assertThat(sounds).extracting(node -> node.path("sourceSegmentId").asText())
+            .containsExactly("S0001", "S0002", "S0003");
+        assertThat(sounds).extracting(node -> node.path("kind").asText())
+            .containsExactly("DIALOGUE", "NARRATION", "DIALOGUE");
+    }
+
+    @Test
     void atomicallyReplacesEpisodeAndRendersConfirmedPromptWithRoundedCompatibilityDuration() throws Exception {
         JsonNode saved = service.saveEpisodeStoryboards(context(), validPayload());
 
@@ -126,7 +740,17 @@ class StoryboardToolDataServiceTest {
             .startsWith("画风: 现代都市通用")
             .contains(StoryboardToolDataService.FIXED_MEDIA_CONSTRAINT)
             .contains("镜头4 3.8s", "[声音] 对白：Serena: No...", StoryboardToolDataService.FIXED_CONSISTENCY_CONSTRAINT);
-        assertThat(row.get("prompt_document_json").toString()).contains("\"version\":2", "\"nodes\"");
+        JsonNode prompt = new com.fasterxml.jackson.databind.ObjectMapper().readTree(row.get("prompt_document_json").toString());
+        assertThat(prompt.path("version").asInt()).isEqualTo(3);
+        var toolNodes = new java.util.ArrayList<JsonNode>();
+        prompt.path("nodes").forEach(toolNodes::add);
+        assertThat(toolNodes.stream().filter(node -> "duration".equals(node.path("type").asText())).toList())
+            .hasSize(4).allSatisfy(node -> assertThat(node.path("shotId").asText()).isNotBlank());
+        assertThat(toolNodes).anySatisfy(node -> {
+            assertThat(node.path("type").asText()).isEqualTo("dialogue");
+            assertThat(node.path("text").asText()).isEqualTo("Serena: No...");
+            assertThat(node.path("kind").asText()).isEqualTo("DIALOGUE");
+        });
         assertThat(row.get("shot_plan_json").toString()).contains("\"durationSeconds\":3.8");
         assertThat(row.get("shot_plan_json").toString())
             .contains("\"dialogue\":\"Serena: No...\"")
@@ -640,7 +1264,7 @@ class StoryboardToolDataServiceTest {
         state.put("currentEpisodeSourceSegments", segmenter.segment(source));
         state.put("materialOverwrite", materialOverwrite);
         return new ToolExecutionContext(tenantId, userId, projectId, episodeId, scriptId,
-            500L, null, 700L, 800L, 900L, 1, Set.of("SCRIPT:VIEW", "SCRIPT:EDIT"),
+            500L, null, 700L, 800L, 900L, 1, Set.of("MENU:SHORT_DRAMA_CREATION"),
             Instant.now().plusSeconds(30), state);
     }
 

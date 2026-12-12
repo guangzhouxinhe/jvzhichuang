@@ -5,7 +5,7 @@ import {
   PlusOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
-import { useAccess, useModel } from '@umijs/max';
+import { history, request, useAccess, useModel } from '@umijs/max';
 import {
   Alert,
   App,
@@ -13,6 +13,7 @@ import {
   Drawer,
   Form,
   Input,
+  Modal,
   Popconfirm,
   Select,
   Space,
@@ -26,8 +27,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminEmpty, AdminHeading, useAdminStyles } from '../admin-ui';
 import type { WorkflowSkill } from '../workflow-service';
 import {
-  copyWorkflowSkill,
-  createWorkflowSkill,
   deleteWorkflowSkill,
   queryTenantWorkflowSkill,
   queryTenantWorkflowSkills,
@@ -36,12 +35,10 @@ import {
   queryWorkflowSkill,
   queryWorkflowSkills,
   restoreTenantWorkflowSkill,
-  updateTenantWorkflowSkill,
-  updateWorkflowSkill,
 } from '../workflow-service';
 
 type EditorMode = 'create' | 'edit' | 'copy' | 'view';
-type SkillForm = { code: string; content: string };
+type SkillForm = { code: string; name: string; description: string; content: string; header: string };
 
 const builtinAgentNames = new Map([
   ['short-drama-global-understanding', '剧情全局理解'],
@@ -53,19 +50,13 @@ const builtinAgentNames = new Map([
 ]);
 
 import TenantSkillTemplatePicker from './TenantSkillTemplatePicker';
-import SkillFormatPanel, { checkSkill } from './SkillFormatPanel';
+import SkillFormatPanel from './SkillFormatPanel';
 import SkillOrganizePreview from './SkillOrganizePreview';
 import SkillFileImport from './SkillFileImport';
+import { joinSkill, skillTime, splitSkill } from './skill-document';
 
-const starter = `---
-name: my-skill
-description: 描述这个 Skill 提供的方法论
----
-
-# 使用说明
-
-在这里编写可被 Agent 按序加载的完整 Markdown 指令。
-`;
+const emptyForm = {code:'',name:'',description:'',content:'',header:''};
+type Draft = {id:string;code?:string;templateCode?:string;baseRevision?:string;name:string;description:string;content:string;revision:string;updatedAt:string};
 
 const errorMessage = (error: unknown, fallback: string) => {
   if (typeof error === 'object' && error && 'data' in error) {
@@ -91,6 +82,11 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
   const { message } = App.useApp();
   const [form] = Form.useForm<SkillForm>();
   const formatDraft = Form.useWatch('content',form);
+  const draftName = Form.useWatch('name', form);
+  const draftDescription = Form.useWatch('description', form);
+  const fullDraft = () => joinSkill(form.getFieldValue('header') || '', form.getFieldsValue());
+  const applyDocument = (text: string) => {form.setFieldsValue(splitSkill(text));setDirty(true);};
+  const formattedDraft = joinSkill(form.getFieldValue('header') || '', { name: draftName || '', description: draftDescription || '', content: formatDraft || '' });
   const [skills, setSkills] = useState<WorkflowSkill[]>([]);
   const [agentNames, setAgentNames] = useState(builtinAgentNames);
   const [query, setQuery] = useState('');
@@ -107,11 +103,13 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
   const [mode, setMode] = useState<EditorMode>();
   const organizedRevision = useRef<string | undefined>(undefined);
   const [source, setSource] = useState<WorkflowSkill>();
-  const editorIdentity = `${tenantId}:${mode}:${source?.code}:${source?.revision}`;
-  const activeEditor = useRef(editorIdentity);
-  activeEditor.current = editorIdentity;
   const [editorError, setEditorError] = useState<string>();
   const [conflict, setConflict] = useState(false);
+  const [dirty,setDirty] = useState(false);
+  const [leaveAction,setLeaveAction] = useState<(()=>void)>();
+  const [selectedTemplate,setSelectedTemplate] = useState<string>();
+  const draftUrl = '/api/workflow-skill-drafts';
+  const draftParams = tenantId === undefined ? {} : {tenantId};
 
   const load = useCallback(
     async (search?: string) => {
@@ -134,7 +132,16 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
         if (currentRequest !== requestId.current) return;
         // The team list enforces the same grant as writes; use its live decision for these buttons.
         setAuthorizedTenant(tenantId);
-        setSkills(response.data ?? []);
+        const drafts=await request<{data:Draft[]}>(draftUrl,{params:draftParams});
+        if (currentRequest !== requestId.current) return;
+        const draftRows:WorkflowSkill[]=drafts.data.map(d=>({code:d.code||'',name:d.name||'未命名草稿',description:d.description,content:d.content,revision:d.baseRevision||'NEW',baseRevision:d.baseRevision,
+          draftId:d.id,draftRevision:d.revision,templateCode:d.templateCode,updatedAt:d.updatedAt,scope:tenantMode?'TENANT':'SYSTEM',tenantId,tenantEditable:true,priority:tenantMode?200:100,referencingAgentCodes:[]}));
+        const term=(search || '').trim().toLowerCase();
+        const visibleDrafts=draftRows.filter(row=>(!term || `${row.code} ${row.name} ${row.description}`.toLowerCase().includes(term))
+          && (!scopeFilter || row.scope===scopeFilter) && (tenantFilter===undefined || row.tenantId===tenantFilter)
+          && (!agentFilter || (row.templateCode?.startsWith('short-drama-storyboard-production') ? agentFilter==='short-drama-storyboard'
+            : row.templateCode?.startsWith('short-drama-asset-') && agentFilter==='short-drama-asset-recognition')));
+        setSkills([...visibleDrafts,...(response.data ?? [])]);
         setTenantNames(
           (previous) =>
             new Map([
@@ -150,7 +157,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
       } catch (caught) {
         if (currentRequest === requestId.current) {
           setAuthorizedTenant(undefined);
-          if (tenantMode) { setSkills([]); setSource(undefined); setMode(undefined); }
+          if (tenantMode) setSkills([]);
           message.error(errorMessage(caught, '加载 Skill 失败'));
         }
       } finally {
@@ -211,6 +218,8 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
   );
 
   const openEditor = (editorMode: EditorMode, record?: WorkflowSkill) => {
+    setDirty(false);
+    setSelectedTemplate(record?.templateCode || (record && !record.draftId ? record.code : undefined));
     organizedRevision.current = undefined;
     setMode(editorMode);
     setSource(record);
@@ -220,9 +229,9 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
       record
         ? {
             code: editorMode === 'copy' ? `${record.code}-copy` : record.code,
-            content: record.content,
+            ...splitSkill(record.content),
           }
-        : { code: '', content: starter },
+        : emptyForm,
     );
   };
 
@@ -237,24 +246,31 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
   };
 
   const createTenantSkill = async (tenantSkillCode: string) => {
-    if (tenantId === undefined || templateLoading) return;
+    if (templateLoading) return;
     const currentRequest = ++templateRequestId.current;
     setTemplateLoading(true);
     try {
-      const response = await queryTenantWorkflowSkillTemplate(
+      const response = tenantId === undefined ? await queryWorkflowSkill(tenantSkillCode) : await queryTenantWorkflowSkillTemplate(
         tenantId,
         tenantSkillCode,
       );
       if (currentRequest !== templateRequestId.current) return;
       if (!response.data) throw new Error('系统 Skill 模板为空，请重试');
-      openEditor('create', {
+      const values=splitSkill(response.data.content);
+      setSelectedTemplate(tenantSkillCode);
+      if(tenantMode) setSource({
         ...response.data,
-        revision: 'NEW',
+        code: source?.draftId ? source.code : response.data.code,
+        draftId:source?.draftId,draftRevision:source?.draftRevision,
+      revision: source?.draftId ? source.revision : 'NEW',
+      baseRevision: source?.baseRevision,
         scope: 'TENANT',
         tenantId,
         priority: 200,
         tenantEditable: true,
       });
+      form.setFieldsValue({...values,...(tenantMode?{code:tenantSkillCode}:{})});
+      setDirty(true);
     } catch (caught) {
       if (currentRequest === templateRequestId.current)
         message.error(errorMessage(caught, '加载系统 Skill 模板失败，请重试'));
@@ -269,50 +285,24 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
     (tenantMode ? record.tenantEditable : record.scope !== 'TENANT');
 
   const validateContent = (_: unknown, value?: string) => {
-    if (!value?.trim()) return Promise.reject(new Error('请输入完整 SKILL.md'));
-    if (tenantMode) return Promise.resolve(); // Team drafts may use the system header for plain TXT.
-    const match = value.match(/^---\s*\n([\s\S]*?)\n---(?:\s*\n|$)/);
-    if (
-      !match ||
-      !/^name:\s*\S+/m.test(match[1]) ||
-      !/^description:\s*\S+/m.test(match[1])
-    ) {
-      return Promise.reject(
-        new Error('frontmatter 必须包含 name 和 description'),
-      );
-    }
+    if (!value?.trim()) return Promise.reject(new Error('请输入 Skill 正文'));
     return Promise.resolve();
   };
 
   const save = async () => {
-    const values = await form.validateFields();
+    await form.validateFields();
     setSaving(true);
     setEditorError(undefined);
     setConflict(false);
     try {
-      if (tenantId !== undefined && source) {
-        const checked = await checkSkill(tenantId, source.code, source.revision, values.content, organizedRevision.current);
-        if (activeEditor.current !== editorIdentity || values.content !== form.getFieldValue('content')) return;
-        if (!checked.valid) throw new Error(checked.issues.map(issue => issue.message).join('；'));
-        await updateTenantWorkflowSkill(
-          tenantId,
-          source.code,
-          values.content,
-          source.revision,
-          checked.templateRevision,
-        );
-      } else if (mode === 'edit' && source) {
-        await updateWorkflowSkill(source.code, values.content, source.revision);
-      } else if (mode === 'copy' && source) {
-        await copyWorkflowSkill(source.code, values.code);
-      } else {
-        await createWorkflowSkill(values.code, values.content);
-      }
+      const draft=await persistDraft();
+      await request(`${draftUrl}/${draft.id}/publish`,{method:'POST',params:draftParams,data:{expectedRevision:draft.revision}});
       message.success(
         tenantMode
           ? '团队 Skill 已保存，可在项目中选择'
           : 'Skill 已保存并立即生效',
       );
+      setDirty(false);
       setMode(undefined);
       await load(search);
     } catch (caught) {
@@ -324,8 +314,45 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
     }
   };
 
+  const persistDraft = async () => {
+    const values=form.getFieldsValue();
+    const {data}=await request<{data:Draft}>(draftUrl,{method:'POST',params:draftParams,data:{
+      id:source?.draftId,expectedRevision:source?.draftRevision,
+      code:tenantMode && mode==='create' && !source?.draftId ? undefined : values.code,
+      templateCode:selectedTemplate || source?.templateCode,
+      baseRevision:source?.baseRevision || (mode==='edit' && !source?.draftId ? source?.revision : 'NEW'),
+      name:values.name||'',description:values.description||'',content:fullDraft(),
+    }});
+    setSource({...source,code:data.code||'',name:data.name,description:data.description,content:data.content,
+      revision:data.baseRevision||'NEW',baseRevision:data.baseRevision,draftId:data.id,draftRevision:data.revision,
+      templateCode:data.templateCode,scope:tenantMode?'TENANT':'SYSTEM',tenantId,tenantEditable:true,priority:tenantMode?200:100,referencingAgentCodes:source?.referencingAgentCodes||[]});
+    setDirty(false);
+    return data;
+  };
+  const saveDraft = async (after?:()=>void) => {
+    setSaving(true);
+    try {await persistDraft();message.success('草稿已保存，未启用');after?.();await load(search);}
+    catch(error){setEditorError(errorMessage(error,'草稿保存失败'));}
+    finally{setSaving(false);}
+  };
+  const closeEditor = () => {templateRequestId.current++;setTemplateLoading(false);setMode(undefined);setDirty(false);};
+  const requestLeave = (action:()=>void) => {
+    if(saving) return;
+    if(dirty && mode && mode!=='view') setLeaveAction(()=>action); else action();
+  };
+  useEffect(()=>{
+    if((!dirty && !saving) || !mode || mode==='view') return;
+    const before=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};
+    window.addEventListener('beforeunload',before);
+    const unblock=history.block(transition=>{if(!saving)setLeaveAction(()=>()=>{unblock();transition.retry();});});
+    const tab=(event:Event)=>{event.preventDefault();if(!saving)setLeaveAction(()=>()=>{closeEditor();(event as CustomEvent<()=>void>).detail();});};
+    window.addEventListener('workflow-skill-leave',tab);
+    return ()=>{unblock();window.removeEventListener('beforeunload',before);window.removeEventListener('workflow-skill-leave',tab);};
+  },[dirty,mode,saving]);
+
   const reloadLatest = async () => {
     if (!source) return;
+    if(source.draftId){const {data}=await request<{data:Draft[]}>(draftUrl,{params:draftParams});const latest=data.find(d=>d.id===source.draftId);if(!latest)return;openEditor('edit',{...source,content:latest.content,name:latest.name,description:latest.description,code:latest.code||'',revision:latest.baseRevision||'NEW',baseRevision:latest.baseRevision,draftRevision:latest.revision,templateCode:latest.templateCode});return;}
     const response =
       tenantId === undefined
         ? await queryWorkflowSkill(source.code)
@@ -333,10 +360,11 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
     setSource(response.data);
     form.setFieldsValue({
       code: response.data.code,
-      content: response.data.content,
+      ...splitSkill(response.data.content),
     });
     setConflict(false);
     setEditorError(undefined);
+    setDirty(false);
   };
 
   const columns = useMemo<ColumnsType<WorkflowSkill>>(
@@ -361,6 +389,9 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
         ),
       },
       { title: '描述', dataIndex: 'description', ellipsis: true, width: 175 },
+      {title:'状态',width:100,render:(_,record)=><Tag color={record.draftId?'default':'green'}>{record.draftId?'草稿':'可用'}</Tag>},
+      { title: '最后修改时间（北京时间）', dataIndex: 'updatedAt', width: 190,
+        render: (value) => skillTime(value), sorter: (a, b) => (a.updatedAt || '').localeCompare(b.updatedAt || '') },
       {
         title: '系统内置',
         dataIndex: 'scope',
@@ -420,7 +451,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
                 type="link"
                 icon={<EditOutlined />}
                 onClick={() =>
-                  tenantMode
+                  record.draftId ? openEditor('edit',record) : tenantMode
                     ? void editTenantSkill(record)
                     : openEditor('edit', record)
                 }
@@ -428,7 +459,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
                 {tenantMode && record.scope !== 'TENANT' ? '自定义' : '编辑'}
               </Button>
             )}
-            {editable && !tenantMode && record.scope !== 'TENANT' && (
+            {!record.draftId && editable && !tenantMode && record.scope !== 'TENANT' && (
               <Button
                 type="link"
                 icon={<CopyOutlined />}
@@ -437,7 +468,8 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
                 复制
               </Button>
             )}
-            {tenantMode && canEditRow(record) && record.scope === 'TENANT' && (
+            {record.draftId && canEditRow(record) && <Popconfirm title="删除此草稿？" onConfirm={async()=>{await request(`${draftUrl}/${record.draftId}`,{method:'DELETE',params:draftParams,data:{expectedRevision:record.draftRevision}});await load(search);}}><Button type="link" danger>删除草稿</Button></Popconfirm>}
+            {!record.draftId && tenantMode && canEditRow(record) && record.scope === 'TENANT' && (
               <Popconfirm
                 title="删除此团队 Skill？此操作无法撤销。"
                 okText="确认删除"
@@ -460,7 +492,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
                 <Button type="link" danger>删除</Button>
               </Popconfirm>
             )}
-            {editable && !tenantMode && record.scope !== 'TENANT' && (
+            {!record.draftId && editable && !tenantMode && record.scope !== 'TENANT' && (
               <Popconfirm
                 title={
                   record.referencingAgentCodes.length
@@ -569,7 +601,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
                 </Button>
               )}
               {editable && tenantMode && (
-                <Button type="primary" aria-label="新增团队 Skill" loading={templateLoading} onClick={() => createTenantSkill('short-drama-storyboard-production')}>
+                <Button type="primary" aria-label="新增团队 Skill" loading={templateLoading} onClick={() => openEditor('create')}>
                   新增团队 Skill
                 </Button>
               )}
@@ -588,7 +620,7 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
               ),
             }}
             rowKey={(record) =>
-              `${record.scope || 'SYSTEM'}:${record.tenantId || 'system'}:${record.code}`
+              `${record.scope || 'SYSTEM'}:${record.tenantId || 'system'}:${record.draftId || record.code}`
             }
             loading={loading}
             columns={columns}
@@ -611,13 +643,11 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
         }
         open={Boolean(mode)}
         size="large"
-        onClose={() => { templateRequestId.current += 1; setTemplateLoading(false); setMode(undefined); }}
+        onClose={() => requestLeave(closeEditor)}
         destroyOnHidden
         extra={
           mode !== 'view' && (
-            <Button type="primary" loading={saving} disabled={templateLoading} onClick={save}>
-              {tenantMode ? "保存团队方案" : "保存并立即生效"}
-            </Button>
+            <Space><Button loading={saving} disabled={templateLoading} onClick={()=>void saveDraft()}>保存草稿</Button><Button type="primary" loading={saving} disabled={templateLoading || (tenantMode && !selectedTemplate && !source?.templateCode)} onClick={save}>保存并启用</Button></Space>
           )
         }
       >
@@ -626,8 +656,8 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
           showIcon
           title={
             tenantMode
-              ? '在 name 中填写方案名称。保存后，仅选用此方案的项目在新任务中使用本规则。'
-              : '保存后立即生效；修改会影响所有引用该 Skill 的 Agent。'
+              ? '草稿不影响现有项目；启用后供项目新任务使用。'
+              : '草稿不影响现有规则；启用后影响引用此 Skill 的 Agent。'
           }
           description={
             source?.referencingAgentCodes.length
@@ -655,11 +685,19 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
             style={{ marginBottom: 16 }}
           />
         )}
-        <Form form={form} layout="vertical">
+        <Form form={form} layout="vertical" disabled={saving} onValuesChange={()=>setDirty(true)}>
+          <Form.Item name="header" hidden><Input /></Form.Item>
+          {source && mode !== 'create' && <Typography.Paragraph type="secondary">最后修改时间（北京时间）：{skillTime(source.updatedAt)}</Typography.Paragraph>}
+          <Form.Item name="name" label="Skill 名称" rules={[{ required: true, whitespace: true, max: 200 }]}>
+            <Input readOnly={mode === 'view'} disabled={templateLoading || saving} maxLength={200} />
+          </Form.Item>
+          <Form.Item name="description" label="Skill 描述" rules={[{ required: true, whitespace: true, max: 2000 }]}>
+            <Input.TextArea readOnly={mode === 'view'} disabled={templateLoading || saving} autoSize={{ minRows: 2, maxRows: 5 }} maxLength={2000} />
+          </Form.Item>
           <Form.Item
             name="code"
             label="Skill code"
-            rules={[
+            rules={tenantMode ? [] : [
               { required: true },
               {
                 pattern: /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
@@ -668,28 +706,27 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
             ]}
           >
             <Input
-              disabled={mode === 'edit' || mode === 'view' || tenantMode}
+              disabled={(mode === 'edit' && source?.revision !== 'NEW') || mode === 'view' || tenantMode}
             />
           </Form.Item>
-          {tenantId !== undefined && mode === 'create' && source && (
+          {(mode === 'create' || (source?.draftId && source.revision === 'NEW')) && (
             <Space wrap style={{ marginBottom: 16 }}>
-              <TenantSkillTemplatePicker tenantId={tenantId} value={source.code} loading={templateLoading || saving}
+              <TenantSkillTemplatePicker tenantId={tenantId} value={selectedTemplate} loading={templateLoading || saving}
                 onCreate={(code) => {
-                  if (form.getFieldValue('content') !== source.content && !window.confirm('切换模板会替换当前草稿，是否继续？')) return;
+                  if (dirty && !window.confirm('切换模板会替换当前草稿，是否继续？')) return;
                   void createTenantSkill(code);
                 }} />
             </Space>
           )}
           {tenantMode && mode === 'create' && (
             <SkillFileImport disabled={saving || templateLoading}
-              getDraft={() => source?.content || ''}
-              onImport={(content) => form.setFieldValue('content', content)} />
+              getDraft={fullDraft}
+              onImport={applyDocument} />
           )}
           <Form.Item
             name="content"
-            label="完整 SKILL.md"
+            label="Skill 正文"
             rules={[{ validator: validateContent }]}
-            extra={tenantMode && mode === 'create' ? '可以只填写正文，缺少的名称和描述会沿用所选模板。' : '需要 YAML frontmatter（name、description）和 Markdown 正文。'}
           >
             <Input.TextArea
               readOnly={mode === 'view' || templateLoading}
@@ -700,24 +737,29 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
               }}
             />
           </Form.Item>
-          {tenantId !== undefined && source && (mode === 'create' || mode === 'edit') && (
-            <SkillFormatPanel key={`${tenantId}:${source.code}:${source.revision}`} tenant={tenantId} code={source.code} revision={source.revision}
-              text={formatDraft ?? ''} disabled={saving || templateLoading} change={text=>form.setFieldValue('content',text)} />
+          {tenantId !== undefined && source && selectedTemplate && (mode === 'create' || mode === 'edit') && (
+            <SkillFormatPanel key={`${tenantId}:${source.code}:${source.revision}`} tenant={tenantId} code={source.draftId || mode === 'create' ? selectedTemplate : source.code} revision={source.draftId || mode === 'create' ? 'NEW' : source.revision}
+              text={formattedDraft} disabled={saving || templateLoading} change={applyDocument} />
           )}
-          {tenantId !== undefined && source && (mode === 'create' || mode === 'edit') && (source.templateCode ?? source.code) === 'short-drama-storyboard-production' && (
+          {tenantId !== undefined && source && !source.draftId && (mode === 'create' || mode === 'edit') && (source.templateCode ?? source.code) === 'short-drama-storyboard-production' && (
             <SkillOrganizePreview key={`${tenantId}:${mode}:${source.code}:${source.revision}`} tenant={tenantId} code={source.code} revision={source.revision}
-              disabled={saving || templateLoading} draft={() => form.getFieldValue('content') || ''}
+              disabled={saving || templateLoading} draft={fullDraft}
               apply={(text, revision) => {
                 // An existing project's selected Skill must survive a candidate trial unchanged.
                 if (mode === 'edit') {
                   openEditor('create', { ...source, code: source.templateCode ?? source.code, revision: 'NEW' });
                 }
-                form.setFieldValue('content', text);
+                applyDocument(text);
                 organizedRevision.current = revision;
               }} />
           )}
         </Form>
       </Drawer>
+      <Modal open={Boolean(leaveAction)} title="退出前保存修改？" onCancel={()=>setLeaveAction(undefined)} footer={<Space>
+        <Button disabled={saving} onClick={()=>setLeaveAction(undefined)}>继续编辑</Button>
+        <Button disabled={saving} onClick={()=>{const action=leaveAction;setLeaveAction(undefined);setDirty(false);action?.();}}>不保存退出</Button>
+        <Button type="primary" loading={saving} onClick={()=>void saveDraft(()=>{const action=leaveAction;setLeaveAction(undefined);action?.();})}>保存草稿并退出</Button>
+      </Space>}><Typography.Paragraph>未启用的草稿可稍后继续编辑，不会出现在项目可选方案中。</Typography.Paragraph></Modal>
     </>
   );
 };

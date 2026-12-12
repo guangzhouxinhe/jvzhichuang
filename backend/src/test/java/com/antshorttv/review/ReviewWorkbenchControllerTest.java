@@ -145,7 +145,7 @@ class ReviewWorkbenchControllerTest extends com.antshorttv.support.RegistrationT
     }
 
     @Test
-    void scopesProgressiveReadsToCreatorTenantViewerAndActiveBoundProjectMember() throws Exception {
+    void sharesBoundReviewsWithTeamMembersButKeepsPersonalDraftsPrivate() throws Exception {
         String ownerToken = registerUser("13800017113", "Review Access Owner");
         Long tenantId = createTenant(ownerToken, "剧本审核访问团队");
         Long ownerId = userIdByMobile("13800017113");
@@ -183,13 +183,13 @@ class ReviewWorkbenchControllerTest extends com.antshorttv.support.RegistrationT
         assertMetricProjectIds(memberToken, tenantId, boundProjectId);
         assertProjectIds(viewerToken, tenantId, "/summaries", personalDraftId, boundProjectId);
         assertMetricProjectIds(viewerToken, tenantId, personalDraftId, boundProjectId);
-        assertProjectIds(outsiderToken, tenantId, "/summaries");
-        assertMetricProjectIds(outsiderToken, tenantId);
+        assertProjectIds(outsiderToken, tenantId, "/summaries", boundProjectId);
+        assertMetricProjectIds(outsiderToken, tenantId, boundProjectId);
 
         jdbcTemplate.update("update project_member set status = 'REMOVED' where project_id = ? and user_id = ?",
             mainProjectId, memberId);
-        assertProjectIds(memberToken, tenantId, "/summaries");
-        assertMetricProjectIds(memberToken, tenantId);
+        assertProjectIds(memberToken, tenantId, "/summaries", boundProjectId);
+        assertMetricProjectIds(memberToken, tenantId, boundProjectId);
 
         assertThat(viewerRoleId).isNotNull();
         assertThat(memberTenantMembershipId).isNotNull();

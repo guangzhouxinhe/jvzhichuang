@@ -47,6 +47,10 @@ public class TencentCosConfiguration {
         ClientConfig config = new ClientConfig(new Region(properties.getRegion()));
         config.setHttpProtocol(HttpProtocol.https);
         config.setMaxErrorRetry(3);
+        config.setConnectionRequestTimeout(30_000);
+        // Per HTTP attempt, not a deadline for the entire multipart transfer or response stream.
+        config.setRequestTimeout(300_000);
+        config.setRequestTimeOutEnable(true);
         config.setCheckRequestPath(true);
         config.setEndPointSuffix(
             "cos-internal.%s.tencentcos.cn".formatted(properties.getRegion())

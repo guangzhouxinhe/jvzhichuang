@@ -23,19 +23,21 @@ public class ImageDisplayRenditionPlanner {
             ? "" : sourceMimeType.toLowerCase(Locale.ROOT).trim();
         return switch (mimeType) {
             case "image/jpeg", "image/jpg" -> direct(originalKey, "jpg", "image/jpeg");
-            case "image/png" -> direct(originalKey, "png", "image/png");
+            case "image/png" -> png(originalKey);
             case "image/gif" -> direct(originalKey, "gif", "image/gif");
             default -> {
                 if (!mimeType.startsWith("image/")) {
                     throw new IllegalArgumentException("极智压缩仅支持图片对象。");
                 }
-                yield new ImageDisplayRenditionPlan(
-                    keys.rendition(originalKey, "display", "png"),
-                    "image/png",
-                    "imageMogr2/format/png|imageSlim"
-                );
+                yield png(originalKey);
             }
         };
+    }
+
+    private ImageDisplayRenditionPlan png(String originalKey) {
+        return new ImageDisplayRenditionPlan(
+            keys.rendition(originalKey, "display", "png"), "image/png", "imageMogr2/format/png"
+        );
     }
 
     private ImageDisplayRenditionPlan direct(

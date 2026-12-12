@@ -10,6 +10,7 @@ type StableImageProps = {
   alt: string;
   fallback?: ReactNode;
   loading?: 'eager' | 'lazy';
+  onError?: ImageProps['onError'];
   style?: CSSProperties;
   imageStyle?: CSSProperties;
 };
@@ -20,6 +21,7 @@ const StableImage = ({
   preview = false,
   alt,
   fallback,
+  onError,
   style,
   imageStyle,
 }: StableImageProps) => (
@@ -28,6 +30,7 @@ const StableImage = ({
     preview={preview}
     src={previewSrc || src || undefined}
     alt={alt}
+    onError={onError}
     height="100%"
     loadingPlaceholder={<ImageLoadingPlaceholder />}
     placeholderFallback={fallback}

@@ -66,4 +66,20 @@ class AsyncImageHttpClientTest {
         assertThat(result.result()).isNull();
         assertThat(result.retryAfterSeconds()).isEqualTo(20);
     }
+
+    @Test void submitsAndPollsAgCloudSpEndpoint() throws Exception {
+        server.createContext("/sp/v1/images/generations", exchange -> {
+            byte[] bytes = "{\"id\":\"gen_abc\",\"status\":\"queued\"}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(202, bytes.length); exchange.getResponseBody().write(bytes); exchange.close();
+        });
+        server.createContext("/sp/v1/images/generations/gen_abc", exchange -> {
+            byte[] bytes = "{\"id\":\"gen_abc\",\"status\":\"succeeded\",\"data\":[{\"url\":\"https://cdn.example/image.png\"}]}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length); exchange.getResponseBody().write(bytes); exchange.close();
+        });
+        var accepted = client.submit(origin, "test", "sp-gpt-image-2",
+            new AiImageRequest("角色", null, null, "1:1", 1, List.of()), "AGCloud", "key-1");
+        assertThat(accepted.taskId()).isEqualTo("gen_abc");
+        assertThat(client.poll(origin, "test", "gen_abc", "AGCloud", 30).result().urls())
+            .containsExactly("https://cdn.example/image.png");
+    }
 }

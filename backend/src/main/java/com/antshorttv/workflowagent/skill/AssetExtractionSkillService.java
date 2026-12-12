@@ -113,8 +113,9 @@ public class AssetExtractionSkillService {
 
     public String fingerprint(Long tenant, Long project) {
         String code = projectCode(tenant, project);
-        if (team(code)) return code + ":" + tenantSkills.find(tenant, code.substring(5)).orElseThrow().revision() + ":" + skills.get("short-drama-analysis-foundation").revision();
-        String system = code + ":" + skills.get(code).revision() + ":" + skills.get("short-drama-analysis-foundation").revision();
+        String contract = ":" + skills.get("short-drama-asset-save-contract").revision();
+        if (team(code)) return code + ":" + tenantSkills.find(tenant, code.substring(5)).orElseThrow().revision() + ":" + skills.get("short-drama-analysis-foundation").revision() + contract;
+        String system = code + ":" + skills.get(code).revision() + ":" + skills.get("short-drama-analysis-foundation").revision() + contract;
         // A changed team instruction must not reuse a task created with the previous revision.
         return system;
     }

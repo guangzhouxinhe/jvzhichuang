@@ -20,6 +20,11 @@ public class ProjectAudioController {
         @Valid @RequestBody Upload body, HttpServletRequest request) {
         return ApiResponse.success(service.upload(TenantRequestSupport.tenantId(request), projectId, body.sessionToken(), body.name().trim()));
     }
+    @PutMapping("/audio-assets/{id}/name")
+    public ApiResponse<ProjectAudioService.AudioReference> rename(@PathVariable Long projectId,
+        @PathVariable Long id, @Valid @RequestBody Rename body, HttpServletRequest request) {
+        return ApiResponse.success(service.rename(TenantRequestSupport.tenantId(request), projectId, id, body.name()));
+    }
     @GetMapping("/characters/{characterId}/voice-reference")
     public ApiResponse<ProjectAudioService.AudioReference> current(@PathVariable Long projectId,
         @PathVariable Long characterId, HttpServletRequest request) {
@@ -44,6 +49,7 @@ public class ProjectAudioController {
         return ResponseEntity.status(302).header("Cache-Control", "no-store").location(URI.create(grant.url())).build();
     }
     public record Upload(@NotBlank String sessionToken, @NotBlank @Size(max=255) String name) {}
+    public record Rename(@NotBlank @Size(max=255) String name) {}
     public record Binding(@NotNull @Positive Long sourceProjectId,
         @NotBlank @Pattern(regexp="PROJECT_AUDIO_ASSET|AI_VOICE_RESULT|SYSTEM_AUDIO_ASSET") String resourceType, @NotNull @Positive Long resourceId) {}
 }

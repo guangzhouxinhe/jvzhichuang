@@ -13,7 +13,7 @@ class StoryboardAgentRunContractTest {
     void requiresEveryTrustedReadInExactOrderBeforeOneTerminalSave() {
         WorkflowAgentRunContract contract = WorkflowAgentRunContract.forAgent(
             StoryboardAgentBootstrap.AGENT_CODE);
-        assertThat(contract.requiredToolSequence()).containsExactlyElementsOf(StoryboardAgentBootstrap.TOOLS);
+        assertThat(StoryboardAgentBootstrap.TOOLS).containsAll(contract.requiredToolSequence());
         assertThat(contract.terminalToolCode()).isEqualTo("save_episode_storyboards");
         assertThat(contract.preparationToolCodes()).containsExactly(
             "read_current_episode", "read_adjacent_episodes", "read_script_analysis",
@@ -22,7 +22,7 @@ class StoryboardAgentRunContractTest {
         WorkflowToolRunState state = new WorkflowToolRunState();
         assertThatThrownBy(() -> contract.requireNext(state, "read_adjacent_episodes"))
             .isInstanceOf(BusinessException.class).hasMessageContaining("按顺序");
-        for (String tool : StoryboardAgentBootstrap.TOOLS) {
+        for (String tool : contract.requiredToolSequence()) {
             contract.requireNext(state, tool);
             state.recordSuccess(tool);
         }

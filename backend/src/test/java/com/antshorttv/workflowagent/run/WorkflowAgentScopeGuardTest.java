@@ -41,6 +41,18 @@ class WorkflowAgentScopeGuardTest {
     }
 
     @Test
+    void videoFrameCatalogRequiresProjectButNotCurrentEpisode() {
+        WorkflowAgentRunInput unscoped = new WorkflowAgentRunInput(
+            "short-drama-storyboard", "run", 7L, null, null, null, null, null, 9L);
+        assertThatThrownBy(() -> guard.requireAuthorized(unscoped, List.of("search_project_video_frames")))
+            .isInstanceOf(BusinessException.class).hasMessageContaining("项目");
+        WorkflowAgentRunInput scoped = new WorkflowAgentRunInput(
+            "short-drama-storyboard", "run", 7L, 25L, null, null, null, null, 9L);
+        guard.requireAuthorized(scoped, List.of("search_project_video_frames"));
+        verify(permissions).require(7L, 25L, "SCRIPT:VIEW");
+    }
+
+    @Test
     void assetCatalogToolsRequireTrustedScriptScope() {
         WorkflowAgentRunInput input = new WorkflowAgentRunInput(
             "short-drama-asset-recognition", "run", 7L, 25L, null, null, null, null, 9L);

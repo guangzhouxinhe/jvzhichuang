@@ -19,7 +19,6 @@ import org.springframework.beans.factory.annotation.Value;
 
 abstract class AbstractCompatibleProviderAdapter extends AiProviderAdapter {
     protected final AiSecretCodec aiSecretCodec;
-    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(60);
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     @Value("${ai.testing.mock-provider-enabled:false}")
@@ -117,7 +116,7 @@ abstract class AbstractCompatibleProviderAdapter extends AiProviderAdapter {
         String effectiveIdempotencyKey = requireIdempotencyKey(idempotencyKey);
         try {
             JsonNode root = postJson(
-                config, imagesUri(config), imagePayload(model, request), apiKey, REQUEST_TIMEOUT, effectiveIdempotencyKey);
+                config, imagesUri(config), imagePayload(model, request), apiKey, Duration.ofSeconds(ImageGenerationTimeout.SECONDS), effectiveIdempotencyKey);
             List<String> imageUrls = new ArrayList<>();
             for (JsonNode item : root.path("data")) {
                 String url = item.path("url").asText(null);
@@ -133,6 +132,8 @@ abstract class AbstractCompatibleProviderAdapter extends AiProviderAdapter {
             );
         } catch (AiGatewayException exception) {
             throw exception;
+        } catch (java.net.http.HttpTimeoutException exception) {
+            throw ImageGenerationTimeout.failure(null);
         } catch (Exception exception) {
             throw new AiGatewayException(ErrorCode.AI_PROVIDER_ERROR, "AI 图片调用失败：" + exception.getMessage());
         }

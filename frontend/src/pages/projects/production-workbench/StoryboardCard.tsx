@@ -3,8 +3,8 @@ import {
   CopyOutlined,
   DownOutlined,
   ExpandOutlined,
-  PlusOutlined,
   ThunderboltOutlined,
+  CommentOutlined,
 } from '@ant-design/icons';
 import {
   App,
@@ -19,7 +19,8 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useModel } from '@umijs/max';
 import AiExecutionStatus from '@/components/AiExecutionStatus';
 import PointEstimateButton from '@/components/PointEstimateButton';
 import './storyboard.css';
@@ -29,7 +30,8 @@ import ClickToPlayVideo, {
   stopActiveVideo,
 } from '@/components/ClickToPlayVideo';
 import LazyMediaImage from '@/components/LazyMediaImage';
-import MaterialPromptEditor from './MaterialPromptEditor';
+import MaterialPromptEditor, { type MaterialPromptEditorHandle } from './MaterialPromptEditor';
+import { promptClipboardText, promptNodeText, withPromptToolReferences } from './storyboard-references';
 import StoryboardAssetReferenceEditor from './StoryboardAssetReferenceEditor';
 import StoryboardHistoryPicker from './StoryboardHistoryPicker';
 import StoryboardImageUpload from './StoryboardImageUpload';
@@ -72,6 +74,10 @@ import {
 } from './storyboard-model';
 import { isEraseActive } from './subtitle-erase-service';
 import useDelayedPromptSave from './useDelayedPromptSave';
+import useDismissedVideoFailure from './useDismissedVideoFailure';
+import { usePromptAssistant } from './PromptAssistant';
+import VideoContinuationControl from './VideoContinuationControl';
+import StoryboardInsertActions from './StoryboardInsertActions';
 
 type PromptReferenceOption = Extract<StoryboardPromptNode, { type: 'mention' }>;
 const successStatuses = ['SUCCESS', 'SUCCEEDED'];
@@ -287,7 +293,7 @@ const PreviewPoster = ({ src, title }: { src?: string; title: string }) =>
 
 const plainTextFromDocument = (document?: StoryboardPromptDocument | null) =>
   document?.nodes
-    .map((node) => (node.type === 'text' ? node.text : node.displayName))
+    .map(promptNodeText)
     .join('') || '';
 
 const StoryboardCardView = ({
@@ -360,10 +366,12 @@ const StoryboardCardView = ({
     uploaded: onImageUploaded,
     generateReferenceImage: onGenerateReferenceImage,
     loadVariants: onLoadVariants,
+    generateMissing: onGenerateMissing,
   } = useStoryboardCardActions(item.id);
   const index = (item.storyboardNo || item.shotNo) - 1;
 
   const { message } = App.useApp();
+  const openPromptAssistant = usePromptAssistant();
   const localDraft = useStoryboardDraft(draftStore, item.id);
   const promptDocument = useMemo(
     () => promptFor(item),
@@ -403,6 +411,12 @@ const StoryboardCardView = ({
       promptDocument: draft.promptDocument || undefined,
     }),
   );
+  const assistantTarget = useRef({ item, promptFor, saveFields, promptSave, mounted: true });
+  assistantTarget.current = { item, promptFor, saveFields, promptSave, mounted: assistantTarget.current.mounted };
+  useEffect(() => {
+    assistantTarget.current.mounted = true;
+    return () => { assistantTarget.current.mounted = false; };
+  }, []);
   const warnings = item.shotPlan?.warnings ?? [];
   const characterNames = splitNames(item.characters);
   const suggestedCharacter = characterNames.length
@@ -422,6 +436,8 @@ const StoryboardCardView = ({
   );
   const [previewVersion, setPreviewVersion] = useState<AiVideoResult>();
   const [largeVideoOpen, setLargeVideoOpen] = useState(false);
+  const [continuationOpen, setContinuationOpen] = useState(false);
+  const promptEditorRef = useRef<MaterialPromptEditorHandle>(null);
   useEffect(() => {
     setPreviewVersion(undefined);
     setPreviewKey('VIDEO');
@@ -457,25 +473,10 @@ const StoryboardCardView = ({
   const videoVersions = videoTasks
     .filter((task) => task.storyboardId === item.id)
     .flatMap((task) => task.results || []);
-  const insertReference = (reference: PromptReferenceOption) => {
-    const currentNodes = draft.promptDocument?.nodes?.length
-      ? draft.promptDocument.nodes
-      : [{ type: 'text' as const, text: draft.videoPrompt }];
-    const separator = currentNodes.length
-      ? [{ type: 'text' as const, text: ' ' }]
-      : [];
-    const promptDocument: StoryboardPromptDocument = {
-      version: 2,
-      nodes: [...currentNodes, ...separator, reference],
-    };
-    const videoPrompt = plainTextFromDocument(promptDocument);
-    promptSave.cancel();
-    updateDraft({ videoPrompt, promptDocument });
-    saveFields({ videoPrompt, promptDocument });
-  };
   const copyPrompt = async () => {
     try {
-      await navigator.clipboard.writeText(draft.videoPrompt);
+      await navigator.clipboard.writeText(draft.promptDocument
+        ? promptClipboardText(draft.promptDocument, item.assetReferences ?? []) : draft.videoPrompt);
       message.success('提示词已复制');
     } catch {
       message.error('提示词复制失败');
@@ -483,8 +484,13 @@ const StoryboardCardView = ({
   };
   const renderReferencePicker = (
     onSelect: (reference: PromptReferenceOption) => void,
+    onVoice: (character: { id: number; name: string }) => void,
   ) => (
     <StoryboardPromptReferencePicker
+      projectId={projectId}
+      storyboardId={item.id}
+      promptNodes={draft.promptDocument?.nodes}
+      assetReferences={item.assetReferences}
       storyboardNo={index + 1}
       characters={characters}
       scenes={scenes}
@@ -492,10 +498,10 @@ const StoryboardCardView = ({
       references={referenceOptions}
       thumbnails={referenceThumbnails}
       onSelect={onSelect}
+      onVoice={onVoice}
       onLoadVariants={onLoadVariants}
     />
   );
-  const referencePicker = renderReferencePicker(insertReference);
   const parameterEditor = (
     <div style={{ width: 260, display: 'grid', gap: 12 }}>
       <Flex justify="space-between" align="center" gap={12}>
@@ -638,11 +644,13 @@ const StoryboardCardView = ({
     .filter((task) => task.storyboardId === item.id)
     .sort((a, b) => b.id - a.id)[0];
   const videoGenerating = isVideoGenerationActive(videoTask);
-  const [dismissedVideoErrorTaskId, setDismissedVideoErrorTaskId] =
-    useState<number>();
+  const { initialState } = useModel('@@initialState');
+  const { dismissed: videoErrorDismissed, dismiss: dismissVideoError } =
+    useDismissedVideoFailure(initialState?.currentUser?.userid,
+      initialState?.currentTenantId, projectId, videoTask?.id);
   const videoError = videoGenerationError(videoTask);
   const visibleVideoError =
-    videoTask?.id === dismissedVideoErrorTaskId ? undefined : videoError;
+    videoErrorDismissed ? undefined : videoError;
   useEffect(() => {
     if (videoGenerating) {
       setPreviewKey('VIDEO');
@@ -671,20 +679,7 @@ const StoryboardCardView = ({
                   ? '已生成'
                   : '待生成'}
           </span>
-          <Button
-            type="text"
-            size="small"
-            icon={<PlusOutlined />}
-            aria-label="新增分镜"
-            onClick={() => add()}
-          />
-          <Button
-            type="text"
-            size="small"
-            icon={<CopyOutlined />}
-            aria-label="复制分镜"
-            onClick={() => copy()}
-          />
+          <StoryboardInsertActions add={add} copy={copy} disabled={!canCaptureVideo} />
           <Button
             type="text"
             size="small"
@@ -837,6 +832,7 @@ const StoryboardCardView = ({
                     void onGenerateReferenceImage(reference, generationKey)
                   }
                   generatingReferenceKeys={generatingReferenceKeys}
+                  onGenerateMissing={onGenerateMissing}
                 />
               )}
             </StoryboardVoiceGenerator>
@@ -1027,11 +1023,31 @@ const StoryboardCardView = ({
         <section className="storyboard-prompt-section">
           <div className="storyboard-column-heading">
             <Typography.Text>分镜视频生成</Typography.Text>
+            <div className="storyboard-prompt-heading-actions">
+            <VideoContinuationControl key={`${projectId}:${item.id}`} projectId={projectId} storyboardId={item.id}
+              open={continuationOpen} onOpenChange={setContinuationOpen}
+              disabled={!canCaptureVideo} modelSupported={(modelConstraints?.video?.maxCount ?? 0) > 0} />
+            <Button size="small" icon={<CommentOutlined />} onClick={() => openPromptAssistant({
+              id: item.id, shotNo: item.storyboardNo || item.shotNo, source: draft.scriptText,
+                read: () => {
+                  const current = assistantTarget.current;
+                  return current.promptFor(current.item);
+                },
+              prepare: document => withPromptToolReferences(document, assistantTarget.current.item),
+              editor: { characters, assetReferences: item.assetReferences, referenceThumbnails, renderReferencePicker },
+              apply: async document => {
+                  const current = assistantTarget.current;
+                  if (!current.mounted) throw new Error('请重新打开当前分镜后应用候选。');
+                  current.promptSave.cancel();
+                  return current.saveFields({ videoPrompt: plainTextFromDocument(document), promptDocument: document });
+              },
+            })}>AI 优化提示词</Button>
             <span className="storyboard-director-label">
               <ThunderboltOutlined />
               <span>3D导演台</span>
               <small>Beta</small>
             </span>
+            </div>
           </div>
           {videoTask?.referenceDiagnostics?.omitted?.length ? (
             <Flex gap={6} wrap className="storyboard-prompt-diagnostics">
@@ -1085,22 +1101,17 @@ const StoryboardCardView = ({
                     displayName: image.name,
                   };
                   onImageUploaded(reference);
-                  insertReference(reference);
+                  promptEditorRef.current?.appendReference(reference);
                 }}
               />
-              <Popover
-                content={referencePicker}
-                trigger="click"
-                placement="bottomLeft"
-              >
                 <Button
                   type="text"
                   size="small"
                   aria-label="添加提示词引用"
                   title="引用资产"
+                  onClick={() => promptEditorRef.current?.openReferences()}
                   icon={<span aria-hidden="true">@</span>}
                 />
-              </Popover>
               <Button
                 type="text"
                 size="small"
@@ -1122,6 +1133,15 @@ const StoryboardCardView = ({
               </Button>
             ) : null}
             <MaterialPromptEditor
+              ref={promptEditorRef}
+              onContinue={canCaptureVideo ? () => setContinuationOpen(true) : undefined}
+              projectId={projectId}
+              storyboardId={item.id}
+              assetReferences={item.assetReferences}
+              promptAssetReferences={item.assetReferences ?? []}
+              promptShots={item.shotPlan?.shots}
+              onUnresolvedPasteAssets={names => message.warning(`素材未自动引用：${names.slice(0, 3).join('、')}${names.length > 3 ? ` 等 ${names.length} 项` : ''}。请核对左侧分镜绑定。`)}
+              characters={characters}
               label={`分镜${index + 1}视频提示词`}
               value={draft.videoPrompt}
               document={draft.promptDocument}
@@ -1255,7 +1275,7 @@ const StoryboardCardView = ({
                   storyboardNo={index + 1}
                   message={visibleVideoError}
                   timedOut={videoTask.execution?.status === 'TIMED_OUT'}
-                  onClose={() => setDismissedVideoErrorTaskId(videoTask.id)}
+                  onClose={dismissVideoError}
                   onRetry={
                     videoTask.retryable || videoTask.execution?.retryable
                       ? () => onRetryVideo(videoTask)

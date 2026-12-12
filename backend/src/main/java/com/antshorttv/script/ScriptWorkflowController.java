@@ -116,9 +116,10 @@ public class ScriptWorkflowController {
     @RequireProjectPermission("AI_SERVICE:USE")
     public ResponseEntity<ApiResponse<AiExecutionResponse>> reanalyze(
         @PathVariable Long projectId,
+        @RequestParam(required = false) Long expectedModelId,
         HttpServletRequest request
     ) {
-        return accepted(scriptWorkflowService.reanalyze(tenantId(request), projectId));
+        return accepted(scriptWorkflowService.reanalyze(tenantId(request), projectId, expectedModelId));
     }
 
     @PostMapping("/script-analysis/versions/{versionId}/reanalyze")
@@ -459,6 +460,17 @@ public class ScriptWorkflowController {
         HttpServletRequest request
     ) {
         return ApiResponse.success(scriptWorkflowService.createStoryboard(tenantId(request), projectId, body, request));
+    }
+
+    @PostMapping("/storyboards/insert")
+    @RequireProjectPermission("STORYBOARD:EDIT")
+    public ApiResponse<ScriptWorkflowService.StoryboardInsertionResponse> insertStoryboard(
+        @PathVariable Long projectId,
+        @Valid @RequestBody InsertStoryboardRequest body,
+        HttpServletRequest request
+    ) {
+        return ApiResponse.success(scriptWorkflowService.insertStoryboard(tenantId(request), projectId,
+            body, request.getHeader("Idempotency-Key"), request));
     }
 
     @PutMapping("/storyboards/{storyboardId}")

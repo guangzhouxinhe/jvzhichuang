@@ -57,6 +57,12 @@ public class AssetNormalizationService {
             context.set("episodes",AssetNormalizationEvidence.episodesForModel(frozen.path("episodes")));
             var result=runner.runFormal(new WorkflowAgentRunInput(AGENT,
                 "以下已包含完整资产清单、全部剧集原文及绑定。一次分析全部输入，直接调用 save_asset_normalization 提交完整结果。\n"
+                    + "bindings 是当前有效绑定；splits.bindingIds 只能从 bindings 中选择，且 asset_type、asset_id 必须与拆分源资产一致。"
+                    + "historicalBindings 仅供身份判断和合并证据参考，不能用于拆分。"
+                    + "没有当前 bindings 的资产不得拆分；历史绑定仍可用于有原文证据的合并判断。\n"
+                    + "同一主人、同一实体的重复名称资产应合并；不同主人或新旧两件实物不得仅因同名、提示词相同而合并。"
+                    + "常见个人道具使用有原文依据的归属名，如张三的手机；张三的新手机、张三的旧手机是不同实物，"
+                    + "同一手机的完好、损坏仅是形态，不得拆成独立身份。归属不明不得猜测。\n"
                     + "identityResolution.status=PENDING_NORMALIZATION 的资产是单集无法确认身份的独立记录。"
                     + "核对候选、绑定及原文后再决定是否合并；只有同名或证据不足时必须保留单成员组，不得强行合并。\n"
                     + "全剧原文按每集sourceSegments逐行完整提供，episodeId必须用该集id，不能用episode_no集号。"
@@ -177,6 +183,7 @@ public class AssetNormalizationService {
             }
             for(var split:validated.splits()) split(c,split);
             for(var entry:TABLES.entrySet()) {
+                DefaultVariantDeduplicator.deduplicate(jdbc,c.tenantId(),c.projectId(),c.scriptId(),entry.getKey(),entry.getValue());
                 resolvePendingIdentities(c, entry.getValue());
                 AssetVisualPrimaryRepair.repair(jdbc,c.tenantId(),c.projectId(),c.scriptId(),entry.getKey(),entry.getValue());
                 repairImagePointers(c,entry.getKey(),entry.getValue());

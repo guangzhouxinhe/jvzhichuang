@@ -2,6 +2,13 @@ import { createDownloadTask } from '@/pages/downloads/service';
 import type { VideoGenerationSettings } from './useStoryboardVideoSettings';
 import type { MediaPage, MediaPageParams } from '@/services/media/paging';
 import { pointEstimatedRequest as request } from '@/services/point-estimate';
+import type { AssetLibraryResponse } from '@/pages/asset-library/service';
+
+export const queryStoryboardVideoFrames = (
+  projectId: number,
+  params: MediaPageParams & { episodeNo?: number; shotNo?: number; sourceVideoResultId?: number; keyword?: string },
+  signal?: AbortSignal,
+) => request<ApiResponse<AssetLibraryResponse>>(`/api/projects/${projectId}/storyboard-video-frames`, { params, signal });
 
 export type ApiResponse<T> = {
   success: boolean;
@@ -114,6 +121,7 @@ export type AssetVisualSummary = {
 export type CharacterAsset = {
   id: number;
   name: string;
+  aliases?: string[];
   roleType: string;
   gender: string;
   ageRange: string;
@@ -217,6 +225,7 @@ export type StoryboardAssetReferenceInput = Pick<
 >;
 
 export type StoryboardInternalShot = {
+  shotId?: string;
   shotNo: number;
   durationSeconds: number;
   positioning: string;
@@ -297,6 +306,13 @@ export type StoryboardBatch = {
 
 export type StoryboardPromptNode =
   | { type: 'text'; text: string }
+  | { type: 'voice'; speakerId: number; speakerName: string; voiceMode: 'INHERIT' | 'NONE' | 'EXPLICIT';
+      voice?: { sourceProjectId: number; resourceType: 'PROJECT_AUDIO_ASSET' | 'AI_VOICE_RESULT' | 'SYSTEM_AUDIO_ASSET'; resourceId: number; name?: string } }
+  | { type: 'duration'; shotId: string; seconds: number }
+  | { type: 'dialogue'; shotId: string; kind: 'DIALOGUE' | 'NARRATION' | 'INNER_OS'; text: string; speakerId?: number; speakerName?: string; sourceSegmentId?: string;
+      voiceMode?: 'INHERIT' | 'NONE' | 'EXPLICIT';
+      speakerResolution?: 'RESOLVED' | 'UNCONFIRMED' | 'AMBIGUOUS';
+      voice?: { sourceProjectId: number; resourceType: 'PROJECT_AUDIO_ASSET' | 'AI_VOICE_RESULT' | 'SYSTEM_AUDIO_ASSET'; resourceId: number; name?: string } }
   | {
       type: 'mention';
       mediaType: 'IMAGE' | 'VIDEO' | 'AUDIO';
@@ -306,10 +322,11 @@ export type StoryboardPromptNode =
       assetId?: number;
       variantId?: number;
       displayName: string;
+      bindingSource?: 'FORMAL';
     };
 
 export type StoryboardPromptDocument = {
-  version: 2;
+  version: 2 | 3;
   nodes: StoryboardPromptNode[];
 };
 
@@ -590,6 +607,8 @@ export type CreateAiImageTaskValues = {
   prompt: string;
   negativePrompt?: string;
   referenceImages?: string[];
+  usePrimaryReference?: boolean;
+  uploadedReferenceIds?: number[];
   aspectRatio: string;
   imageCount: number;
   style?: string;
@@ -691,6 +710,22 @@ export const queryStoryboardEpisodeDetails = async (
     { signal },
   );
 
+export type StoryboardGenerationResult = {
+  episodeId: number;
+  storyboardCount: number;
+  preservedStoryboardCount: number;
+};
+
+export const queryStoryboardGenerationResult = async (
+  projectId: number,
+  executionId: number,
+  signal?: AbortSignal,
+) =>
+  request<ApiResponse<StoryboardGenerationResult | null>>(
+    `/api/projects/${projectId}/storyboard-generations/${executionId}/result`,
+    { signal, skipErrorHandler: true, timeout: 5000 },
+  );
+
 export type StoryboardMediaSummary = {
   imageTasks: AiImageTask[];
   videoTasks: AiVideoTask[];
@@ -716,10 +751,10 @@ export const retryScriptAnalysis = async (
     { method: 'POST' },
   );
 
-export const reanalyzeScript = async (projectId: number) =>
+export const reanalyzeScript = async (projectId: number, expectedModelId?: number) =>
   request<ApiResponse<API.AiExecutionResponse>>(
     `/api/projects/${projectId}/script-analysis/current/reanalyze`,
-    { method: 'POST' },
+    { method: 'POST', params: { expectedModelId }, pointEstimateConfirmed: expectedModelId != null },
   );
 
 export const reanalyzeScriptVersion = async (
@@ -907,6 +942,16 @@ export const bindVisualVariantImageUpload = async (
     { method: 'POST', data: { sessionToken } },
   );
 
+export const uploadVisualVariantReference = (
+  projectId: number,
+  variantId: number,
+  sessionToken: string,
+) =>
+  request<ApiResponse<{ id: number; thumbnailUrl: string }>>(
+    `/api/projects/${projectId}/visual-variants/${variantId}/image-upload/reference`,
+    { method: 'POST', data: { sessionToken } },
+  );
+
 export const selectPrimaryVisualVariant = async (
   projectId: number,
   variantId: number,
@@ -980,7 +1025,7 @@ export const deleteScriptElement = async (
 
 export const breakdownStoryboards = async (
   projectId: number,
-  values: { episodeId: number; overwriteMaterials?: boolean },
+  values: { episodeId: number; overwriteMaterials?: boolean; overwritePrompts?: boolean },
 ) =>
   request<ApiResponse<API.AiExecutionResponse>>(
     `/api/projects/${projectId}/storyboards/ai-breakdown`,
@@ -1045,6 +1090,22 @@ export const createStoryboard = async (
     },
     data: values,
   });
+
+export type StoryboardInsertPosition = 'BEFORE' | 'AFTER';
+export const insertStoryboard = (
+  projectId: number,
+  anchorStoryboardId: number,
+  insertPosition: StoryboardInsertPosition,
+  values: SaveStoryboardValues,
+  requestKey: string,
+  copyAssetBindings?: true,
+) => request<ApiResponse<{ id: number; episodeNo: number; shotNo: number; position: number }>>(
+  `/api/projects/${projectId}/storyboards/insert`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': requestKey },
+    data: { anchorStoryboardId, insertPosition, values, copyAssetBindings },
+  },
+);
 
 export const updateStoryboard = async (
   projectId: number,
@@ -1147,11 +1208,24 @@ export const createAiImageTask = async (
 
 export type AssetImageBatchValues = {
   assetType: Exclude<ScriptElementType, 'ALL'>;
-  assetIds: number[];
+  assetIds?: number[];
   mode: 'PRIMARY' | 'ALL';
   modelId?: number;
   aspectRatio: string;
   imageCount: number;
+  storyboardId?: number;
+  referenceIds?: number[];
+  confirmedChoices?: StoryboardImageBatchChoice[];
+};
+
+export type StoryboardImageBatchChoice = {
+  referenceId: number;
+  assetId: number | null;
+  variantId: number | null;
+  variantName: string | null;
+  status: string;
+  primaryVariantId: number | null;
+  primaryVariantName: string | null;
 };
 
 export type AssetImageBatchPreflight = {
@@ -1165,6 +1239,7 @@ export type AssetImageBatchPreflight = {
   skippedMissingPrompt: number;
   skippedOther: number;
   totalImages: number;
+  choices?: StoryboardImageBatchChoice[];
 };
 
 export type AssetImageBatchItem = {
@@ -1183,7 +1258,7 @@ export type AssetImageBatch = {
   id: number;
   projectId: number;
   assetType: Exclude<ScriptElementType, 'ALL'>;
-  mode: 'PRIMARY' | 'ALL';
+  mode: 'PRIMARY' | 'ALL' | 'STORYBOARD';
   status: string;
   total: number;
   pending: number;
@@ -1201,6 +1276,7 @@ export type AssetImageBatch = {
 export const queryAssetImageBatchPreflight = async (
   projectId: number,
   values: AssetImageBatchValues,
+  signal?: AbortSignal,
 ) =>
   request<ApiResponse<AssetImageBatchPreflight>>(
     `/api/projects/${projectId}/asset-image-batches/preflight`,
@@ -1208,6 +1284,8 @@ export const queryAssetImageBatchPreflight = async (
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       data: values,
+      signal,
+      skipErrorHandler: Boolean(signal),
     },
   );
 
@@ -1215,6 +1293,7 @@ export const createAssetImageBatch = async (
   projectId: number,
   values: AssetImageBatchValues,
   idempotencyKey: string = crypto.randomUUID(),
+  options?: { pointEstimateConfirmed: boolean; signal: AbortSignal },
 ) =>
   request<ApiResponse<AssetImageBatch>>(
     `/api/projects/${projectId}/asset-image-batches`,
@@ -1225,15 +1304,19 @@ export const createAssetImageBatch = async (
         'Idempotency-Key': idempotencyKey,
       },
       data: values,
+      skipErrorHandler: Boolean(options?.signal),
+      ...options,
     },
   );
 
 export const queryAssetImageBatch = async (
   projectId: number,
   batchId: number,
+  signal?: AbortSignal,
 ) =>
   request<ApiResponse<AssetImageBatch>>(
     `/api/projects/${projectId}/asset-image-batches/${batchId}`,
+    { signal, skipErrorHandler: Boolean(signal) },
   );
 
 export const retryAssetImageBatch = async (projectId: number, batchId: number) =>
@@ -2067,6 +2150,9 @@ export const downloadStoryboardVideo = (projectId: number, storyboardId: number)
 
 export const downloadEpisodeStoryboardVideos = (projectId: number, episodeNo: number) =>
   createDownloadTask(`第${episodeNo}集_全部分镜视频`, [{ kind: 'EPISODE_STORYBOARDS', projectId, id: episodeNo }]);
+
+export const exportJianyingDraft = (projectId: number, episodeNo: number, signal: AbortSignal) =>
+  createDownloadTask(`第${episodeNo}集_剪映草稿`, [{ kind: 'JIANYING_DRAFT', projectId, id: episodeNo }], signal, { notify: false });
 
 export const saveStoryboardVideoSettings = (projectId: number, storyboardId: number, values: VideoGenerationSettings) =>
   request<ApiResponse<VideoGenerationSettings>>(`/api/projects/${projectId}/storyboards/${storyboardId}/video-generation-settings`, {

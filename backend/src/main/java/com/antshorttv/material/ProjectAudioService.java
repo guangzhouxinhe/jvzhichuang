@@ -66,6 +66,20 @@ public class ProjectAudioService {
         return reference(tenantId, projectId, "PROJECT_AUDIO_ASSET", key.getKey().longValue());
     }
 
+    @Transactional
+    public AudioReference rename(Long tenantId, Long projectId, Long id, String value) {
+        permissions.require(tenantId, projectId, "ELEMENT:EDIT");
+        String name = value == null ? "" : value.strip();
+        if (name.isBlank() || name.length() > 255) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "音色名称须为1至255个字符。");
+        }
+        jdbc.update("""
+            update project_audio_asset set name=?,updated_at=current_timestamp
+             where tenant_id=? and project_id=? and id=? and status='ACTIVE'
+            """, name, tenantId, projectId, id);
+        return reference(tenantId, projectId, "PROJECT_AUDIO_ASSET", id);
+    }
+
     private BigDecimal inspect(VerifiedMediaUpload upload) {
         try {
             byte[] header;

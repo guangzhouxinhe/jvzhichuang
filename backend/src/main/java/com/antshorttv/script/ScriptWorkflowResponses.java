@@ -273,7 +273,8 @@ record AssetVisualSummary(int variantCount, int episodeCount) {}
 record CharacterAssetSummaryResponse(
     Long id, String name, String roleType, String gender, String ageRange, String identity,
     List<String> personality, String appearance, String prompt, String status, Long mergeTargetId,
-    String mainImageUrl, String mainImageThumbnailUrl, AssetImagePreview imagePreview, AssetVisualSummary visualSummary
+    String mainImageUrl, String mainImageThumbnailUrl, AssetImagePreview imagePreview, AssetVisualSummary visualSummary,
+    List<String> aliases
 ) {}
 
 record SceneAssetSummaryResponse(

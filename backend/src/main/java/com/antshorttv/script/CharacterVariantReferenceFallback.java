@@ -81,12 +81,17 @@ public final class CharacterVariantReferenceFallback {
 
     public static void replace(JdbcTemplate jdbc, long tenantId, long projectId, long assetId,
         long deletedId, long primaryId, String displayName, boolean usable) {
+        replace(jdbc, tenantId, projectId, "CHARACTER", assetId, deletedId, primaryId, displayName, usable);
+    }
+
+    static void replace(JdbcTemplate jdbc, long tenantId, long projectId, String assetType, long assetId,
+        long deletedId, long primaryId, String displayName, boolean usable) {
         jdbc.update("""
             update storyboard_asset_reference set variant_id=?, resolution_status=?, updated_at=now()
-             where tenant_id=? and project_id=? and asset_type='CHARACTER' and asset_id=?
+             where tenant_id=? and project_id=? and asset_type=? and asset_id=?
                and variant_id=? and retired_at is null
                and storyboard_id in (select id from storyboard where tenant_id=? and project_id=? and deleted_at is null)
-            """, primaryId, usable ? "RESOLVED" : "ASSET_PENDING", tenantId, projectId, assetId, deletedId, tenantId, projectId);
+            """, primaryId, usable ? "RESOLVED" : "ASSET_PENDING", tenantId, projectId, assetType, assetId, deletedId, tenantId, projectId);
         var documents = jdbc.query("""
             select id,prompt_document_json from storyboard
              where tenant_id=? and project_id=? and deleted_at is null and prompt_document_json like ? order by id for update
@@ -103,11 +108,11 @@ public final class CharacterVariantReferenceFallback {
                         || !"ASSET_VISUAL_VARIANT".equals(node.path("sourceType").asText())
                         || node.path("sourceId").asLong() != deletedId
                         || (node.hasNonNull("assetId") && node.path("assetId").asLong() != assetId)
-                        || (node.hasNonNull("assetType") && !"CHARACTER".equals(node.path("assetType").asText()))) continue;
+                        || (node.hasNonNull("assetType") && !assetType.equals(node.path("assetType").asText()))) continue;
                     mention.put("sourceId",primaryId);
                     mention.put("variantId",primaryId);
                     mention.put("assetId",assetId);
-                    mention.put("assetType","CHARACTER");
+                    mention.put("assetType",assetType);
                     mention.put("displayName",displayName);
                     // Thumbnails are resolved from the new variant, never from stale saved preview fields.
                     mention.remove(java.util.List.of("imageUrl","thumbnailUrl","previewUrl"));

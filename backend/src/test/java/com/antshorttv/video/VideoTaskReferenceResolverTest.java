@@ -37,6 +37,7 @@ class VideoTaskReferenceResolverTest {
     @Autowired private AiVideoResultMapper videoResultMapper;
     @Autowired private SeedanceArkVideoProviderAdapter seedance;
     @MockBean private AiVideoCoverService videoCovers;
+    @org.springframework.boot.test.mock.mockito.SpyBean private VideoContinuationReferences continuationReferences;
 
     @MockBean
     private ObjectStorageService objectStorageService;
@@ -70,6 +71,92 @@ class VideoTaskReferenceResolverTest {
             "video/mp4", 2_000L, 1280, 720, "mp4", new BigDecimal("4"), null);
         insertMaterial(97204L, TENANT_ID, PROJECT_ID, "VIDEO", "已删除视频", "/materials/deleted.mp4",
             "video/mp4", 2_000L, 1280, 720, "mp4", new BigDecimal("4"), "now()");
+    }
+
+    @Test
+    void usesTheExactFormalVariantAndDoesNotGuessForAnObsoleteVariant() {
+        jdbc.update("""
+            insert into storyboard(id,tenant_id,project_id,episode_no,shot_no,visual_description,status,created_by,created_at,updated_at)
+            values (97401,?,?,1,1,'区分两种形态','DRAFT',1,now(),now())
+            """, TENANT_ID, PROJECT_ID);
+        jdbc.update("""
+            insert into asset_visual_variant
+              (id, tenant_id, project_id, asset_type, asset_id, name, source_type,
+               generation_status, current_image_result_id, current_image_url, is_primary,
+               created_by, created_at, updated_at)
+            values (97113, ?, ?, 'CHARACTER', 97112, '黑色西装', 'USER', 'SUCCEEDED',
+                    97101, '/materials/image.png', false, 1, now(), now())
+            """, TENANT_ID, PROJECT_ID);
+        jdbc.update("""
+            insert into storyboard_asset_reference
+              (tenant_id,project_id,storyboard_id,asset_type,asset_id,variant_id,reference_role,sort_order,resolution_status,source_type,source_name,locked_by_user,created_by,created_at,updated_at)
+            values (?,?,97401,'CHARACTER',97112,97111,'MAIN',0,'RESOLVED','MANUAL','默认形态',true,1,now(),now()),
+                   (?,?,97401,'CHARACTER',97112,97113,'MAIN',1,'RESOLVED','MANUAL','黑色西装',true,1,now(),now())
+            """, TENANT_ID, PROJECT_ID, TENANT_ID, PROJECT_ID);
+        var model = new com.antshorttv.ai.AiModelEntity();
+        model.setId(99L);
+        model.setConfigJson(jdbc.queryForObject("select config_json from ai_model where code = 'SEEDANCE_2_0_MINI'", String.class));
+        var project = new com.antshorttv.project.ProjectEntity();
+        project.aspectRatio = "9:16";
+        project.videoResolution = "720p";
+        var storyboard = new com.antshorttv.script.StoryboardEntity();
+        storyboard.id = 97401L;
+        storyboard.tenantId = TENANT_ID;
+        storyboard.projectId = PROJECT_ID;
+        var request = new CreateAiVideoTaskRequest(storyboard.id, 99L, "Prompt", null, null, null, null, null,
+            5, "9:16", "720p", false, false, null, null, null, null, null);
+        Object target = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(videoTasks);
+        for (int version : List.of(2, 3)) {
+            storyboard.promptDocumentJson = """
+                {"version":%d,"nodes":[{"type":"text","text":"选中："},
+                 {"type":"mention","mediaType":"IMAGE","sourceType":"ASSET_VISUAL_VARIANT","sourceId":97113,
+                  "variantId":97113,"assetType":"CHARACTER","assetId":97112,"bindingSource":"FORMAL","displayName":"黑色西装"},
+                 {"type":"text","text":"，仍用："},
+                 {"type":"mention","mediaType":"IMAGE","sourceType":"ASSET_VISUAL_VARIANT","sourceId":97113,
+                  "variantId":97113,"assetType":"CHARACTER","assetId":97112,"bindingSource":"FORMAL","displayName":"黑色西装"},
+                 {"type":"text","text":"；旧："},
+                 {"type":"mention","mediaType":"IMAGE","sourceType":"ASSET_VISUAL_VARIANT","sourceId":97114,
+                  "variantId":97114,"assetType":"CHARACTER","assetId":97112,"bindingSource":"FORMAL","displayName":"旧版西装"}]}
+                """.formatted(version);
+            Object prepared = org.springframework.test.util.ReflectionTestUtils.invokeMethod(target, "prepareContinuationBase",
+                project, storyboard, new com.antshorttv.ai.AiModelRoute(model, null, null, null), request);
+            assertThat((String) org.springframework.test.util.ReflectionTestUtils.invokeMethod(prepared, "compiledPrompt"))
+                .contains("素材参考：图片1、图片2。", "选中：图片2，仍用：图片2；旧：旧版西装");
+        }
+    }
+
+    @Test
+    void frozenBaseRequestRetainsCompiledDocumentAndParametersAfterStoryboardChanges() {
+        var model = new com.antshorttv.ai.AiModelEntity();
+        model.setId(99L);
+        model.setConfigJson(jdbc.queryForObject("select config_json from ai_model where code = 'SEEDANCE_2_0_MINI'", String.class));
+        var project = new com.antshorttv.project.ProjectEntity();
+        project.aspectRatio = "9:16";
+        project.videoResolution = "720p";
+        var storyboard = new com.antshorttv.script.StoryboardEntity();
+        storyboard.id = 97401L;
+        storyboard.tenantId = TENANT_ID;
+        storyboard.projectId = PROJECT_ID;
+        storyboard.promptDocumentJson = """
+            {"version":2,"nodes":[{"type":"text","text":"Frozen action"},
+              {"type":"mention","mediaType":"VIDEO","sourceType":"VIDEO_MATERIAL",
+               "sourceId":97201,"displayName":"Camera"}]}
+            """;
+        var request = new CreateAiVideoTaskRequest(storyboard.id, 99L, "Frozen action", null, null, null, null, null,
+            5, "9:16", "720p", false, false, null, null, null, null, null);
+        Object target = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(videoTasks);
+        Object prepared = org.springframework.test.util.ReflectionTestUtils.invokeMethod(target,
+            "prepareContinuationBase", project, storyboard, new com.antshorttv.ai.AiModelRoute(model, null, null, null), request);
+        String snapshot = org.springframework.test.util.ReflectionTestUtils.invokeMethod(prepared, "snapshotJson");
+        storyboard.promptDocumentJson = "{\"version\":2,\"nodes\":[]}";
+        project.aspectRatio = "16:9";
+        jdbc.update("update material set name='Changed' where id=97201");
+        assertThat(snapshot).contains("Frozen action", "97201", "9:16", "720p").doesNotContain("Changed", "continuation");
+        assertThat((String) org.springframework.test.util.ReflectionTestUtils.invokeMethod(prepared, "snapshotJson"))
+            .isEqualTo(snapshot);
+        org.mockito.Mockito.verify(continuationReferences, org.mockito.Mockito.never())
+            .append(org.mockito.ArgumentMatchers.eq(TENANT_ID), org.mockito.ArgumentMatchers.eq(PROJECT_ID),
+                org.mockito.ArgumentMatchers.eq(storyboard.id), any());
     }
 
     @Test
@@ -150,9 +237,32 @@ class VideoTaskReferenceResolverTest {
         var project = new com.antshorttv.project.ProjectEntity(); project.aspectRatio="9:16"; project.videoResolution="720p";
         var storyboard = new com.antshorttv.script.StoryboardEntity();
         storyboard.id=97402L; storyboard.tenantId=TENANT_ID; storyboard.projectId=PROJECT_ID;
-        var request = new CreateAiVideoTaskRequest(storyboard.id,99L,"角色说话",null,null,null,null,null,
+        var request = new CreateAiVideoTaskRequest(storyboard.id,99L,"角色出镜",null,null,null,null,null,
             5,"9:16","720p",true,false,null,null,null,null,null);
         Object target = org.springframework.test.util.AopTestUtils.getUltimateTargetObject(videoTasks);
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        for (String document : java.util.Arrays.asList(null, """
+            {"version":2,"nodes":[{"type":"text","text":"陈志国走进房间。"}]}
+            """, """
+            {"version":3,"nodes":[{"type":"mention","mediaType":"IMAGE","sourceType":"ASSET_VISUAL_VARIANT",
+            "sourceId":97111,"variantId":97111,"assetId":97112,"assetType":"CHARACTER","displayName":"陈志国","bindingSource":"FORMAL"}]}
+            """, """
+            {"version":3,"nodes":[{"type":"voice","speakerId":97112,"speakerName":"陈志国","voiceMode":"EXPLICIT",
+            "voice":{"sourceProjectId":%d,"resourceType":"PROJECT_AUDIO_ASSET","resourceId":97410}}]}
+            """.formatted(PROJECT_ID))) {
+            storyboard.promptDocumentJson = document;
+            Object prepared = org.springframework.test.util.ReflectionTestUtils.invokeMethod(target,"prepareSeedanceRequest",project,storyboard,
+                new com.antshorttv.ai.AiModelRoute(model,null,null,null),request);
+            String snapshot = org.springframework.test.util.ReflectionTestUtils.invokeMethod(prepared,"snapshotJson");
+            var payload = json.readTree(snapshot);
+            assertThat(payload.path("characterVoices")).as("document %s", document).isEmpty();
+            assertThat(payload.path("references")).singleElement()
+                .satisfies(ref -> assertThat(ref.path("reference").path("mediaType").asText()).isEqualTo("IMAGE"));
+        }
+        storyboard.promptDocumentJson = """
+            {"version":3,"nodes":[{"type":"dialogue","shotId":"shot-1","kind":"DIALOGUE","text":"你好。",
+            "speakerId":97112,"speakerName":"陈志国","voiceMode":"INHERIT"}]}
+            """;
         Object prepared = org.springframework.test.util.ReflectionTestUtils.invokeMethod(target,"prepareSeedanceRequest",project,storyboard,
             new com.antshorttv.ai.AiModelRoute(model,null,null,null),request);
         var task = new AiVideoTaskEntity(); task.prompt="角色说话"; task.generateAudio=true; task.durationSeconds=5; task.aspectRatio="9:16"; task.resolution="720p";
@@ -186,7 +296,6 @@ class VideoTaskReferenceResolverTest {
             Long.class,TENANT_ID,PROJECT_ID)).isEqualTo(97410L);
 
         var body = new java.util.concurrent.atomic.AtomicReference<com.fasterxml.jackson.databind.JsonNode>();
-        var json = new com.fasterxml.jackson.databind.ObjectMapper();
         var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
         server.createContext("/api/v3/contents/generations/tasks", exchange -> {
             body.set(json.readTree(exchange.getRequestBody().readAllBytes()));
@@ -205,11 +314,59 @@ class VideoTaskReferenceResolverTest {
             assertThat(content.get(2).path("type").asText()).isEqualTo("audio_url");
             assertThat(content.get(2).path("role").asText()).isEqualTo("reference_audio");
             assertThat(content.get(2).path("audio_url").path("url").asText()).contains("97410.wav").doesNotContain("97411.wav","/playback");
+
+            storyboard.promptDocumentJson = """
+                {"version":3,"nodes":[
+                  {"type":"duration","shotId":"inline-a","seconds":2.5},
+                  {"type":"dialogue","shotId":"inline-a","kind":"DIALOGUE","text":"Keep this exact line.",
+                   "speakerId":97112,"speakerName":"陈志国","voiceMode":"EXPLICIT",
+                   "voice":{"sourceProjectId":%d,"resourceType":"PROJECT_AUDIO_ASSET","resourceId":97410}}
+                ]}
+                """.formatted(PROJECT_ID);
+            Object inline = org.springframework.test.util.ReflectionTestUtils.invokeMethod(target,"prepareSeedanceRequest",project,storyboard,
+                new com.antshorttv.ai.AiModelRoute(model,null,null,null),request);
+            task.compiledPrompt = org.springframework.test.util.ReflectionTestUtils.invokeMethod(inline,"compiledPrompt");
+            task.requestSnapshotJson = org.springframework.test.util.ReflectionTestUtils.invokeMethod(inline,"snapshotJson");
+            assertThat(task.compiledPrompt).contains("Keep this exact line.", "2.5", "音频1");
+            assertThat(task.requestSnapshotJson).contains("EXPLICIT", "inline-a", "97410.wav").doesNotContain("97411.wav");
+            new SeedanceArkVideoProviderAdapter(codec,json).submit(config,model,task,"inline-voice-request");
+            var inlineContent = body.get().path("content");
+            assertThat(inlineContent.get(0).path("text").asText()).isEqualTo(task.compiledPrompt);
+            var audioEntries = java.util.stream.StreamSupport.stream(inlineContent.spliterator(), false)
+                .filter(entry -> "audio_url".equals(entry.path("type").asText())).toList();
+            assertThat(audioEntries).hasSize(1);
+            assertThat(audioEntries.get(0).path("audio_url").path("url").asText())
+                .contains("97410.wav").doesNotContain("97411.wav", "/playback");
+            var noVoiceDocument = json.readTree(storyboard.promptDocumentJson);
+            var dialogue = (com.fasterxml.jackson.databind.node.ObjectNode) noVoiceDocument.path("nodes").get(1);
+            dialogue.put("voiceMode", "NONE");
+            dialogue.remove("voice");
+            storyboard.promptDocumentJson = json.writeValueAsString(noVoiceDocument);
+            Object noVoice = org.springframework.test.util.ReflectionTestUtils.invokeMethod(target,"prepareSeedanceRequest",project,storyboard,
+                new com.antshorttv.ai.AiModelRoute(model,null,null,null),request);
+            task.compiledPrompt = org.springframework.test.util.ReflectionTestUtils.invokeMethod(noVoice,"compiledPrompt");
+            task.requestSnapshotJson = org.springframework.test.util.ReflectionTestUtils.invokeMethod(noVoice,"snapshotJson");
+            assertThat(task.compiledPrompt).contains("Keep this exact line.", "2.5").doesNotContain("音频1");
+            new SeedanceArkVideoProviderAdapter(codec,json).submit(config,model,task,"no-voice-request");
+            assertThat(java.util.stream.StreamSupport.stream(body.get().path("content").spliterator(), false)
+                .filter(entry -> "audio_url".equals(entry.path("type").asText())).toList()).isEmpty();
         } finally { server.stop(0); }
     }
 
     @Test
     void multimodalReferencesKeepBrowserIdentityWhileVideoUsesAnExtractedCover() {
+        var clip = new VideoTailClipRepository.Ready(98001L, 98002L, 98003L,
+            "materials/97001/97002/video-clips/tail.mp4", false);
+        org.mockito.Mockito.doAnswer(call -> {
+            var refs = new java.util.ArrayList<VideoTaskReferenceResolver.ResolvedReference>(call.getArgument(3));
+            var ref = new StoryboardPromptCompiler.Reference("VIDEO", 1, "Video1", "reference_video",
+                "VIDEO_MATERIAL", 98002L, null, null, null, "Tail", 1, "CONTINUATION", false);
+            refs.add(new VideoTaskReferenceResolver.ResolvedReference(ref, "Tail", clip.objectKey(),
+                "https://cos.example/tail.mp4", "mp4", 123L, 720, 1280, new BigDecimal("2"), new BigDecimal("25")));
+            return new VideoContinuationReferences.Augmentation(refs, clip);
+        })
+            .when(continuationReferences).append(org.mockito.ArgumentMatchers.eq(TENANT_ID),
+                org.mockito.ArgumentMatchers.eq(PROJECT_ID), org.mockito.ArgumentMatchers.eq(97401L), any());
         String original = "materials/97001/97002/images/202610/97101/result-97101/original.png";
         String browserDisplay = "/api/projects/97002/ai-image-results/97101/file";
         String providerOriginal = "https://cos.example/" + original + "?sign=original-only";
@@ -248,9 +405,17 @@ class VideoTaskReferenceResolverTest {
         task.compiledPrompt = "Prompt";
         task.firstFrameUrl = org.springframework.test.util.ReflectionTestUtils.invokeMethod(prepared, "firstFrameUrl");
         task.requestSnapshotJson = org.springframework.test.util.ReflectionTestUtils.invokeMethod(prepared, "snapshotJson");
+        assertThat(task.requestSnapshotJson).contains("\"continuation\"", "98001", "98003", "do not repeat");
         task.durationSeconds = 5;
         task.aspectRatio = "9:16";
         task.resolution = "720p";
+        assertThat(videoTasks.videoDimensions(task)).containsEntry("referenceVideo", "true");
+        var withTail = videoTasks.videoAuthorizedUsage(task, 5).get(com.antshorttv.accounting.AiUsageMetric.OUTPUT_TOKEN);
+        String frozen = task.requestSnapshotJson;
+        task.requestSnapshotJson = "{\"references\":[]}";
+        var withoutTail = videoTasks.videoAuthorizedUsage(task, 5).get(com.antshorttv.accounting.AiUsageMetric.OUTPUT_TOKEN);
+        assertThat(withTail).isGreaterThan(withoutTail);
+        task.requestSnapshotJson = frozen;
         task.status = "GENERATING";
         task.createdBy = 1L;
         task.createdAt = java.time.LocalDateTime.now();
@@ -273,7 +438,7 @@ class VideoTaskReferenceResolverTest {
             .isEqualTo(capturedCover);
         Object content = org.springframework.test.util.ReflectionTestUtils.invokeMethod(seedance, "content", task);
         assertThat(new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(content).toString())
-            .contains(providerOriginal);
+            .contains(providerOriginal, "https://cos.example/tail.mp4", "reference_video");
     }
 
     private StoryboardPromptCompiler.Reference reference(

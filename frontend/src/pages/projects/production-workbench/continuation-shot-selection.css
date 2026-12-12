@@ -1,0 +1,34 @@
+.continuation-shot-selection {
+  display: grid;
+  gap: 0;
+}
+
+.continuation-shot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--ant-color-border-secondary, #f0f0f0);
+}
+
+.continuation-shot-heading,
+.continuation-shot-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+
+.continuation-shot-heading span {
+  color: var(--ant-color-text-secondary, #595959);
+}
+
+@media (max-width: 600px) {
+  .continuation-shot-options {
+    width: 100%;
+    row-gap: 16px;
+  }
+}

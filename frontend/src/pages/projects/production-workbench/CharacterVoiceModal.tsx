@@ -13,6 +13,7 @@ import {
   queryCharacterVoice,
   queryStoryboardCharacterVoice,
   registerProjectAudio,
+  renameProjectAudio,
   resetStoryboardCharacterVoice,
   type StoryboardVoiceScope,
   saveCharacterVoice,
@@ -29,6 +30,7 @@ import {
   type MediaUploadHandle,
   startMediaUpload,
 } from '@/services/mediaUpload';
+import AssetNameEditor from './AssetNameEditor';
 import styles from './CharacterVoiceModal.module.css';
 
 type Props = {
@@ -37,6 +39,7 @@ type Props = {
   characterName: string;
   storyboard?: StoryboardVoiceScope;
   disabled?: boolean;
+  selectionOnly?: boolean;
   onClose: () => void;
   onSaved: (audio: AudioReference) => void;
   onChanged?: () => void;
@@ -66,6 +69,7 @@ function VoicePicker({
   characterName,
   storyboard,
   disabled,
+  selectionOnly,
   onClose,
   onSaved,
   onChanged,
@@ -91,6 +95,7 @@ function VoicePicker({
   const [currentFailed, setCurrentFailed] = useState(false);
   const [overridden, setOverridden] = useState(false);
   const [selected, setSelected] = useState<AudioReference>();
+  const [renameRevealed, setRenameRevealed] = useState(false);
   const [selectedLabel, setSelectedLabel] = useState<string>();
   const [preview, setPreview] = useState<{
     name: string;
@@ -127,6 +132,7 @@ function VoicePicker({
   }, [file]);
   useEffect(() => {
     const controller = new AbortController();
+    if (selectionOnly) return () => controller.abort();
     setCurrentFailed(false);
     const loadCurrent = async () => {
       if (storyboard) {
@@ -155,10 +161,11 @@ function VoicePicker({
       if (!controller.signal.aborted) setCurrentFailed(true);
     });
     return () => controller.abort();
-  }, [projectId, characterId, storyboard?.id, storyboard?.variantId]);
+  }, [projectId, characterId, storyboard?.id, storyboard?.variantId, selectionOnly]);
   useEffect(() => {
     const controller = new AbortController();
     if (source !== 'library') return () => controller.abort();
+    setRenameRevealed(false);
     setLoading(true);
     setFailed(false);
     setItems([]);
@@ -206,8 +213,7 @@ function VoicePicker({
 
   const chooseProject = (value?: Project) => {
     setProject(value);
-    setSelected(undefined);
-    setPreview(undefined);
+    clearSelection();
     setFolder(undefined);
     setView('all');
     setKeyword('');
@@ -263,6 +269,10 @@ function VoicePicker({
         audio = registered.data;
       }
       if (!active.current || !audio) return;
+      if (selectionOnly) {
+        onSaved(audio);
+        return;
+      }
       const response = storyboard
         ? await saveStoryboardCharacterVoice(
             projectId,
@@ -308,8 +318,7 @@ function VoicePicker({
       if (active.current) {
         setCurrent(response.data.audio);
         setOverridden(false);
-        setSelected(undefined);
-        setFile(undefined);
+        clearSelection();
         message.success('已恢复角色默认音色');
         onChanged?.();
       }
@@ -329,7 +338,7 @@ function VoicePicker({
       ? file && localUrl
         ? { name: file.name, previewUrl: localUrl }
         : undefined
-      : preview || selected;
+      : preview ?? selected ?? (selectionOnly ? undefined : current);
   const hasSelection = source === 'upload' ? Boolean(file) : Boolean(selected);
   const auditionLabel =
     preview?.label || (!preview ? selectedLabel : undefined);
@@ -345,11 +354,43 @@ function VoicePicker({
   };
   const clearSelection = () => {
     setSelected(undefined);
+    setRenameRevealed(false);
     setSelectedLabel(undefined);
     setFile(undefined);
     setPreview(undefined);
     setPlaying(false);
     setPlaybackFailed(false);
+  };
+  const renameAudio = async (audio: AudioReference, name: string) => {
+    const response = await renameProjectAudio(
+      audio.sourceProjectId,
+      audio.resourceId,
+      name,
+    );
+    if (!response.success) {
+      throw Object.assign(new Error(response.errorMessage), { info: response });
+    }
+    if (!active.current) return;
+    const matches = (value?: AudioReference | null) =>
+      value?.sourceProjectId === audio.sourceProjectId &&
+      value.resourceType === audio.resourceType &&
+      value.resourceId === audio.resourceId;
+    const updatedName = response.data.name;
+    setItems((rows) => rows.map((row) =>
+      row.resourceType === audio.resourceType && row.id === audio.resourceId
+        ? { ...row, name: updatedName }
+        : row,
+    ));
+    setCurrent((value) =>
+      value && matches(value) ? { ...value, name: updatedName } : value,
+    );
+    setSelected((value) =>
+      value && matches(value) ? { ...value, name: updatedName } : value,
+    );
+    setPreview((value) =>
+      value?.previewUrl === audio.previewUrl ? { ...value, name: updatedName } : value,
+    );
+    if (matches(current)) onChanged?.();
   };
 
   return (
@@ -369,14 +410,14 @@ function VoicePicker({
             <AudioOutlined />
           </span>
           <div>
-            <h2>{storyboard ? '分镜角色音色' : '配置音色'}</h2>
+            <h2>{selectionOnly ? '选择音色' : storyboard ? '分镜角色音色' : '配置音色'}</h2>
             <p>
               {characterName}
               {storyboard?.variantName ? ` / ${storyboard.variantName}` : ''}
               <span>
                 {' '}
                 ·{' '}
-                {storyboard
+                {selectionOnly ? '台词音色' : storyboard
                   ? overridden
                     ? '当前分镜独立音色'
                     : '使用角色默认音色'
@@ -391,11 +432,11 @@ function VoicePicker({
         if (!busy.current) onClose();
       }}
       onOk={() => void submit()}
-      okText="应用音色"
+      okText={selectionOnly ? '选择音色' : '应用音色'}
       cancelText="取消"
       confirmLoading={saving}
       okButtonProps={{
-        'aria-label': '应用音色',
+        'aria-label': selectionOnly ? '选择音色' : '应用音色',
         disabled: disabled || (source === 'upload' ? !file : !selected),
       }}
       cancelButtonProps={{ disabled: saving }}
@@ -709,61 +750,79 @@ function VoicePicker({
                     role="radiogroup"
                     aria-label="选择参考音频"
                   >
-                    {items.map((item) => (
-                      <div
-                        className={styles.audioRow}
-                        data-selected={
-                          selected?.resourceType === item.resourceType &&
-                          selected?.resourceId === item.id
-                        }
-                        key={`${item.resourceType}-${item.id}`}
-                      >
-                        <label>
-                          <input
-                            type="radio"
-                            name="character-voice"
-                            checked={
-                              selected?.resourceType === item.resourceType &&
-                              selected?.resourceId === item.id
-                            }
-                            disabled={saving}
-                            onChange={() => {
-                              setPreview(undefined);
-                              setPlaybackFailed(false);
-                              setPlaying(false);
-                              setSelectedLabel(undefined);
-                              if (
-                                item.resourceType === 'PROJECT_AUDIO_ASSET' ||
-                                item.resourceType === 'AI_VOICE_RESULT'
-                              )
-                                setSelected({
-                                  sourceProjectId: project.id,
-                                  sourceProjectName: project.name,
-                                  resourceType: item.resourceType,
-                                  resourceId: item.id,
-                                  name: item.name,
-                                  previewUrl: item.previewUrl,
-                                  durationSeconds:
-                                    item.durationSeconds ?? undefined,
-                                });
-                            }}
-                          />
-                          <span>
-                            <strong>{item.name}</strong>
+                    {items.map((item) => {
+                      const isSelected =
+                        selected?.sourceProjectId === project.id &&
+                        selected.resourceType === item.resourceType &&
+                        selected.resourceId === item.id;
+                      const canRename =
+                        item.resourceType === 'PROJECT_AUDIO_ASSET' &&
+                        !disabled && project.capabilities?.canEdit;
+                      return (
+                        <div
+                          className={styles.audioRow}
+                          data-selected={isSelected}
+                          key={`${item.resourceType}-${item.id}`}
+                        >
+                          <div className={styles.audioChoice}>
+                            <label>
+                              <input
+                                type="radio"
+                                name="character-voice"
+                                checked={isSelected}
+                                disabled={saving}
+                                onClick={() => {
+                                  if (isSelected && canRename) setRenameRevealed(true);
+                                }}
+                                onChange={() => {
+                                  setRenameRevealed(false);
+                                  setPreview(undefined);
+                                  setPlaybackFailed(false);
+                                  setPlaying(false);
+                                  setSelectedLabel(undefined);
+                                  if (
+                                    item.resourceType === 'PROJECT_AUDIO_ASSET' ||
+                                    item.resourceType === 'AI_VOICE_RESULT'
+                                  )
+                                    setSelected({
+                                      sourceProjectId: project.id,
+                                      sourceProjectName: project.name,
+                                      resourceType: item.resourceType,
+                                      resourceId: item.id,
+                                      name: item.name,
+                                      previewUrl: item.previewUrl,
+                                      durationSeconds: item.durationSeconds ?? undefined,
+                                    });
+                                }}
+                              />
+                              <span>
+                                <strong title={item.name}>{item.name}</strong>
+                              </span>
+                            </label>
+                            {isSelected && canRename && renameRevealed && selected && (
+                              <AssetNameEditor
+                                name={item.name}
+                                label="音色"
+                                maxLength={255}
+                                disabled={saving}
+                                iconOnly
+                                onSave={(name) => renameAudio(selected, name)}
+                              />
+                            )}
+                          </div>
+                          <span className={styles.duration}>
+                            {durationText(item.durationSeconds)}
                           </span>
-                        </label>
-                        <span className={styles.duration}>
-                          {durationText(item.durationSeconds)}
-                        </span>
-                        <Button
-                          type="text"
-                          icon={<PlayCircleOutlined />}
-                          aria-label={`试听${item.name}`}
-                          disabled={disabled || saving}
-                          onClick={() => startPreview(item)}
-                        />
-                      </div>
-                    ))}
+                          <Button
+                            type="text"
+                            icon={<PlayCircleOutlined />}
+                            aria-label={`试听${item.name}`}
+                            disabled={disabled || saving}
+                            onClick={() => startPreview(item)}
+                          />
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : (
                   <Empty
@@ -841,7 +900,7 @@ function VoicePicker({
               <span role="alert">音频播放失败，请重试或选择其他音频</span>
             ) : null}
           </div>
-          <div className={styles.currentVoice}>
+          {!selectionOnly && <div className={styles.currentVoice}>
             <span>
               {currentFailed
                 ? '当前音色读取失败，可重新选择'
@@ -861,7 +920,7 @@ function VoicePicker({
                 恢复角色默认音色
               </Button>
             ) : null}
-          </div>
+          </div>}
         </aside>
       </div>
     </Modal>

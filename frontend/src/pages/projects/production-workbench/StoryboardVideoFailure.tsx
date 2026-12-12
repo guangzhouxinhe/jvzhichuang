@@ -1,3 +1,4 @@
+import { CloseOutlined } from '@ant-design/icons';
 import { Button, Modal } from 'antd';
 import { type ReactNode, useState } from 'react';
 import PointEstimateButton from '@/components/PointEstimateButton';
@@ -43,15 +44,6 @@ export default function StoryboardVideoFailure({
       className={styles.container}
       aria-label={`分镜${storyboardNo}视频生成错误`}
     >
-      <Button
-        type="text"
-        size="small"
-        className={styles.close}
-        aria-label={`关闭分镜${storyboardNo}视频错误`}
-        onClick={onClose}
-      >
-        ×
-      </Button>
       <svg
         className={styles.icon}
         width="48"
@@ -83,6 +75,15 @@ export default function StoryboardVideoFailure({
       >
         查看错误详情
       </Button>
+      <Button
+        type="text"
+        size="small"
+        className={styles.close}
+        icon={<CloseOutlined />}
+        title="关闭错误提示"
+        aria-label={`关闭分镜${storyboardNo}视频错误`}
+        onClick={onClose}
+      />
       {onRetry ? (
         <PointEstimateButton
           compact

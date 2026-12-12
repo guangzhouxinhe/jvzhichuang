@@ -4,6 +4,7 @@ import com.antshorttv.common.BusinessException;
 import com.antshorttv.common.ErrorCode;
 import com.antshorttv.material.MaterialFileAccessService;
 import com.antshorttv.rbac.ProjectPermissionGuard;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -99,6 +100,47 @@ class StoryboardEditorQueryService {
         return new StoryboardWorkspacePageResponse(projectId, episodes, selected, safeCurrent, safeSize,
             total == null ? 0 : total, page.stream().map(shot -> shot.withAssetReferences(
                 byShot.getOrDefault(shot.id(), List.of())).forBrowser()).toList(), navigation);
+    }
+
+    record GenerationResult(long episodeId, int storyboardCount, int preservedStoryboardCount) {}
+
+    GenerationResult generationResult(Long tenantId, Long projectId, Long executionId) {
+        permissions.require(tenantId, projectId, "STORYBOARD:VIEW");
+        List<GenerationResult> rows = jdbc.query("""
+            select o.result_id, r.final_output from ai_execution_task e
+              join script_ai_operation o on o.id=e.business_id and o.execution_id=e.id
+                and o.tenant_id=e.tenant_id and o.project_id=e.project_id
+              left join ai_workflow_agent_run r on r.task_id=o.id and r.episode_id=o.result_id
+                and r.tenant_id=o.tenant_id and r.project_id=o.project_id
+                and r.agent_code='short-drama-storyboard' and r.run_type='FORMAL' and r.status='SUCCESS'
+             where e.tenant_id=? and e.project_id=? and e.id=?
+               and e.business_type='SCRIPT_AI_OPERATION' and e.status='SUCCEEDED'
+               and o.operation_type='STORYBOARD_BREAKDOWN' and o.status='SUCCEEDED'
+               and o.result_type='STORYBOARD_SET' and o.result_id is not null
+             order by r.id desc limit 1
+            """, (rs, n) -> readGenerationResult(rs.getLong("result_id"), rs.getString("final_output")),
+            tenantId, projectId, executionId);
+        if (rows.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "分镜生成结果不存在。");
+        return rows.get(0);
+    }
+
+    private GenerationResult readGenerationResult(long episodeId, String output) {
+        if (output == null || output.isBlank()) return null;
+        try {
+            JsonNode result = json.readTree(output);
+            if (result == null || !result.path("saved").isBoolean() || !result.path("saved").booleanValue()) return null;
+            JsonNode episode = result.path("episodeId");
+            JsonNode total = result.path("storyboardCount");
+            JsonNode preserved = result.path("preservedStoryboardCount");
+            if (!episode.isIntegralNumber() || !episode.canConvertToLong() || episode.longValue() != episodeId
+                || !total.isIntegralNumber() || !total.canConvertToInt() || total.intValue() < 1
+                || !preserved.isIntegralNumber() || !preserved.canConvertToInt()
+                || preserved.intValue() < 0 || preserved.intValue() > total.intValue()) return null;
+            return new GenerationResult(episodeId, total.intValue(), preserved.intValue());
+        } catch (JsonProcessingException ignored) {
+            // Legacy or truncated run output cannot provide a reliable count.
+            return null;
+        }
     }
 
     ScriptEpisodeResponse episodeDetails(Long tenantId, Long projectId, Long episodeId) {

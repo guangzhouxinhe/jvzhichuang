@@ -87,6 +87,30 @@ class AiImageExecutionHandlerRenditionTest {
     }
 
     @Test
+    void asyncFailureReachesWorkerWhenTheVariantIsNowOwnedByAnotherTask() {
+        Fixture fixture = new Fixture();
+        var async = mock(com.antshorttv.ai.AsyncImageCoordinator.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(fixture.handler, "asyncImages", async);
+        var failure = new com.antshorttv.ai.AiGatewayException(
+            com.antshorttv.common.ErrorCode.AI_PROVIDER_ERROR, "Model not supported", 900L);
+        var snapshot = new com.antshorttv.ai.AsyncImageTaskStore.Snapshot(
+            "http://gateway", "cipher", 8L, 7L, "OpenAI", "gpt-image-2", "source-123", "ap-guangzhou", "images/");
+        var state = new com.antshorttv.ai.AsyncImageTaskStore.State(99L, 80L, "FAILED", snapshot,
+            "imgtask_0123456789abcdef0123456789abcdef", java.time.Instant.now().plusSeconds(60),
+            null, null, 900L, "Model not supported");
+        when(async.handles(99L, 8L)).thenReturn(true);
+        when(async.state(99L)).thenReturn(state);
+        when(async.advance(any(), any())).thenThrow(failure);
+        when(fixture.results.selectByTask(33L)).thenReturn(List.of());
+        when(fixture.tasks.markFailedIfClaimActive(33L, 99L, "claim-1", "Model not supported", 900L)).thenReturn(1);
+        when(fixture.variants.generationFailedIfClaimActive(11L, 22L, 77L, 33L,
+            "AI_IMAGE_GENERATION_FAILED", "Model not supported", 99L, "claim-1")).thenReturn(false);
+
+        assertThatThrownBy(() -> fixture.handler.execute(fixture.context())).isSameAs(failure);
+        verify(fixture.invocations, never()).invokeImage(any());
+    }
+
+    @Test
     void resumesExecutionSuccessAfterAtomicDomainPublicationWithoutRepeatingSideEffects() {
         Fixture fixture = new Fixture();
         fixture.task.setStatus(AiImageTaskStatus.SUCCESS.name());

@@ -142,6 +142,22 @@ public class StoryboardAssetReferenceRepository {
         }
     }
 
+    public void copyActiveToNewStoryboard(
+        Long tenantId, Long projectId, Long sourceStoryboardId, Long targetStoryboardId, Long userId
+    ) {
+        jdbc.update("""
+            insert into storyboard_asset_reference
+                (tenant_id, project_id, storyboard_id, asset_type, asset_id, variant_id,
+                 reference_role, sort_order, resolution_status, source_type, source_name,
+                 locked_by_user, created_by, created_at, updated_at)
+            select tenant_id, project_id, ?, asset_type, asset_id, variant_id,
+                   reference_role, sort_order, resolution_status, source_type, source_name,
+                   locked_by_user, ?, now(), now()
+              from storyboard_asset_reference
+             where tenant_id = ? and project_id = ? and storyboard_id = ? and retired_at is null
+            """, targetStoryboardId, userId, tenantId, projectId, sourceStoryboardId);
+    }
+
     public void retireForStoryboards(
         Long tenantId, Long projectId, List<Long> storyboardIds, LocalDateTime now
     ) {

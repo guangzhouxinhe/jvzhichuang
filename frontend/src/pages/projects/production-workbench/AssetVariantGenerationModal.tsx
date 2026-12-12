@@ -1,12 +1,15 @@
+import { CloseOutlined, UploadOutlined } from '@ant-design/icons';
 import { App, Button, Input, Modal, Pagination } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import LazyMediaImage from '@/components/LazyMediaImage';
 import PointEstimateButton from '@/components/PointEstimateButton';
+import { type MediaUploadHandle, startMediaUpload } from '@/services/mediaUpload';
 import type { ProjectModelOption } from './ai-config/service';
 import {
   type AiImageResult,
   queryAiImageResults,
   selectAiImageResult,
+  uploadVisualVariantReference,
   type VisualVariant,
 } from './service';
 import styles from './AssetVariantGenerationModal.module.css';
@@ -19,20 +22,27 @@ export type AssetVariantGenerationValues = {
   imageCount: number;
 };
 
+export type AssetVariantGenerationReferences = {
+  usePrimaryReference?: boolean;
+  uploadedReferenceIds?: number[];
+};
+
+const MAX_REFERENCES = 4;
+const REFERENCE_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
 type Props = {
   open: boolean;
   projectId: number;
   variant?: VisualVariant;
   assetType?: VisualVariant['assetType'];
-  primaryImageUrl?: string | null;
-  referenceImageUrl?: string | null;
+  primaryVariant?: VisualVariant | null;
   imageModels: ProjectModelOption[];
   values: AssetVariantGenerationValues;
   submitting: boolean;
   disabled?: boolean;
   onChange: (values: Partial<AssetVariantGenerationValues>) => void;
   onCancel: () => void;
-  onSubmit: () => void;
+  onSubmit: (references: AssetVariantGenerationReferences) => void;
   onImageSelected: () => Promise<void>;
 };
 
@@ -45,7 +55,7 @@ export default function AssetVariantGenerationModal(props: Props) {
 }
 
 function GenerationDialog({
-  projectId, variant, assetType, primaryImageUrl, referenceImageUrl, imageModels, values, submitting,
+  projectId, variant, assetType, primaryVariant, imageModels, values, submitting,
   disabled, onChange, onCancel, onSubmit, onImageSelected,
 }: Props & { variant: VisualVariant }) {
   const { message } = App.useApp();
@@ -59,13 +69,33 @@ function GenerationDialog({
   const [loadFailed, setLoadFailed] = useState(false);
   const [reload, setReload] = useState(0);
   const [selecting, setSelecting] = useState(false);
+  const [includePrimary, setIncludePrimary] = useState(!variant.primary);
+  const [references, setReferences] = useState<{ id: number; name: string; thumbnailUrl: string }[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const uploadHandle = useRef<MediaUploadHandle | undefined>(undefined);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+      uploadHandle.current?.cancel();
+    };
   }, []);
   const generating = variant.generationStatus === 'GENERATING';
-  const busy = submitting || selecting || generating || disabled;
+  const busy = submitting || selecting || generating || disabled || uploading;
+  const referenceVariant = variant.primary ? variant : primaryVariant;
+  const hasPrimary = variant.primary
+    ? Boolean(variant.currentImageResultId || variant.currentImageUrl)
+    : Boolean(primaryVariant?.usable);
+  const primaryThumbnail = referenceVariant?.currentImageThumbnailUrl || referenceVariant?.currentImageUrl;
+  const usePrimaryReference = hasPrimary && includePrimary;
+  const referenceCount = references.length + Number(usePrimaryReference);
+  const referenceOptions: AssetVariantGenerationReferences = {
+    usePrimaryReference,
+    uploadedReferenceIds: references.map(({ id }) => id),
+  };
   const current = { id: variant.currentImageResultId, thumbnailUrl: variant.currentImageThumbnailUrl };
   const selected = preview || current;
   const latestTaskId = variant.generationTaskId !== initialTaskId ? variant.generationTaskId : undefined;
@@ -94,6 +124,42 @@ function GenerationDialog({
 
   // New results always enter the first page; keep a deliberately selected historical preview intact.
   useEffect(() => { setPage(1); }, [variant.currentImageResultId, variant.generationTaskId]);
+
+  const uploadReferences = async (files: File[]) => {
+    if (busy || files.length === 0) return;
+    if (files.length > MAX_REFERENCES - referenceCount) {
+      message.error('参考图最多 4 张（含主图）');
+      return;
+    }
+    const valid = files.every((file) => REFERENCE_IMAGE_TYPES.includes(file.type)
+      && file.size > 0 && file.size <= 20 * 1024 * 1024);
+    if (!valid) {
+      message.error('请选择不超过20MB的 JPG、PNG 或 WebP 图片');
+      return;
+    }
+    setUploading(true);
+    try {
+      for (const file of files) {
+        const handle = await startMediaUpload(file, { projectId });
+        if (!mounted.current) {
+          handle.cancel();
+          return;
+        }
+        uploadHandle.current = handle;
+        const { sessionToken } = await handle.attempt;
+        if (!mounted.current) return;
+        const response = await uploadVisualVariantReference(projectId, variant.id, sessionToken);
+        if (!response.success) throw new Error(response.errorMessage || '参考图保存失败');
+        if (!mounted.current) return;
+        setReferences((previous) => [...previous, { ...response.data, name: file.name }]);
+      }
+    } catch (error) {
+      if (mounted.current) message.error(error instanceof Error ? error.message : '参考图上传失败，请重试');
+    } finally {
+      uploadHandle.current = undefined;
+      if (mounted.current) setUploading(false);
+    }
+  };
 
   const confirm = async () => {
     if (busy) return;
@@ -145,6 +211,31 @@ function GenerationDialog({
       footer={null}
       mask={{ closable: false }}
       onCancel={selecting ? undefined : onCancel}
+      modalRender={(node) => (
+        <div
+          className={`${styles.dropZone}${dragOver && !busy && referenceCount < MAX_REFERENCES ? ` ${styles.dragOver}` : ''}`}
+          onDragOver={(event) => {
+            if (!event.dataTransfer.types.includes('Files')) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = busy || referenceCount >= MAX_REFERENCES ? 'none' : 'copy';
+            setDragOver(true);
+          }}
+          onDragLeave={(event) => {
+            if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+              setDragOver(false);
+            }
+          }}
+          onDrop={(event) => {
+            const files = Array.from(event.dataTransfer.files);
+            if (files.length === 0) return;
+            event.preventDefault();
+            setDragOver(false);
+            void uploadReferences(files);
+          }}
+        >
+          {node}
+        </div>
+      )}
     >
       <div className={styles.workspace}>
         <div className={styles.previewLayout}>
@@ -184,13 +275,36 @@ function GenerationDialog({
         <section className={styles.composer} aria-label={`${variant.name}视觉生成任务`}>
           <div className={styles.composerHeading}>
             <span>{variant.name} · 视觉生成任务</span>
-            {(assetType || variant.assetType) === 'CHARACTER' && !variant.primary && primaryImageUrl ? (
-              <div className={styles.reference}>
-                <span>主形象引用图</span>
-                <LazyMediaImage native src={primaryImageUrl} aria-label={`${variant.name}引用图`} alt="主形象引用图" height={44} width={78} imageStyle={{ objectFit: 'contain' }} />
-              </div>
-            ) : null}
           </div>
+          <fieldset className={styles.references} aria-label="参考图">
+            {hasPrimary && (
+              <label className={styles.reference}>
+                {primaryThumbnail && <LazyMediaImage native src={primaryThumbnail} alt={`${variant.name}引用图`} height={44} width={52} imageStyle={{ objectFit: 'contain' }} />}
+                <span><input type="checkbox" checked={usePrimaryReference}
+                  disabled={Boolean(busy) || (!usePrimaryReference && referenceCount >= MAX_REFERENCES)}
+                  onChange={(event) => setIncludePrimary(event.target.checked)} />{variant.primary ? '参考当前主图' : '参考主图'}</span>
+              </label>
+            )}
+            {references.map((image) => (
+              <div key={image.id} className={styles.reference}>
+                <LazyMediaImage native src={image.thumbnailUrl} alt={image.name} height={44} width={52} imageStyle={{ objectFit: 'contain' }} />
+                <Button type="text" icon={<CloseOutlined />} className={styles.removeReference}
+                  aria-label={`移除参考图 ${image.name}`} title={`移除 ${image.name}`} disabled={Boolean(busy)}
+                  onClick={() => setReferences((previous) => previous.filter(({ id }) => id !== image.id))} />
+              </div>
+            ))}
+            <input ref={fileInput} type="file" hidden multiple accept={REFERENCE_IMAGE_TYPES.join(',')}
+              aria-label="选择参考图" disabled={Boolean(busy) || referenceCount >= MAX_REFERENCES}
+              onChange={(event) => {
+                const files = Array.from(event.currentTarget.files ?? []);
+                event.currentTarget.value = '';
+                void uploadReferences(files);
+              }} />
+            <Button icon={<UploadOutlined />} className={styles.uploadReference} loading={uploading}
+              aria-label="上传参考图" title="上传参考图（JPG、PNG、WebP，单张最大20MB）"
+              disabled={Boolean(busy) || referenceCount >= MAX_REFERENCES} onClick={() => fileInput.current?.click()} />
+            <span className={styles.referenceCount} aria-live="polite">{referenceCount}/{MAX_REFERENCES} 张</span>
+          </fieldset>
           <Input.TextArea
             aria-label={`${variant.name}生成提示词`}
             className={styles.prompt}
@@ -222,8 +336,8 @@ function GenerationDialog({
             </div>
             <PointEstimateButton operations={values.prompt.trim() ? [{ url: `/api/projects/${projectId}/ai-image-tasks`, data: {
               taskType: assetType || variant.assetType, targetType: 'VISUAL_VARIANT', targetId: variant.id,
-              ...values, referenceImages: (assetType || variant.assetType) === 'CHARACTER' && !variant.primary && (referenceImageUrl || primaryImageUrl) ? [referenceImageUrl || primaryImageUrl] : undefined,
-            } }] : undefined} type="primary" aria-label={`提交${variant.name}生成`} loading={submitting || generating} disabled={Boolean(busy)} onClick={onSubmit}>
+              ...values, ...referenceOptions,
+            } }] : undefined} type="primary" aria-label={`提交${variant.name}生成`} loading={submitting || generating} disabled={Boolean(busy)} onClick={() => onSubmit(referenceOptions)}>
               {generating ? '正在生成' : '生成图片'}
             </PointEstimateButton>
           </div>

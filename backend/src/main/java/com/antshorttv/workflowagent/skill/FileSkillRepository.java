@@ -82,7 +82,8 @@ public class FileSkillRepository {
 
     public synchronized SkillDocument create(String code, String content) {
         validateSize(content);
-        SkillDocument document = parser.parse(code, content);
+        SkillDocument document = parser.parse(code, parser.stamp(content));
+        validateSize(document.content());
         Path file = paths.skillFile(code);
         Path directory = file.getParent();
         Path temporary = null;
@@ -118,7 +119,8 @@ public class FileSkillRepository {
                 "Skill 已被其他人修改，请重新加载后再保存。");
         }
         validateSize(content);
-        SkillDocument replacement = parser.parse(code, content);
+        SkillDocument replacement = parser.parse(code, parser.stamp(content));
+        validateSize(replacement.content());
         Path file = paths.skillFile(code);
         Path temporary = null;
         try {

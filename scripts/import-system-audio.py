@@ -100,7 +100,7 @@ def apply(root, report, env_file, save):
     database = urlsplit(env["MYSQL_URL"].removeprefix("jdbc:"))
     cos = CosS3Client(CosConfig(Region=env.get("OBJECT_STORAGE_REGION", "ap-guangzhou"),
                                SecretId=env["OBJECT_STORAGE_ACCESS_KEY"], SecretKey=env["OBJECT_STORAGE_SECRET_KEY"],
-                               Scheme="https"))
+                               Token=env.get("OBJECT_STORAGE_SESSION_TOKEN"), Scheme="https"))
     bucket = env["OBJECT_STORAGE_BUCKET"]
     month = datetime.now().strftime("%Y%m")
     connection = pymysql.connect(host=database.hostname, port=database.port or 3306,
@@ -130,7 +130,7 @@ def apply(root, report, env_file, save):
                     raise ValueError("校验后源文件发生变化，请重新运行")
                 key = f"materials/0/system_audio/{month}/{item['sha256']}/v1/original{file.suffix.lower()}"
                 cos.upload_file(Bucket=bucket, Key=key, LocalFilePath=str(file), ContentType=item["mimeType"],
-                                StorageClass="INTELLIGENT_TIERING", EnableMD5=True)
+                                StorageClass=env.get("OBJECT_STORAGE_CLASS", "STANDARD"), EnableMD5=True)
                 head = cos.head_object(Bucket=bucket, Key=key)
                 if int(head["Content-Length"]) != item["fileSize"] or head["Content-Type"] != item["mimeType"]:
                     raise ValueError("对象存储上传后校验失败")

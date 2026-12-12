@@ -28,6 +28,7 @@ import java.util.Map;
 import org.springframework.stereotype.Component;
 
 @Component
+@org.springframework.context.annotation.Primary
 public class SeedanceArkVideoProviderAdapter extends AiProviderAdapter {
     private static final String TASKS_PATH = "/contents/generations/tasks";
 
@@ -73,6 +74,9 @@ public class SeedanceArkVideoProviderAdapter extends AiProviderAdapter {
         if (task.resolution != null && !task.resolution.isBlank()) {
             payload.put("resolution", task.resolution);
         }
+        if ("VOLCENGINE_ARK".equals(providerCode()) && "SEEDANCE_2_0_FAST".equals(model.getCode())) {
+            payload.put("bitrate_mode", "high");
+        }
         JsonNode body = post(providerConfig, TASKS_PATH, payload, idempotencyKey);
         String taskId = firstText(body, "id", "task_id", "taskId");
         if (taskId == null) {
@@ -98,6 +102,7 @@ public class SeedanceArkVideoProviderAdapter extends AiProviderAdapter {
         }
         JsonNode body = get(providerConfig, TASKS_PATH + "/" + externalTaskId, idempotencyKey);
         String status = normalizeStatus(firstText(body, "status", "task_status"));
+        if (SandAiVideoProviderAdapter.CODE.equals(providerCode()) && "CANCELED".equals(status)) status = "FAILED";
         String requestId = firstText(body, "request_id", "requestId");
         if ("RUNNING".equals(status)) {
             return AiProviderExecutionOutcome.accepted(
@@ -246,13 +251,19 @@ public class SeedanceArkVideoProviderAdapter extends AiProviderAdapter {
                     Map<String, Object> media = new LinkedHashMap<>();
                     media.put("type", field);
                     String providerAssetId = item.path("providerAssetId").asText("");
+                    if (SandAiVideoProviderAdapter.CODE.equals(providerCode())) providerAssetId = "";
                     String providerReference = providerAssetId.isBlank()
                         ? item.path("providerUrl").asText() : providerAssetId.startsWith("asset://") ? providerAssetId : "asset://" + providerAssetId;
+                    if (SandAiVideoProviderAdapter.CODE.equals(providerCode()) && !providerReference.startsWith("https://")) {
+                        throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "Magi-2 参考素材需要可访问的 HTTPS 链接。");
+                    }
                     media.put(field, Map.of("url", providerReference));
                     media.put("role", reference.path("providerRole").asText());
                     content.add(media);
                 }
                 return content;
+            } catch (AiGatewayException exception) {
+                throw exception;
             } catch (Exception exception) {
                 throw new IllegalStateException("Seedance 视频请求快照不正确。", exception);
             }
@@ -287,10 +298,11 @@ public class SeedanceArkVideoProviderAdapter extends AiProviderAdapter {
     }
 
     private HttpRequest.Builder baseRequest(AiProviderConfigEntity config, String path, String idempotencyKey) {
-        return HttpRequest.newBuilder(uri(config.getBaseUrl(), path))
+        var request = HttpRequest.newBuilder(uri(config.getBaseUrl(), path))
             .header("Authorization", "Bearer " + secretCodec.requireDecrypted(config.getApiKeyCipher()))
-            .header("Content-Type", "application/json")
-            .header("Idempotency-Key", idempotencyKey);
+            .header("Content-Type", "application/json");
+        if (SandAiVideoProviderAdapter.CODE.equals(providerCode())) return request.timeout(Duration.ofSeconds(30));
+        return request.header("Idempotency-Key", idempotencyKey);
     }
 
     private JsonNode response(HttpResponse<String> response) throws Exception {

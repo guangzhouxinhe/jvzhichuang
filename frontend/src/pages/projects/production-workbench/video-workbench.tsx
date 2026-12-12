@@ -6,11 +6,13 @@ import {
   LoadingOutlined,
   ReloadOutlined,
   RightOutlined,
+  ScissorOutlined,
   VideoCameraOutlined,
 } from '@ant-design/icons';
 import { history } from '@umijs/max';
 import { App, Button, Drawer, Dropdown, Modal, Select, Spin } from 'antd';
 import { useEffect, useRef, useState } from 'react';
+import { receiveDownload, waitForDownload } from '@/pages/downloads/service';
 import { getCurrentTenantId } from '@/services/account-team/auth';
 import ShotProductionWorkspace from './ShotProductionWorkspace';
 import StableImage from './StableImage';
@@ -23,22 +25,28 @@ import {
   downloadStoryboardVideo,
   type EpisodeComposeTask,
   type EpisodeVideoVersion,
+  exportJianyingDraft,
   queryEpisodeComposeTasks,
   queryEpisodeVideoVersions,
   queryStoryboardMedia,
   type StoryboardWorkspacePage,
 } from './service';
 import VideoPreviewPlayer from './VideoPreviewPlayer';
+import VideoStoryboardTimeline from './VideoStoryboardTimeline';
 import {
   formatVideoTime,
   getShotState,
   loadVideoEpisode,
+  normalizeVideoHistory,
+  reconcileSelectedStoryboardId,
+  readVideoWorkbenchSelection,
   storyboardEditPath,
 } from './video-workbench-state';
+import { buildTimeline, type TimelineSeekTarget } from './video-timeline-state';
 import './video-workbench.css';
 
 type Props = { projectId: number; canEdit?: boolean };
-type Selection = { episodeNo: number; storyboardId?: number };
+type Selection = ReturnType<typeof readVideoWorkbenchSelection>;
 const runningStatuses = new Set([
   'PENDING_VALIDATION',
   'PENDING',
@@ -57,14 +65,7 @@ const composeLabels: Record<string, string> = {
 };
 
 function restoreSelection(key: string): Selection | undefined {
-  try {
-    const value = JSON.parse(sessionStorage.getItem(key) || 'null');
-    return value && Number.isSafeInteger(value.episodeNo) && value.episodeNo > 0
-      ? value
-      : undefined;
-  } catch {
-    return undefined;
-  }
+  return readVideoWorkbenchSelection(sessionStorage.getItem(key));
 }
 
 export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
@@ -91,11 +92,18 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
   const [metadataError, setMetadataError] = useState('');
   const [metadataReady, setMetadataReady] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const [filter, setFilter] = useState('all');
   const [recordsOpen, setRecordsOpen] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
   const [composing, setComposing] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const exportPending = useRef<AbortController | undefined>(undefined);
+  const [playbackSnapshot, setPlaybackSnapshot] = useState<{ playbackKey: string; currentTime: number; duration: number; measured: boolean }>();
+  const [seekRequest, setSeekRequest] = useState<{ requestId: number; playbackKey: string; mediaKey?: string; seconds: number }>();
+  const [timelineZoom, setTimelineZoom] = useState(initialSelection?.zoom || 1);
+  const seekId = useRef(0);
+  const resumeAfterSeek = useRef(false);
+  const restoredTime = useRef(false);
   const requestId = useRef(0);
   const loadedEpisode = useRef<number | undefined>(undefined);
   const episodeRef = useRef(episodeNo);
@@ -103,8 +111,12 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
+    const stopWaiting = () => exportPending.current?.abort();
+    window.addEventListener('current-tenant-changed', stopWaiting);
     return () => {
       mounted.current = false;
+      window.removeEventListener('current-tenant-changed', stopWaiting);
+      stopWaiting();
     };
   }, []);
 
@@ -126,11 +138,7 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
       if (obsolete()) return;
       loadedEpisode.current = data.episodeNo;
       setWorkspace(data);
-      setSelectedId((previous) =>
-        data.storyboards.some((shot) => shot.id === previous)
-          ? previous
-          : data.storyboards[0]?.id,
-      );
+      setSelectedId((previous) => reconcileSelectedStoryboardId(previous, data.storyboards));
       setLoading(false);
       const ids = data.storyboards.map((shot) => shot.id);
       const batches: number[][] = [];
@@ -154,7 +162,7 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
       const [media, versionResponse, taskResponse] = results;
       if (media.status === 'fulfilled') {
         setVideoResults(media.value.flatMap((response) =>
-          (response.data.videoHistory || []).flatMap((page) => page.data)));
+          normalizeVideoHistory(response.data.videoHistory)));
         setVideoTasks(
           media.value.flatMap((response) => response.data.videoTasks || []),
         );
@@ -206,9 +214,49 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
   const shots = currentWorkspace?.storyboards || [];
   const selectedIndex = shots.findIndex((shot) => shot.id === selectedId);
   const selected = shots[selectedIndex];
-  const selectedState = selected
+  const rawSelectedState = selected
     ? getShotState(selected, videoTasks, videoResults)
     : undefined;
+  const historicalPlaybackRef = useRef<{
+    storyboardId: number;
+    state: NonNullable<typeof rawSelectedState>;
+  } | undefined>(undefined);
+  const selectedState = selected && historicalPlaybackRef.current?.storyboardId === selected.id
+    && historicalPlaybackRef.current.state.mediaKey === rawSelectedState?.mediaKey
+    ? historicalPlaybackRef.current.state
+    : rawSelectedState;
+  useEffect(() => {
+    if (!selected || !playing || !rawSelectedState?.mediaKey?.startsWith('result:')) return;
+    if (!historicalPlaybackRef.current || historicalPlaybackRef.current.storyboardId !== selected.id)
+      historicalPlaybackRef.current = { storyboardId: selected.id, state: rawSelectedState };
+  }, [playing, selected, rawSelectedState]);
+  const mediaIdentityRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const mediaKey = selectedState?.mediaKey;
+    if (!selected || mediaIdentityRef.current === undefined) {
+      mediaIdentityRef.current = mediaKey;
+      return;
+    }
+    if (mediaIdentityRef.current !== mediaKey) {
+      mediaIdentityRef.current = mediaKey;
+      historicalPlaybackRef.current = undefined;
+      setPlaying(false);
+      setPlaybackSnapshot(undefined);
+      setSeekRequest((request) => request?.playbackKey === `shot:${selected.id}` && request.mediaKey === mediaKey ? request : undefined);
+    }
+  }, [selected, selectedState?.mediaKey]);
+  useEffect(() => {
+    if (restoredTime.current || loading || !initialSelection?.localTime || !selectedId) return;
+    if (initialSelection.storyboardId !== selectedId) return;
+    if (initialSelection.mediaKey && initialSelection.mediaKey !== selectedState?.mediaKey) return;
+    restoredTime.current = true;
+    setSeekRequest({
+      requestId: ++seekId.current,
+      playbackKey: `shot:${selectedId}`,
+      mediaKey: selectedState?.mediaKey,
+      seconds: Math.max(0, initialSelection.localTime),
+    });
+  }, [initialSelection, loading, selectedId, selectedState?.mediaKey]);
   const version = versions.find((item) => item.id === versionId);
   const playableCount = shots.filter(
     (shot) => !!getShotState(shot, videoTasks, videoResults).src,
@@ -234,12 +282,17 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
         JSON.stringify({
           episodeNo: currentWorkspace.episodeNo,
           storyboardId: selectedId,
+          localTime: playbackSnapshot?.playbackKey === `shot:${selectedId}`
+            ? playbackSnapshot.currentTime
+            : 0,
+          mediaKey: selectedState?.mediaKey,
+          zoom: timelineZoom,
         }),
       );
     } catch {
       /* Storage may be disabled. Navigation still works. */
     }
-  }, [currentWorkspace, selectedId, selectionKey, loading]);
+  }, [currentWorkspace, selectedId, selectionKey, loading, playbackSnapshot, selectedState?.mediaKey, timelineZoom]);
 
   const selectEpisode = (next: number) => {
     if (next === activeEpisode) return;
@@ -247,8 +300,11 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
     setEpisodeNo(next);
     setPlaying(false);
     setSelectedId(undefined);
+    setPlaybackSnapshot(undefined);
+    setSeekRequest(undefined);
+    setTimelineZoom(1);
+    restoredTime.current = false;
     setMode('shot');
-    setFilter('all');
     setLoading(true);
     setVersions([]);
     setVersionId(undefined);
@@ -264,6 +320,7 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
       history.push(storyboardEditPath(projectId, selected, selectedIndex));
   };
   const chooseShot = (id: number) => {
+    historicalPlaybackRef.current = undefined;
     setPlaying(false);
     setSelectedId(id);
     setMode('shot');
@@ -314,6 +371,37 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
       if (mounted.current) setComposing(false);
     }
   };
+  const exportUnavailable = loading || refreshing || error
+    ? '请等待本集分镜加载完成'
+    : !activeEpisode || !shots.length
+      ? '本集暂无分镜可导出'
+      : selectedVideoCount !== shots.length
+        ? `还有 ${shots.length - selectedVideoCount} 个分镜未选用视频`
+        : undefined;
+  const exportDraft = async () => {
+    if (!activeEpisode || exportUnavailable || exportPending.current) return;
+    const tenant = getCurrentTenantId();
+    if (!tenant) {
+      message.error('请先选择团队。');
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    exportPending.current = controller;
+    setExporting(true);
+    try {
+      const task = await exportJianyingDraft(projectId, activeEpisode, signal);
+      const ready = await waitForDownload(tenant, task, signal);
+      if (getCurrentTenantId() !== tenant) return;
+      await receiveDownload(tenant, ready, signal);
+    } catch (error) {
+      if (mounted.current && !signal.aborted)
+        message.error(error instanceof Error ? error.message : '剪映草稿导出失败，请重试。');
+    } finally {
+      exportPending.current = undefined;
+      if (mounted.current) setExporting(false);
+    }
+  };
   const download = async (kind: string) => {
     if (downloading || loading) return;
     if (kind === 'merged' && !version) return;
@@ -344,14 +432,29 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
   const currentEpisode = workspace?.episodes.find(
     (episode) => episode.episodeNo === activeEpisode,
   );
-  const visibleShots = shots.filter(
-    (shot) =>
-      filter === 'all' || getShotState(shot, videoTasks, videoResults).kind === filter,
-  );
   const totalDuration = shots.reduce(
     (total, shot) => total + Math.max(0, shot.durationSeconds || 0),
     0,
   );
+  const timeline = buildTimeline(shots.map((shot) => ({
+    storyboardId: shot.id,
+    durationSeconds: Math.max(0, shot.durationSeconds || 5),
+    estimated: !getShotState(shot, videoTasks, videoResults).src,
+  })));
+  const selectedTimeline = selected ? timeline.find((item) => item.storyboardId === selected.id) : undefined;
+  const timelineTime = selectedTimeline && playbackSnapshot?.playbackKey === `shot:${selected.id}`
+    ? selectedTimeline.start + playbackSnapshot.currentTime
+    : selectedTimeline?.start || 0;
+  const seekToTimelineTarget = (target: TimelineSeekTarget) => {
+    const shot = shots.find((item) => item.id === target.storyboardId);
+    if (!shot) return;
+    resumeAfterSeek.current = playing;
+    setPlaying(false);
+    setSelectedId(shot.id);
+    setMode('shot');
+    const requestId = ++seekId.current;
+    setSeekRequest({ requestId, playbackKey: `shot:${shot.id}`, mediaKey: getShotState(shot, videoTasks, videoResults).mediaKey, seconds: target.localTime });
+  };
   const src = mode === 'episode' ? version?.videoUrl : selectedState?.src;
   const emptyPreview = selected ? (
     <div className="video-empty-preview">
@@ -447,6 +550,17 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
               onClick={() => setRefresh((value) => value + 1)}
             />
             <Button onClick={() => setRecordsOpen(true)}>任务记录</Button>
+            <span title={exportUnavailable ?? '导出到剪映'}>
+              <Button
+                aria-label={exportUnavailable ? `导出到剪映：${exportUnavailable}` : '导出到剪映'}
+                icon={<ScissorOutlined aria-hidden="true" />}
+                disabled={!!exportUnavailable}
+                loading={exporting}
+                onClick={() => void exportDraft()}
+              >
+                导出
+              </Button>
+            </span>
             <Dropdown
               trigger={['click']}
               placement="bottomRight"
@@ -534,6 +648,14 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
               playbackKey={mode === 'shot' ? `shot:${selected?.id}` : `episode:${version?.id}`}
               previewDuration={mode === 'shot' && selected ? selected.durationSeconds || 5 : undefined}
               playing={playing}
+              seekRequest={mode === 'shot' && seekRequest?.mediaKey === selectedState?.mediaKey ? seekRequest : undefined}
+              onSeekApplied={() => {
+                if (resumeAfterSeek.current) {
+                  resumeAfterSeek.current = false;
+                  setPlaying(true);
+                }
+              }}
+              onPlaybackSnapshot={setPlaybackSnapshot}
               onPlayingChange={setPlaying}
               onEnded={() => {
                 if (mode === 'shot' && selectedIndex >= 0 && selectedIndex < shots.length - 1) {
@@ -624,84 +746,18 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
                 </Button>
               }
             />
-            <section className="video-shot-strip" aria-label="分镜序列">
-              <div className="video-strip-heading">
-                <div>
-                  <strong>分镜序列</strong>
-                  <span>预计总时长 {formatVideoTime(totalDuration)}</span>
-                </div>
-                <Select
-                  aria-label="分镜状态筛选"
-                  value={filter}
-                  onChange={setFilter}
-                  options={[
-                    { value: 'all', label: '全部状态' },
-                    { value: 'ready', label: '已就绪' },
-                    { value: 'generating', label: '生成中' },
-                    { value: 'pending', label: '待生成' },
-                    { value: 'failed', label: '生成失败' },
-                  ]}
-                />
-              </div>
-              <div className="video-shot-cards">
-                {visibleShots.map((shot) => {
-                  const state = getShotState(shot, videoTasks, videoResults);
-                  return (
-                    <button
-                      type="button"
-                      className="video-shot-card"
-                      key={shot.id}
-                      aria-label={`分镜${shot.shotNo}，${state.label}`}
-                      aria-pressed={shot.id === selectedId}
-                      ref={(node) => {
-                        if (node && shot.id === selectedId)
-                          node.scrollIntoView?.({
-                            block: 'nearest',
-                            inline: 'nearest',
-                          });
-                      }}
-                      onClick={() => chooseShot(shot.id)}
-                    >
-                      <span className="video-shot-card-title">
-                        <strong>{String(shot.shotNo).padStart(2, '0')}</strong>
-                        <span>{shot.durationSeconds || 0}s</span>
-                      </span>
-                      <span className="video-shot-thumbnail">
-                        <StableImage
-                          src={
-                            state.cover
-                          }
-                          alt={`分镜${shot.shotNo}缩略图`}
-                          style={{ position: 'absolute', inset: 0 }}
-                          imageStyle={{
-                            objectFit: 'cover',
-                            width: '100%',
-                            height: '100%',
-                          }}
-                          fallback={<VideoCameraOutlined />}
-                        />
-                        {!state.src && (
-                          <span className={`video-shot-overlay ${state.kind}`}>
-                            {state.kind === 'generating' && <LoadingOutlined />}{' '}
-                            {state.label}
-                          </span>
-                        )}
-                      </span>
-                      <span className={`video-shot-status ${state.kind}`}>
-                        <i />
-                        {state.label}
-                        {shot.id === selectedId && <CheckCircleOutlined />}
-                      </span>
-                    </button>
-                  );
-                })}
-                {!visibleShots.length && (
-                  <p className="video-strip-empty">
-                    {shots.length ? '暂无符合筛选条件的分镜' : '本集暂无分镜'}
-                  </p>
-                )}
-              </div>
-            </section>
+            <VideoStoryboardTimeline
+              segments={timeline}
+              selectedId={selectedId}
+              currentTime={timelineTime}
+              statuses={Object.fromEntries(shots.map((shot) => [shot.id, getShotState(shot, videoTasks, videoResults).kind]))}
+              labels={Object.fromEntries(shots.map((shot) => [shot.id, shot.shotNo]))}
+              covers={Object.fromEntries(shots.map((shot) => [shot.id, getShotState(shot, videoTasks, videoResults).coverSources]))}
+              zoom={timelineZoom}
+              onZoomChange={setTimelineZoom}
+              onSelect={(id) => chooseShot(id)}
+              onSeek={seekToTimelineTarget}
+            />
           </>
         )}
       </main>

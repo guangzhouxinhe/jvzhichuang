@@ -137,6 +137,9 @@ public class WorkflowAgentService {
         models.requireEnabledTextModel(command.modelId());
         List<String> skillCodes = safeList(command.skillCodes());
         List<String> toolCodes = safeList(command.toolCodes());
+        if (FirstEpisodeSourceAgentBootstrap.AGENT_CODE.equals(command.code()) && !toolCodes.isEmpty()) {
+            throw invalid("首集剧本段落分类 Agent 只返回片段标记，不允许配置工具。");
+        }
         requireUnique(skillCodes, "Skill");
         requireUnique(toolCodes, "工具");
         for (String skillCode : skillCodes) {

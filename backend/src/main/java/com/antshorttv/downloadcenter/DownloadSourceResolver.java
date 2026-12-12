@@ -73,6 +73,62 @@ public class DownloadSourceResolver {
         }).toList();
     }
     public String bundleName(Long tenant,List<DownloadTask.Source> sources,String name){return new DownloadFileNames(jdbc).bundle(tenant,sources,name);}
+
+    JianyingDraft.Snapshot jianying(Long tenant, DownloadTask.Source episode) {
+        Long project = episode.projectId();
+        requireProject(tenant, project, "PROJECT:VIEW");
+        var scripts = jdbc.queryForList("""
+            select id from script where tenant_id=? and project_id=? and deleted_at is null
+            order by updated_at desc limit 1
+            """, Long.class, tenant, project);
+        if (scripts.isEmpty()) throw invalid("本集暂无分镜可导出。");
+        Long script = scripts.get(0);
+        var episodes = jdbc.queryForList("""
+            select id,title from script_episode where tenant_id=? and project_id=? and script_id=?
+            and episode_no=? and retired_at is null order by id limit 1
+            """, tenant, project, script, episode.id());
+        var current = episodes.isEmpty() ? Map.<String,Object>of() : episodes.get(0);
+        String title = Objects.toString(current.get("title"), "").strip();
+        if (title.isEmpty()) title = String.format(Locale.ROOT, "第%02d集", episode.id());
+        String projectName = new DownloadFileNames(jdbc).project(tenant, project);
+        String fileName = DownloadArchiveService.uniqueName(projectName + "_" + title + ".zip", new HashSet<>());
+        String root = DownloadFileNames.stem(fileName).replaceFirst("[. ]+$", "");
+        var shots = jdbc.query("""
+            select s.shot_no,s.current_shot_video_url,s.current_video_url,c.id composed_id,r.id video_id
+              from storyboard s
+              left join shot_compose_result c on c.id=s.current_shot_result_id and c.tenant_id=s.tenant_id
+                and c.project_id=s.project_id and c.storyboard_id=s.id and c.status='ACTIVE'
+              left join ai_video_result r on r.id=s.current_video_result_id and r.tenant_id=s.tenant_id
+                and r.project_id=s.project_id and r.storyboard_id=s.id and r.status='ACTIVE'
+             where s.tenant_id=? and s.project_id=? and s.script_id=? and s.deleted_at is null
+               and (s.episode_id=? or (s.episode_id is null and s.episode_no=?))
+             order by s.shot_no,s.id limit 1001
+            """, (row, index) -> {
+                int shot = row.getInt("shot_no");
+                String composedUrl = row.getString("current_shot_video_url");
+                boolean composed = composedUrl != null && !composedUrl.isBlank();
+                String url = composed ? composedUrl : row.getString("current_video_url");
+                Long id = row.getObject(composed ? "composed_id" : "video_id", Long.class);
+                if (id == null || url == null || url.isBlank()) throw invalid("分镜" + shot + "未选用可导出的视频。");
+                return new JianyingDraft.Clip(shot, new DownloadTask.Source(composed ? "COMPOSE" : "VIDEO", project, id, null));
+            }, tenant, project, script, current.get("id"), episode.id());
+        if (shots.isEmpty() || shots.size() > 1000) throw invalid("本集须包含 1 至 1000 个分镜才能导出。");
+        return new JianyingDraft.Snapshot(root, projectName, episode.id(), shots);
+    }
+
+    List<File> jianyingFiles(Long tenant, JianyingDraft.Snapshot draft) {
+        var names = new HashSet<String>();
+        return draft.clips().stream().map(clip -> {
+            File file = resolveOne(tenant, clip.source());
+            if (!"video/mp4".equals(file.contentType())) throw invalid("分镜" + clip.shotNo() + "不是 MP4 视频，无法导出。");
+            String suffix = "_集数" + draft.episodeNo() + "_分镜" + clip.shotNo() + ".mp4";
+            // Leave room for " (1000)" if multiple shots have the same number.
+            String prefix = DownloadArchiveService.truncate(draft.projectName(), 233 - suffix.getBytes(StandardCharsets.UTF_8).length);
+            String name = DownloadArchiveService.uniqueName(prefix + suffix, names);
+            return new File(name, file.objectKey(), file.contentType(), file.content());
+        }).toList();
+    }
+
     private File resolveOne(Long tenant,DownloadTask.Source source) {
         if(source.kind().equals("FREE_CREATION") || source.kind().equals("FREE_REFERENCE")) {
             if(source.parentId()==null)throw invalid("缺少创作记录。");

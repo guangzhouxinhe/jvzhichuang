@@ -23,7 +23,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 @SpringBootTest(properties="spring.datasource.hikari.transaction-isolation=TRANSACTION_REPEATABLE_READ")
 class AssetNameStoryboardSaveTest {
     @Autowired ScriptWorkflowService workflow;
-    @Autowired AssetNameService names;
+    @org.springframework.boot.test.mock.mockito.SpyBean ScriptMapper scripts;
+    @org.springframework.boot.test.mock.mockito.SpyBean AssetNameService names;
     @Autowired AssetVisualVariantService variants;
     @Autowired JdbcTemplate jdbc;
     @Autowired ObjectMapper json;
@@ -61,6 +62,18 @@ class AssetNameStoryboardSaveTest {
     private JsonNode stored(long shot) throws Exception {
         return json.readTree(jdbc.queryForObject("select prompt_document_json from storyboard where id=?",String.class,shot));
     }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void manualSaveMarksPromptDocumentForReparseProtection(boolean create) throws Exception {
+        var fixture = seed("CHARACTER");
+        long saved = fixture.shot();
+        if (create) {
+            workflow.createStoryboard(TENANT, PROJECT, request(fixture.document()), null);
+            saved = jdbc.queryForObject("select max(id) from storyboard where tenant_id=? and project_id=?", Long.class, TENANT, PROJECT);
+        } else workflow.updateStoryboard(TENANT, PROJECT, saved, request(fixture.document()), null);
+        assertThat(stored(saved).path("manuallyEdited").asBoolean()).isTrue();
+        assertThat(fixture.document().has("manuallyEdited")).isFalse();
+    }
     private void assertCurrent(Fixture fixture,long shot) throws Exception {
         var result=stored(shot);
         assertThat(result.path("nodes").get(1).path("displayName").asText()).isEqualTo("新资产 / 新形态");
@@ -69,6 +82,50 @@ class AssetNameStoryboardSaveTest {
         assertThat(result.path("nodes").get(1).path("imageUrl").asText()).isEqualTo("/kept.png");
         assertThat(fixture.document().path("nodes").get(1).path("displayName").asText()).isEqualTo("原资产 / 原形态");
         assertThat(stored(fixture.history())).isEqualTo(fixture.document());
+    }
+    @Test void rejectsMissingExplicitVoiceBeforeSavingPrompt() throws Exception {
+        var fixture = seed("CHARACTER");
+        var document = json.createObjectNode().put("version", 3);
+        var dialogue = document.putArray("nodes").addObject().put("type", "dialogue")
+            .put("shotId", "a").put("kind", "DIALOGUE").put("text", "Hello")
+            .put("speakerId", fixture.asset()).put("speakerName", "原资产").put("voiceMode", "EXPLICIT");
+        dialogue.putObject("voice").put("sourceProjectId", PROJECT)
+            .put("resourceType", "PROJECT_AUDIO_ASSET").put("resourceId", 999999999L);
+        assertThatThrownBy(() -> workflow.updateStoryboard(TENANT, PROJECT, fixture.shot(), request(document), null))
+            .isInstanceOf(com.antshorttv.common.BusinessException.class);
+        assertThat(stored(fixture.shot())).isEqualTo(fixture.document());
+    }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"false,dialogue", "true,dialogue", "false,voice", "true,voice"})
+    void explicitVoiceSaveChecksResourceTenantAndPreservesValidIdentity(boolean foreign, String type) throws Exception {
+        var fixture = seed("CHARACTER");
+        long audioId = IDS.incrementAndGet();
+        long sourceTenant = foreign ? TENANT + 1 : TENANT;
+        jdbc.update("""
+            insert into project_audio_asset(id,tenant_id,project_id,name,upload_session_token,storage_path,
+              mime_type,file_size,duration_seconds,status,created_by,created_at,updated_at)
+            values (?,?,?,'Voice',?,?,'audio/wav',100,3,'ACTIVE',1,now(),now())
+            """, audioId, sourceTenant, PROJECT, "voice-test-" + audioId,
+            "materials/" + sourceTenant + "/" + PROJECT + "/voice.wav");
+        var document = json.createObjectNode().put("version", 3);
+        var dialogue = document.putArray("nodes").addObject().put("type", type)
+            .put("shotId", "a").put("kind", "DIALOGUE").put("text", "Hello")
+            .put("speakerId", fixture.asset()).put("speakerName", "原资产").put("voiceMode", "EXPLICIT");
+        if ("voice".equals(type)) dialogue.remove(java.util.List.of("shotId", "kind", "text"));
+        dialogue.putObject("voice").put("sourceProjectId", PROJECT)
+            .put("resourceType", "PROJECT_AUDIO_ASSET").put("resourceId", audioId);
+        if (foreign) {
+            assertThatThrownBy(() -> workflow.updateStoryboard(TENANT, PROJECT, fixture.shot(), request(document), null))
+                .isInstanceOf(com.antshorttv.common.BusinessException.class);
+            assertThat(stored(fixture.shot())).isEqualTo(fixture.document());
+        } else {
+            workflow.updateStoryboard(TENANT, PROJECT, fixture.shot(), request(document), null);
+            var savedVoice = stored(fixture.shot()).path("nodes").get(0).path("voice");
+            assertThat(savedVoice.path("sourceProjectId").asLong()).isEqualTo(PROJECT);
+            assertThat(savedVoice.path("resourceType").asText()).isEqualTo("PROJECT_AUDIO_ASSET");
+            assertThat(savedVoice.path("resourceId").asLong()).isEqualTo(audioId);
+            assertThat(stored(fixture.shot()).path("nodes").get(0).path("text").asText()).isEqualTo("voice".equals(type) ? "" : "Hello");
+        }
     }
     @ParameterizedTest @CsvSource({"CHARACTER,UPDATE","SCENE,UPDATE","PROP,UPDATE","CHARACTER,CREATE","SCENE,CREATE","PROP,CREATE","CHARACTER,ADD_REFERENCE","SCENE,ADD_REFERENCE","PROP,ADD_REFERENCE"})
     void oldEditorSaveAndNewReferencesUseCurrentNames(String type,String mode) throws Exception {
@@ -135,6 +192,64 @@ class AssetNameStoryboardSaveTest {
             assertCurrent(fixture,fixture.shot());
         } finally {renamed.countDown();executor.shutdownNow();}
     }
+    @Test void staleManualSaveCannotRewriteStoryboardRetiredByAnotherTransaction() throws Exception {
+        var fixture = seed("CHARACTER");
+        var authorized = new CountDownLatch(1);
+        var retired = new CountDownLatch(1);
+        var executor = Executors.newSingleThreadExecutor();
+        when(tenants.requireActiveMember(TENANT)).thenAnswer(invocation -> {
+            authorized.countDown();
+            assertThat(retired.await(10, TimeUnit.SECONDS)).isTrue();
+            return tenant;
+        });
+        try {
+            var save = executor.submit(() -> workflow.updateStoryboard(TENANT, PROJECT,
+                fixture.shot(), request(fixture.document()), null));
+            assertThat(authorized.await(5, TimeUnit.SECONDS)).isTrue();
+            new org.springframework.transaction.support.TransactionTemplate(transactions).executeWithoutResult(status -> {
+                jdbc.update("update storyboard set deleted_at=now() where id=?", fixture.shot());
+            });
+            retired.countDown();
+            assertThatThrownBy(() -> save.get(15, TimeUnit.SECONDS))
+                .isInstanceOf(ExecutionException.class)
+                .hasCauseInstanceOf(com.antshorttv.common.BusinessException.class);
+            assertThat(stored(fixture.shot())).isEqualTo(fixture.document());
+            assertThat(jdbc.queryForObject("select visual_description from storyboard where id=?", String.class, fixture.shot()))
+                .isEqualTo("原正文");
+            assertThat(jdbc.queryForObject("select deleted_at from storyboard where id=?", java.sql.Timestamp.class, fixture.shot()))
+                .isNotNull();
+        } finally {
+            retired.countDown();
+            executor.shutdownNow();
+        }
+    }
+    @Test void manualSaveWaitsForEpisodeBeforeLockingStoryboard() throws Exception {
+        var fixture = seed("CHARACTER");
+        long script = IDS.incrementAndGet(), episode = IDS.incrementAndGet();
+        jdbc.update("insert into script(id,tenant_id,project_id,title,source_type,content,status,created_by,created_at,updated_at) values (?,?,?,'Lock test','MANUAL_EDIT','text','DRAFT',1,now(),now())", script,TENANT,PROJECT);
+        jdbc.update("insert into script_episode(id,tenant_id,project_id,script_id,stable_key,episode_no,title,content,content_fingerprint,reconciliation_status,status,created_at,updated_at) values (?,?,?,?,?,1,'Lock test','text','fp','MATCHED','ACTIVE',now(),now())", episode,TENANT,PROJECT,script,"lock-"+episode);
+        jdbc.update("update storyboard set script_id=?,episode_id=? where id=?", script,episode,fixture.shot());
+        var scriptRead = new CountDownLatch(1);
+        doAnswer(call -> { var result = call.callRealMethod(); scriptRead.countDown(); return result; })
+            .when(scripts).selectCurrentByProject(TENANT, PROJECT);
+        var executor = Executors.newSingleThreadExecutor();
+        java.util.concurrent.atomic.AtomicReference<Future<?>> save = new java.util.concurrent.atomic.AtomicReference<>();
+        try {
+            new org.springframework.transaction.support.TransactionTemplate(transactions).executeWithoutResult(status -> {
+                jdbc.queryForObject("select id from script_episode where id=? for update", Long.class,episode);
+                save.set(executor.submit(() -> workflow.updateStoryboard(TENANT,PROJECT,fixture.shot(),request(fixture.document()),null)));
+                try { assertThat(scriptRead.await(10,TimeUnit.SECONDS)).isTrue(); }
+                catch (InterruptedException error) { throw new RuntimeException(error); }
+                assertThat(jdbc.queryForObject("select id from storyboard where id=? for update nowait", Long.class,fixture.shot()))
+                    .isEqualTo(fixture.shot());
+            });
+            save.get().get(15,TimeUnit.SECONDS);
+            assertThat(stored(fixture.shot()).path("manuallyEdited").asBoolean()).isTrue();
+        } finally {
+            executor.shutdownNow();
+            jdbc.update("update script set deleted_at=now() where id=?",script);
+        }
+    }
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings={"CHARACTER","SCENE","PROP"})
     void actualSaveCompletingBeforeRenameAlsoKeepsCurrentNames(String type) throws Exception {
@@ -192,4 +307,70 @@ class AssetNameStoryboardSaveTest {
         assertThat(jdbc.queryForObject("select asset_id from asset_visual_variant where id=?",Long.class,first.variant())).isEqualTo(first.asset());
     }
     private record Fixture(String type,long asset,long variant,long shot,long history,JsonNode document) {}
+
+    @ParameterizedTest
+    @CsvSource({"CREATE", "UPDATE"})
+    void dialogueSaveUsesCurrentSpeakerNameAndRejectsForeignIdentity(String mode) throws Exception {
+        var fixture = seed("CHARACTER");
+        var document = json.createObjectNode().put("version", 3);
+        var speaker = document.putArray("nodes").addObject().put("type", "dialogue").put("shotId", "a")
+            .put("kind", "DIALOGUE").put("text", "original words").put("speakerId", fixture.asset()).put("speakerName", "forged");
+        if ("CREATE".equals(mode)) workflow.createStoryboard(TENANT, PROJECT, request(document), null);
+        else workflow.updateStoryboard(TENANT, PROJECT, fixture.shot(), request(document), null);
+        long id = "CREATE".equals(mode) ? jdbc.queryForObject("select max(id) from storyboard where tenant_id=? and project_id=?", Long.class, TENANT, PROJECT) : fixture.shot();
+        assertThat(stored(id).path("nodes").get(0).path("speakerName").asText()).isEqualTo("原资产");
+        assertThat(speaker.path("speakerName").asText()).isEqualTo("forged");
+        jdbc.update("update character_asset set project_id=? where id=?", PROJECT + 1, fixture.asset());
+        assertThatThrownBy(() -> {
+            if ("CREATE".equals(mode)) workflow.createStoryboard(TENANT, PROJECT, request(document), null);
+            else workflow.updateStoryboard(TENANT, PROJECT, fixture.shot(), request(document), null);
+        }).isInstanceOf(com.antshorttv.common.BusinessException.class).hasMessageContaining("角色");
+        assertThat(stored(id).path("nodes").get(0).path("speakerName").asText()).isEqualTo("原资产");
+    }
+
+    @Test
+    void creationWritesToolsToItsInsertedRowEvenWhenAnotherRowAppears() throws Exception {
+        var fixture = seed("CHARACTER");
+        var document = json.readTree("""
+            {"version":3,"nodes":[{"type":"duration","shotId":"a","seconds":2.5}]}
+            """);
+        doAnswer(invocation -> {
+            jdbc.update("insert into storyboard (tenant_id,project_id,episode_no,shot_no,visual_description,status,created_by,created_at,updated_at) values (?,?,1,99,'competing creation','DRAFT',1,now(),now())", TENANT, PROJECT);
+            return invocation.callRealMethod();
+        }).when(names).normalizeDocument(eq(TENANT), eq(PROJECT), any(), any());
+        workflow.createStoryboard(TENANT, PROJECT, request(document), null);
+        IDS.accumulateAndGet(jdbc.queryForObject("select max(id) from storyboard", Long.class), Math::max);
+        var own = jdbc.queryForMap("select prompt_document_json,shot_plan_json from storyboard where tenant_id=? and project_id=? and visual_description='编辑后正文' order by id desc limit 1", TENANT, PROJECT);
+        assertThat(own.get("prompt_document_json")).isNotNull();
+        assertThat(own.get("shot_plan_json")).isNotNull();
+        assertThat(jdbc.queryForObject("select prompt_document_json from storyboard where tenant_id=? and project_id=? and visual_description='competing creation' order by id desc limit 1", String.class, TENANT, PROJECT)).isNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CREATE", "UPDATE"})
+    void toolDocumentIsAuthoritativeForPlanAndCompatibilityText(String mode) throws Exception {
+        var fixture = seed("CHARACTER");
+        jdbc.update("update storyboard set shot_plan_json=? where id=?",
+            "{\"shots\":[{\"shotId\":\"a\",\"shotNo\":1,\"durationSeconds\":3,\"action\":\"walk\",\"dialogue\":\"old\"}]}", fixture.shot());
+        var document = json.readTree("""
+            {"version":3,"nodes":[
+              {"type":"duration","shotId":"a","seconds":2.5},
+              {"type":"dialogue","shotId":"a","kind":"DIALOGUE","text":"new"}
+            ]}
+            """);
+        long id = fixture.shot();
+        if ("CREATE".equals(mode)) {
+            workflow.createStoryboard(TENANT, PROJECT, request(document), null);
+            id = jdbc.queryForObject("select max(id) from storyboard where tenant_id=? and project_id=?", Long.class, TENANT, PROJECT);
+        } else {
+            workflow.updateStoryboard(TENANT, PROJECT, id, request(document), null);
+        }
+        var row = jdbc.queryForMap("select shot_plan_json,video_prompt,dialogue from storyboard where id=?", id);
+        var shot = json.readTree(row.get("shot_plan_json").toString()).path("shots").get(0);
+        assertThat(shot.path("durationSeconds").decimalValue()).isEqualByComparingTo("2.5");
+        assertThat(shot.path("dialogue").asText()).isEqualTo("new");
+        if ("UPDATE".equals(mode)) assertThat(shot.path("action").asText()).isEqualTo("walk");
+        assertThat(row.get("video_prompt").toString()).contains("2.5s", "new");
+        assertThat(row.get("dialogue")).isEqualTo("new");
+    }
 }

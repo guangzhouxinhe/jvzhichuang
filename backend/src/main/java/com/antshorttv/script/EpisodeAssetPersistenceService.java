@@ -872,6 +872,13 @@ public class EpisodeAssetPersistenceService {
         for (JsonNode character : characters) {
             String value = prompt(character);
             if (value == null) continue;
+            if (character.path("groupPortrait").asBoolean(false)) {
+                if (!value.startsWith("## 任务：生成多人参考图") || value.contains("{值}")
+                    || value.lines().noneMatch(line -> line.strip().matches("群体外观[:：]\\s*\\S.*"))) {
+                    invalid("群像角色主体提示词须以「## 任务：生成多人参考图」开头，并另起一行用「群体外观:」填写实际外观描述。");
+                }
+                continue;
+            }
             boolean valid = value.startsWith("## 任务：完成角色的上半身正面平视特写")
                 && value.contains("角色描述:")
                 && !value.contains("{值}");

@@ -30,6 +30,30 @@ class StoryboardAgentAdapterTest {
     private final AiExecutionAttemptMapper attempts = mock(AiExecutionAttemptMapper.class);
 
     @Test
+    void explicitOverwritePassesVideoProtectionRanges() {
+        var protectedRanges = List.of(java.util.Map.of("sourceFrom", "S0002", "sourceTo", "S0004"));
+        when(storyboards.protectedSourceRanges(11L, 22L, 44L, true)).thenReturn(protectedRanges);
+        when(runner.runFormal(any())).thenReturn(new WorkflowAgentRunResult(601L, "{\"saved\":true}", List.of()));
+        when(storyboards.hasCompleteRunSet(11L, 22L, 44L, 601L)).thenReturn(true);
+        new StoryboardAgentAdapter(runner, storyboards, attempts).execute(operation(), 44L, execution(), false, true);
+        ArgumentCaptor<WorkflowAgentRunInput> input = ArgumentCaptor.forClass(WorkflowAgentRunInput.class);
+        verify(runner).runFormal(input.capture());
+        assertThat(input.getValue().trustedToolState()).containsEntry("overwritePrompts", true)
+            .containsEntry("materialOverwrite", false).containsEntry("protectedSourceRanges", protectedRanges);
+    }
+
+    @Test
+    void rejectsProtectedEditsBeforePreparingContextOrCallingTheModel() {
+        EpisodePromptContextService contexts = mock(EpisodePromptContextService.class);
+        org.mockito.Mockito.doThrow(new BusinessException(ErrorCode.WORKFLOW_AGENT_TOOL_INVALID, "人工编辑"))
+            .when(storyboards).protectedSourceRanges(11L, 22L, 44L);
+        var adapter = new StoryboardAgentAdapter(runner, storyboards, attempts, contexts);
+        assertThatThrownBy(() -> adapter.execute(operation(), 44L, execution(), true))
+            .isInstanceOf(NonRetryableStoryboardException.class).hasMessageContaining("人工编辑");
+        org.mockito.Mockito.verifyNoInteractions(contexts, runner, attempts);
+    }
+
+    @Test
     void attachesTheExistingEpisodeContextWithoutAGeneratedSummaryOrDynamicAssets() {
         EpisodePromptContextService contexts = mock(EpisodePromptContextService.class);
         when(contexts.prepareStoryboard(any(), any(), any())).thenReturn(
@@ -51,6 +75,15 @@ class StoryboardAgentAdapterTest {
     }
 
     @Test
+    void preservesInfrastructureFailureDuringPreflight() {
+        var failure = new org.springframework.dao.TransientDataAccessResourceException("database unavailable");
+        org.mockito.Mockito.doThrow(failure).when(storyboards).protectedSourceRanges(11L, 22L, 44L);
+        var adapter = new StoryboardAgentAdapter(runner, storyboards, attempts);
+        assertThatThrownBy(() -> adapter.execute(operation(), 44L, execution())).isSameAs(failure);
+        org.mockito.Mockito.verifyNoInteractions(runner, attempts);
+    }
+
+    @Test
     void runsOneEpisodeWithTrustedExecutionScopeAndFrozenTextModel() {
         StoryboardAgentAdapter adapter = new StoryboardAgentAdapter(runner, storyboards, attempts);
         ScriptAiOperationEntity operation = operation();
@@ -63,6 +96,8 @@ class StoryboardAgentAdapterTest {
         AiExecutionAttemptEntity attempt = new AiExecutionAttemptEntity();
         attempt.retryCount = 2;
         when(attempts.selectById(77L)).thenReturn(attempt);
+        var protectedRanges = List.of(java.util.Map.of("sourceFrom", "S0002", "sourceTo", "S0004"));
+        when(storyboards.protectedSourceRanges(11L, 22L, 44L)).thenReturn(protectedRanges);
 
         StoryboardAgentAdapter.Execution result = adapter.execute(operation, 44L, execution, true);
 
@@ -78,6 +113,7 @@ class StoryboardAgentAdapterTest {
         assertThat(input.getValue().executionVersion()).isEqualTo(3);
         assertThat(input.getValue().modelIdOverride()).isEqualTo(88L);
         assertThat(input.getValue().trustedToolState()).containsEntry("materialOverwrite", true);
+        assertThat(input.getValue().trustedToolState()).containsEntry("protectedSourceRanges", protectedRanges);
         assertThat(input.getValue().input())
             .contains("服务端准备", "schemaVersion 3", "save_episode_storyboards")
             .doesNotContain("读取可信上下文");

@@ -23,8 +23,10 @@ export default function SkillFormatPanel({tenant,code,revision,text,change,disab
   if(!result)return <p role="status">未能检查格式。<button type="button" onClick={()=>{setReply(undefined);setRetry(retry+1);}}>重试</button></p>;
   return <section aria-label="格式检查"><p role="status">{result.valid?'符合模板格式':'需修复'} · {result.scope}</p>{result.issues.map(issue=><div key={`${issue.code}:${issue.message}`}>
     {issue.message} {issue.line && <button type="button" onClick={()=>{
-      const editor=document.getElementById('content'); if(!(editor instanceof HTMLTextAreaElement) || editor.value!==text)return;
-      const lines=text.split('\n'); const pos=lines.slice(0,issue.line!-1).reduce((n,s)=>n+s.length+1,0)+(issue.column??1)-1;
+      const editor=document.getElementById('content'); if(!(editor instanceof HTMLTextAreaElement))return;
+      const end=text.startsWith('---\n')?text.indexOf('\n---\n',4):-1;
+      const prefix=end<0?0:text.slice(0,end+5).split('\n').length-1+(text[end+5]==='\n'?1:0);
+      const lines=editor.value.split('\n'); const pos=lines.slice(0,Math.max(0,issue.line!-1-prefix)).reduce((n,s)=>n+s.length+1,0)+(issue.column??1)-1;
       editor.focus();editor.setSelectionRange(pos,pos+1);
     }}>定位到第 {issue.line} 行</button>}
     {issue.insert && <button type="button" disabled={disabled} onClick={()=>{

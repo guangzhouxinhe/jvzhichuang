@@ -182,12 +182,20 @@ public class AiImageTaskService {
         String idempotencyKey,
         String traceId
     ) {
+        return createForBatch(tenantId, projectId, userId, request, idempotencyKey, traceId, false);
+    }
+
+    @Transactional
+    AiImageTaskResponse createForBatch(
+        Long tenantId, Long projectId, Long userId, CreateAiImageTaskRequest request,
+        String idempotencyKey, String traceId, boolean missingOnly
+    ) {
         ProjectEntity project = projectMapper.selectByTenantIdAndId(tenantId, projectId);
         if (project == null) {
             throw new BusinessException(ErrorCode.PROJECT_NOT_FOUND, "项目不存在。");
         }
         return createInternal(
-            tenantId, projectId, userId, request, idempotencyKey, traceId, null);
+            tenantId, projectId, userId, request, idempotencyKey, traceId, null, missingOnly);
     }
 
     private AiImageTaskResponse createInternal(
@@ -199,21 +207,38 @@ public class AiImageTaskService {
         String traceId,
         HttpServletRequest servletRequest
     ) {
+        return createInternal(tenantId, projectId, userId, request, idempotencyKey, traceId, servletRequest, false);
+    }
+
+    private AiImageTaskResponse createInternal(
+        Long tenantId, Long projectId, Long userId, CreateAiImageTaskRequest request,
+        String idempotencyKey, String traceId, HttpServletRequest servletRequest, boolean missingOnly
+    ) {
         if(normalizationGuard!=null && java.util.Set.of("CHARACTER","SCENE","PROP").contains(request.taskType())) normalizationGuard.requireReady(tenantId,projectId);
         var generationSpec = generationSpecs == null ? new com.antshorttv.script.AssetGenerationSpecService.Spec(null,null,null)
             : generationSpecs.read(tenantId, projectId, request.targetType(), request.targetId());
         request = new CreateAiImageTaskRequest(request.taskType(), request.targetType(), request.targetId(), request.modelId(),
             request.prompt(), request.negativePrompt() == null ? generationSpec.negativePrompt() : request.negativePrompt(),
-            request.referenceImages(), generationSpec.ratio(request.aspectRatio()), request.imageCount(), request.style(), request.quality(), request.seed());
+            request.referenceImages(), generationSpec.ratio(request.aspectRatio()), request.imageCount(), request.style(), request.quality(), request.seed(),
+            request.usePrimaryReference(), request.uploadedReferenceIds());
         validateRequest(request);
         AiImageTaskEntity existing = taskMapper.selectByIdempotency(tenantId, idempotencyKey);
         if (existing != null) {
             return toResponse(existing);
         }
+        if (missingOnly && jdbcTemplate.queryForList("""
+            select id from asset_visual_variant
+             where tenant_id = ? and project_id = ? and id = ? and deleted_at is null
+               and generation_status in ('NOT_STARTED', 'NOT_GENERATED', 'FAILED')
+               and current_image_result_id is null and coalesce(trim(current_image_url), '') = ''
+             for update
+            """, Long.class, tenantId, projectId, request.targetId()).isEmpty()) {
+            return null;
+        }
         ResolvedImageModel resolved = resolveImageModel(tenantId, projectId, request.modelId());
         AssetVisualVariantService.GenerationInput variantInput = "VISUAL_VARIANT".equals(request.targetType())
             ? (servletRequest == null ? assetVisualVariantService.prepareGeneration(tenantId, projectId, request.targetId())
-                : assetVisualVariantService.previewGeneration(tenantId, projectId, request.targetId(), request.prompt())) : null;
+                : previewVariantGeneration(tenantId, projectId, request)) : null;
         String taskType = request.taskType().trim();
         LocalDateTime now = LocalDateTime.now();
 
@@ -365,17 +390,22 @@ public class AiImageTaskService {
     public AiImageTaskResponse cancel(Long tenantId, Long projectId, Long taskId, HttpServletRequest servletRequest) {
         TenantContext context = requireProject(tenantId, projectId);
         AiImageTaskEntity task = requireTask(tenantId, projectId, taskId);
-        if (!AiImageTaskStatus.isInProgress(task.getStatus())) {
+        boolean failed = AiImageTaskStatus.FAILED.name().equals(task.getStatus());
+        if (!AiImageTaskStatus.isInProgress(task.getStatus()) && !failed) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前任务状态不可取消。");
         }
         AiExecutionTaskEntity execution = executionService.requireTask(task.getExecutionId());
+        if (failed && !List.of(AiExecutionStatus.PENDING.name(), AiExecutionStatus.RUNNING.name()).contains(execution.status)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前任务状态不可取消。");
+        }
         var cancellation = executionService.cancelWithDisposition(execution.id);
-        execution = cancellation.task();
-        settleCancellation(execution, cancellation.beforeProviderCall(), "cancel");
-        task.setStatus(AiImageTaskStatus.CANCELED.name());
-        task.setCompletedAt(LocalDateTime.now());
-        task.setUpdatedAt(task.getCompletedAt());
-        taskMapper.updateById(task);
+        if (!failed) {
+            settleCancellation(cancellation.task(), cancellation.beforeProviderCall(), "cancel");
+            task.setStatus(AiImageTaskStatus.CANCELED.name());
+            task.setCompletedAt(LocalDateTime.now());
+            task.setUpdatedAt(task.getCompletedAt());
+            taskMapper.updateById(task);
+        }
         operationLogService.record(context.userId(), tenantId, "CANCEL_AI_IMAGE_TASK", task.getId(), OperationResult.SUCCESS, servletRequest);
         return toResponse(task);
     }
@@ -651,9 +681,33 @@ public class AiImageTaskService {
         if (request.aspectRatio() == null || !ASPECT_RATIOS.contains(request.aspectRatio())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请选择图片比例。");
         }
-        if (request.referenceImages() != null && request.referenceImages().size() > 4) {
+        if ((request.referenceImages() != null && request.referenceImages().size() > 4)
+            || (request.uploadedReferenceIds() != null && request.uploadedReferenceIds().size() > 4)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "参考图最多上传 4 张。");
         }
+    }
+
+    private AssetVisualVariantService.GenerationInput previewVariantGeneration(
+        Long tenantId, Long projectId, CreateAiImageTaskRequest request
+    ) {
+        var input = request.usePrimaryReference() == null
+            ? assetVisualVariantService.previewGeneration(tenantId, projectId, request.targetId(), request.prompt())
+            : assetVisualVariantService.previewGeneration(tenantId, projectId, request.targetId(), request.prompt(), request.usePrimaryReference());
+        var uploadedIds = request.uploadedReferenceIds();
+        if (uploadedIds == null || uploadedIds.isEmpty()) return input;
+        if (input.referenceImages().size() + uploadedIds.size() > 4) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "参考图最多 4 张（含主图）。");
+        }
+        var references = new java.util.ArrayList<>(input.referenceImages());
+        for (Long id : uploadedIds) {
+            if (id == null) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "参考图不存在或不可用。");
+            var image = requireResult(tenantId, projectId, id);
+            if (!"VISUAL_VARIANT_REFERENCE".equals(image.getTargetType()) || !request.targetId().equals(image.getTargetId())) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "参考图不存在或不可用。");
+            }
+            references.add("/api/projects/" + projectId + "/ai-image-results/" + id + "/download");
+        }
+        return new AssetVisualVariantService.GenerationInput(input.prompt(), references);
     }
 
     private List<String> resolveReferenceImages(
@@ -760,7 +814,8 @@ public class AiImageTaskService {
             : generationSpecs.read(tenantId, projectId, request.targetType(), request.targetId());
         request = new CreateAiImageTaskRequest(request.taskType(), request.targetType(), request.targetId(), request.modelId(),
             request.prompt(), request.negativePrompt() == null ? generationSpec.negativePrompt() : request.negativePrompt(),
-            request.referenceImages(), generationSpec.ratio(request.aspectRatio()), request.imageCount(), request.style(), request.quality(), request.seed());
+            request.referenceImages(), generationSpec.ratio(request.aspectRatio()), request.imageCount(), request.style(), request.quality(), request.seed(),
+            request.usePrimaryReference(), request.uploadedReferenceIds());
         validateRequest(request);
         return pointEstimate(tenantId, projectId, request);
     }
@@ -780,7 +835,7 @@ public class AiImageTaskService {
         requireProject(tenantId, projectId);
         ResolvedImageModel model = resolveImageModel(tenantId, projectId, request.modelId());
         var references = "VISUAL_VARIANT".equals(request.targetType())
-            ? assetVisualVariantService.previewGeneration(tenantId, projectId, request.targetId(), request.prompt()).referenceImages()
+            ? previewVariantGeneration(tenantId, projectId, request).referenceImages()
             : resolveReferenceImages(tenantId, projectId, request);
         return new com.antshorttv.points.AiPointEstimatePlan("生成图片", model.modelId(), Map.of(
             AiUsageMetric.CALL, BigDecimal.ONE,

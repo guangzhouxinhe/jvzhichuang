@@ -75,7 +75,7 @@ public class XiongXiongAiAdapter extends AbstractCompatibleProviderAdapter {
 
             String baseUrl = config.getBaseUrl() == null ? "" : config.getBaseUrl().replaceAll("/+$", "");
             HttpRequest httpRequest = HttpRequest.newBuilder(URI.create(baseUrl + "/responses"))
-                .timeout(Duration.ofMinutes(10))
+                .timeout(Duration.ofSeconds(ImageGenerationTimeout.SECONDS))
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + aiSecretCodec.requireDecrypted(config.getApiKeyCipher()))
                 .header("Idempotency-Key", idempotencyKey == null || idempotencyKey.isBlank() ? UUID.randomUUID().toString() : idempotencyKey)
@@ -92,6 +92,8 @@ public class XiongXiongAiAdapter extends AbstractCompatibleProviderAdapter {
                 Map.of("provider", provider.getCode()));
         } catch (AiGatewayException exception) {
             throw exception;
+        } catch (java.net.http.HttpTimeoutException exception) {
+            throw ImageGenerationTimeout.failure(null);
         } catch (Exception exception) {
             throw new AiGatewayException(ErrorCode.AI_PROVIDER_ERROR, "熊熊爱图片调用失败：" + exception.getMessage());
         }

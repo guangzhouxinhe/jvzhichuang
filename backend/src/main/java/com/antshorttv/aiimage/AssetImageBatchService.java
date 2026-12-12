@@ -21,6 +21,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -53,11 +54,11 @@ public class AssetImageBatchService {
         Long tenantId, Long projectId, AssetImageBatchRequest request
     ) {
         permissionGuard.require(tenantId, projectId, "ELEMENT:VIEW");
-        BatchPlan plan = plan(tenantId, projectId, request);
+        BatchPlan plan = plan(tenantId, projectId, request, false);
         return preflightResponse(request, plan);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     AssetImageBatchResponse create(
         Long tenantId, Long projectId, AssetImageBatchRequest request, String requestedIdempotencyKey
     ) {
@@ -70,6 +71,7 @@ public class AssetImageBatchService {
     ) {
         permissionGuard.require(tenantId, projectId, "AI_IMAGE_TASK:CREATE");
         AssetImageBatchResponse source = getInternal(tenantId, projectId, batchId);
+        if ("STORYBOARD".equals(source.mode())) throw invalid("请回到当前分镜，重新选择缺图资产后生成。");
         if (!Set.of("FAILED", "COMPLETED_WITH_FAILURES").contains(source.status())) {
             throw invalid("批次尚未结束或没有失败项。");
         }
@@ -80,7 +82,7 @@ public class AssetImageBatchService {
             .map(AssetImageBatchItemResponse::assetId).distinct().toList();
         AssetImageBatchRequest request = new AssetImageBatchRequest(
             source.assetType(), assetIds, source.mode(), source.modelId(),
-            source.aspectRatio(), source.imageCount());
+            source.aspectRatio(), source.imageCount(), null, null, null);
         return create(tenantId, projectId, request, requestedIdempotencyKey, Set.copyOf(variantIds));
     }
 
@@ -106,12 +108,16 @@ public class AssetImageBatchService {
             """, Long.class, tenantId, projectId, idempotencyKey);
         if (!existing.isEmpty()) return getInternal(tenantId, projectId, existing.get(0));
 
-        BatchPlan plan = plan(tenantId, projectId, request);
+        if (request.storyboardId() != null && request.confirmedChoices() == null) {
+            throw invalid("请先确认本次要生成的分镜资产图。");
+        }
+        BatchPlan plan = plan(tenantId, projectId, request, true);
         if (retryVariantIds != null) {
             plan = new BatchPlan(plan.selectedAssets(), plan.candidates().stream()
                 .filter(item -> retryVariantIds.contains(item.variantId())).toList());
         }
-        if (plan.plannedTasks() == 0) {
+        if (plan.plannedTasks() == 0 && (request.storyboardId() == null
+            || plan.candidates().stream().noneMatch(candidate -> !candidate.createDefault()))) {
             throw invalid("所选资产没有可生成的视觉形象。");
         }
         LocalDateTime now = LocalDateTime.now();
@@ -125,6 +131,7 @@ public class AssetImageBatchService {
         for (Candidate candidate : plan.candidates()) {
             Candidate actual = candidate;
             if (candidate.createDefault()) {
+                if (request.storyboardId() != null && !"PENDING".equals(candidate.classification())) continue;
                 AssetVisualVariantService.VariantResponse created = variantService.create(
                     tenantId, projectId, request.assetType(), candidate.assetId(), context.userId(),
                     new AssetVisualVariantService.VariantCommand(
@@ -134,6 +141,19 @@ public class AssetImageBatchService {
             }
             Long itemId = insertItem(batchId, tenantId, projectId, actual, now);
             persisted.add(new PersistedCandidate(itemId, actual));
+            if (request.storyboardId() != null && actual.primary() && "PENDING".equals(actual.classification())) {
+                for (var choice : plan.choices()) {
+                    if (!actual.assetId().equals(choice.assetId())
+                        || choice.variantId() != null && !actual.variantId().equals(choice.variantId())) continue;
+                    if (!"PENDING".equals(choice.status())) continue;
+                    jdbc.update("""
+                        update storyboard_asset_reference set variant_id = ?, resolution_status = 'ASSET_PENDING', updated_at = now()
+                         where id = ? and tenant_id = ? and project_id = ? and storyboard_id = ?
+                           and asset_type = ? and asset_id = ? and variant_id is null and retired_at is null
+                        """, actual.variantId(), choice.referenceId(), tenantId, projectId, request.storyboardId(),
+                        request.assetType(), actual.assetId());
+                }
+            }
         }
 
         Map<Long, Long> primaryItems = new HashMap<>();
@@ -187,18 +207,19 @@ public class AssetImageBatchService {
     public List<com.antshorttv.points.AiPointEstimatePlan> pointEstimatesRetry(Long tenantId, Long projectId, Long batchId) {
         permissionGuard.require(tenantId, projectId, "AI_IMAGE_TASK:CREATE");
         var source = getInternal(tenantId, projectId, batchId);
+        if ("STORYBOARD".equals(source.mode())) throw invalid("请回到当前分镜，重新选择缺图资产后生成。");
         var variants = failedVariantIds(source.items());
         var assets = source.items().stream().filter(item -> variants.contains(item.variantId()))
             .map(AssetImageBatchItemResponse::assetId).distinct().toList();
         if (assets.isEmpty()) return List.of();
         return estimatePlan(tenantId, projectId, new AssetImageBatchRequest(source.assetType(), assets,
-            source.mode(), source.modelId(), source.aspectRatio(), source.imageCount()), variants);
+            source.mode(), source.modelId(), source.aspectRatio(), source.imageCount(), null, null, null), variants);
     }
 
     private List<com.antshorttv.points.AiPointEstimatePlan> estimatePlan(
         Long tenantId, Long projectId, AssetImageBatchRequest request, List<Long> onlyVariants
     ) {
-        var planned = plan(tenantId, projectId, request);
+        var planned = plan(tenantId, projectId, request, false);
         return planned.candidates().stream()
             .filter(item -> Set.of("PENDING", "WAITING_DEPENDENCY").contains(item.classification()))
             .filter(item -> onlyVariants == null || onlyVariants.contains(item.variantId()))
@@ -208,11 +229,15 @@ public class AssetImageBatchService {
                         item.variantId() == null ? item.assetId() : item.variantId())).ratio(request.aspectRatio()), request.imageCount(), item.variantName())).toList();
     }
 
-    private BatchPlan plan(Long tenantId, Long projectId, AssetImageBatchRequest request) {
+    private BatchPlan plan(Long tenantId, Long projectId, AssetImageBatchRequest request, boolean lockReferences) {
         validate(request);
         imageTaskService.validateBatchModel(tenantId, projectId, request.modelId());
-        List<Long> requestedIds = request.assetIds();
-        if ("PROP".equals(request.assetType()) && propProduction != null) {
+        boolean storyboardScoped = request.storyboardId() != null;
+        List<StoryboardTarget> targets = storyboardScoped ? storyboardTargets(tenantId, projectId, request, lockReferences) : List.of();
+        List<Long> requestedIds = storyboardScoped
+            ? targets.stream().filter(target -> target.blocked() == null).map(StoryboardTarget::assetId).distinct().toList()
+            : request.assetIds();
+        if (!storyboardScoped && "PROP".equals(request.assetType()) && propProduction != null) {
             // Validate original IDs before translating, including scene items which are skipped.
             Long valid = jdbc.queryForObject("select count(*) from prop_asset where tenant_id=? and project_id=? and deleted_at is null and id in ("
                 + placeholders(requestedIds.size()) + ")",Long.class,queryArguments(tenantId,projectId,requestedIds));
@@ -220,6 +245,7 @@ public class AssetImageBatchService {
             requestedIds = propProduction.productionIds(tenantId,projectId,requestedIds);
             if (requestedIds.isEmpty()) return new BatchPlan(0,List.of());
         }
+        if (requestedIds.isEmpty()) return storyboardPlan(request, targets, List.of());
         String table = assetTable(request.assetType());
         List<AssetRef> assets = jdbc.query("""
             select id, name, prompt from %s
@@ -229,12 +255,10 @@ public class AssetImageBatchService {
             """.formatted(table, placeholders(requestedIds.size())),
             (rs, rowNum) -> new AssetRef(rs.getLong("id"), rs.getString("name"), rs.getString("prompt")),
             queryArguments(tenantId, projectId, requestedIds));
-        if (assets.size() != requestedIds.size()) {
+        if (!storyboardScoped && assets.size() != requestedIds.size()) {
             throw invalid("只能选择当前项目中的有效资产。");
         }
 
-        Map<Long, AssetRef> assetsById = new LinkedHashMap<>();
-        assets.forEach(asset -> assetsById.put(asset.id(), asset));
         List<VariantRef> variants = jdbc.query("""
             select id, asset_id, name, prompt, generation_status, is_primary,
                    current_image_result_id, current_image_url
@@ -249,6 +273,12 @@ public class AssetImageBatchService {
                 rs.getBoolean("is_primary"), rs.getObject("current_image_result_id", Long.class),
                 rs.getString("current_image_url")),
             queryArguments(tenantId, projectId, request.assetType(), requestedIds));
+        Set<Long> queued = storyboardScoped && !variants.isEmpty() ? new HashSet<>(jdbc.queryForList("""
+            select variant_id from asset_image_batch_item
+             where tenant_id=? and project_id=? and status in ('PENDING','WAITING_DEPENDENCY','DISPATCHING','RUNNING')
+               and variant_id in (%s)
+            """.formatted(placeholders(variants.size())), Long.class,
+            queryArguments(tenantId, projectId, variants.stream().map(VariantRef::id).toList()))) : Set.of();
 
         Map<Long, List<VariantRef>> byAsset = new LinkedHashMap<>();
         variants.forEach(variant -> byAsset.computeIfAbsent(variant.assetId(), ignored -> new ArrayList<>()).add(variant));
@@ -267,7 +297,9 @@ public class AssetImageBatchService {
             for (VariantRef variant : assetVariants) {
                 if ("PRIMARY".equals(request.mode()) && !variant.primary()) continue;
                 String prompt = variant.primary() ? asset.prompt() : variant.prompt();
-                String classification = classify(
+                String classification = storyboardScoped && (variant.resultId() != null || notBlank(variant.imageUrl()))
+                    ? "SKIPPED_COMPLETED" : storyboardScoped && variant.id() != null && queued.contains(variant.id())
+                    ? "SKIPPED_GENERATING" : classify(
                     variant.status(), prompt, variant.primary(), request.assetType(), primaryUsable);
                 assetCandidates.add(new Candidate(
                     request.assetType(), asset.id(), variant.id(), variant.name(), prompt, variant.primary(),
@@ -284,7 +316,74 @@ public class AssetImageBatchService {
                         candidate.classification(), primaryClassification)));
             }
         }
-        return new BatchPlan(assets.size(), List.copyOf(candidates));
+        return storyboardScoped ? storyboardPlan(request, targets, candidates) : new BatchPlan(assets.size(), List.copyOf(candidates));
+    }
+
+    private List<StoryboardTarget> storyboardTargets(Long tenantId, Long projectId, AssetImageBatchRequest request, boolean lockReferences) {
+        permissionGuard.require(tenantId, projectId, "STORYBOARD:VIEW");
+        List<StoryboardTarget> targets = jdbc.query("""
+            select r.id, r.asset_id, r.variant_id, r.resolution_status, s.episode_id
+              from storyboard_asset_reference r join storyboard s
+                on s.id=r.storyboard_id and s.tenant_id=r.tenant_id and s.project_id=r.project_id
+             where r.tenant_id=? and r.project_id=? and r.storyboard_id=? and r.asset_type=?
+               and r.retired_at is null and s.deleted_at is null and r.id in (%s)
+             order by r.sort_order, r.id
+            %s
+            """.formatted(placeholders(request.referenceIds().size()), lockReferences ? "for update" : ""), (rs, row) -> {
+                Long assetId = rs.getObject("asset_id", Long.class);
+                Long variantId = rs.getObject("variant_id", Long.class);
+                String status = rs.getString("resolution_status");
+                String blocked = assetId == null || "UNRESOLVED".equals(status) ? "UNBOUND"
+                    : "SCENE_INCLUDED".equals(status) ? "SCENE_INCLUDED" : null;
+                return new StoryboardTarget(rs.getLong("id"), assetId, variantId,
+                    rs.getObject("episode_id", Long.class), blocked);
+            }, queryArguments(tenantId, projectId, request.storyboardId(), request.assetType(), request.referenceIds()));
+        if (targets.size() != request.referenceIds().size()) throw invalid("当前分镜的素材绑定已变化，请刷新后重试。");
+        if (!"PROP".equals(request.assetType()) || propProduction == null) return targets;
+        return targets.stream().map(target -> {
+            if (target.blocked() != null) return target;
+            var resolved = propProduction.target(tenantId, projectId, target.assetId(), target.variantId(), target.episodeId());
+            return new StoryboardTarget(target.referenceId(), resolved.assetId(), resolved.variantId(), target.episodeId(),
+                resolved.scene() ? "SCENE_INCLUDED" : resolved.unresolved() ? "UNBOUND" : null);
+        }).toList();
+    }
+
+    private BatchPlan storyboardPlan(AssetImageBatchRequest request, List<StoryboardTarget> targets, List<Candidate> candidates) {
+        Set<Candidate> selected = new java.util.LinkedHashSet<>();
+        List<StoryboardImageBatchChoice> choices = new ArrayList<>();
+        for (StoryboardTarget target : targets) {
+            Candidate candidate = target.blocked() == null ? candidates.stream()
+                .filter(item -> item.assetId().equals(target.assetId()))
+                .filter(item -> target.variantId() == null ? item.primary() : target.variantId().equals(item.variantId()))
+                .findFirst().orElse(null) : null;
+            if (candidate != null) selected.add(candidate);
+            Candidate primary = candidate != null && "WAITING_DEPENDENCY".equals(candidate.classification())
+                ? candidates.stream().filter(item -> item.primary() && item.assetId().equals(target.assetId())).findFirst().orElseThrow()
+                : null;
+            choices.add(new StoryboardImageBatchChoice(target.referenceId(), target.assetId(),
+                candidate == null ? target.variantId() : candidate.variantId(), candidate == null ? null : candidate.variantName(),
+                candidate == null ? target.blocked() == null ? "UNAVAILABLE" : target.blocked() : candidate.classification(),
+                primary == null ? null : primary.variantId(), primary == null ? null : primary.variantName()));
+        }
+        if (request.confirmedChoices() != null) {
+            Map<Long, StoryboardImageBatchChoice> current = new HashMap<>();
+            choices.forEach(choice -> current.put(choice.referenceId(), choice));
+            if (request.confirmedChoices().size() != choices.size() || request.confirmedChoices().stream().anyMatch(choice -> {
+                var actual = choice == null ? null : current.remove(choice.referenceId());
+                return actual == null || !("PENDING".equals(choice.status()) || "WAITING_DEPENDENCY".equals(choice.status()))
+                    || !("PENDING".equals(actual.status()) || "WAITING_DEPENDENCY".equals(actual.status()) || actual.status().startsWith("SKIPPED_"))
+                    || !java.util.Objects.equals(choice.assetId(), actual.assetId())
+                    || !java.util.Objects.equals(choice.variantId(), actual.variantId())
+                    || "WAITING_DEPENDENCY".equals(actual.status()) && (!"WAITING_DEPENDENCY".equals(choice.status())
+                        || !java.util.Objects.equals(choice.primaryVariantId(), actual.primaryVariantId()));
+            })) throw invalid("所选形态或主形象已变化，请重新勾选确认。");
+        }
+        Set<Long> prerequisites = new HashSet<>();
+        selected.stream().filter(item -> "WAITING_DEPENDENCY".equals(item.classification()))
+            .forEach(item -> prerequisites.add(item.assetId()));
+        candidates.stream().filter(item -> item.primary() && prerequisites.contains(item.assetId()))
+            .forEach(selected::add);
+        return new BatchPlan((int) selected.stream().map(Candidate::assetId).distinct().count(), List.copyOf(selected), choices);
     }
 
     static String classify(
@@ -328,7 +427,7 @@ public class AssetImageBatchService {
             plan.count("WAITING_DEPENDENCY"), plan.count("SKIPPED_COMPLETED"),
             plan.count("SKIPPED_GENERATING"), plan.count("SKIPPED_MISSING_PROMPT"),
             plan.count("SKIPPED_PRIMARY_UNAVAILABLE") + plan.count("SKIPPED_OTHER"),
-            planned * request.imageCount());
+            planned * request.imageCount(), plan.choices());
     }
 
     private BatchInsert insertBatch(
@@ -341,7 +440,7 @@ public class AssetImageBatchService {
                image_count, status, idempotency_key, creation_token, created_by, created_at, updated_at)
             values (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?)
             on duplicate key update id = id
-            """, tenantId, projectId, request.assetType(), request.mode(), request.modelId(),
+        """, tenantId, projectId, request.assetType(), request.storyboardId() == null ? request.mode() : "STORYBOARD", request.modelId(),
             request.aspectRatio(), request.imageCount(), idempotencyKey, creationToken, userId, now, now);
         Map<String, Object> row = jdbc.queryForMap("""
             select id, creation_token from asset_image_batch
@@ -415,10 +514,20 @@ public class AssetImageBatchService {
     }
 
     private void validate(AssetImageBatchRequest request) {
-        if (request == null || !ASSET_TYPES.contains(request.assetType())) throw invalid("请选择资产类型。");
-        if (!MODES.contains(request.mode())) throw invalid("请选择资产图生成范围。");
-        if (request.assetIds() == null || request.assetIds().isEmpty()) throw invalid("请至少选择一个资产。");
-        if (new HashSet<>(request.assetIds()).size() != request.assetIds().size()) throw invalid("资产不能重复选择。");
+        if (request == null || request.assetType() == null || !ASSET_TYPES.contains(request.assetType())) throw invalid("请选择资产类型。");
+        if (request.mode() == null || !MODES.contains(request.mode())) throw invalid("请选择资产图生成范围。");
+        if (request.storyboardId() != null && (request.storyboardId() <= 0 || !"ALL".equals(request.mode()) || request.assetIds() != null)) {
+            throw invalid("分镜资产图只能按当前分镜的素材绑定选择。");
+        }
+        if (request.storyboardId() == null && (request.referenceIds() != null || request.confirmedChoices() != null)) throw invalid("请选择当前分镜。");
+        if (request.storyboardId() != null && (!"ASSET".equals(request.aspectRatio()) || !Integer.valueOf(1).equals(request.imageCount()))) {
+            throw invalid("分镜补图按资产比例生成，每个形态 1 张。");
+        }
+        List<Long> ids = request.storyboardId() == null ? request.assetIds() : request.referenceIds();
+        if (ids == null || ids.isEmpty() || ids.size() > 500 || ids.stream().anyMatch(id -> id == null || id <= 0)) {
+            throw invalid("请选择有效的资产或分镜素材绑定。");
+        }
+        if (new HashSet<>(ids).size() != ids.size()) throw invalid("资产或素材绑定不能重复选择。");
         if (request.aspectRatio() == null || !("ASSET".equals(request.aspectRatio()) || ASPECT_RATIOS.contains(request.aspectRatio()))) throw invalid("请选择图片比例。");
         if (request.imageCount() == null || !Set.of(1, 2, 4).contains(request.imageCount())) {
             throw invalid("每个形象只能生成 1、2 或 4 张图片。");
@@ -465,6 +574,12 @@ public class AssetImageBatchService {
         return values.toArray();
     }
 
+    private static Object[] queryArguments(Long tenantId, Long projectId, Long scopeId, String type, List<Long> ids) {
+        List<Object> values = new ArrayList<>(List.of(tenantId, projectId, scopeId, type));
+        values.addAll(ids);
+        return values.toArray();
+    }
+
     private static String placeholders(int size) {
         return String.join(",", java.util.Collections.nCopies(size, "?"));
     }
@@ -498,6 +613,9 @@ public class AssetImageBatchService {
     private record AssetRef(Long id, String name, String prompt) {
     }
 
+    private record StoryboardTarget(Long referenceId, Long assetId, Long variantId, Long episodeId, String blocked) {
+    }
+
     private record VariantRef(
         Long id, Long assetId, String name, String prompt, String status,
         boolean primary, Long resultId, String imageUrl
@@ -523,7 +641,10 @@ public class AssetImageBatchService {
     private record BatchInsert(Long batchId, boolean owner) {
     }
 
-    private record BatchPlan(int selectedAssets, List<Candidate> candidates) {
+    private record BatchPlan(int selectedAssets, List<Candidate> candidates, List<StoryboardImageBatchChoice> choices) {
+        BatchPlan(int selectedAssets, List<Candidate> candidates) {
+            this(selectedAssets, candidates, List.of());
+        }
         int count(String classification) {
             return (int) candidates.stream().filter(item -> classification.equals(item.classification())).count();
         }

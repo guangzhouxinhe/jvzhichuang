@@ -16,6 +16,23 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
 public class SkillDocumentParser {
     private final Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
 
+    public synchronized String stamp(String content) {
+        String normalized = content.replace("\r\n", "\n").replace('\r', '\n');
+        parse("draft", normalized);
+        int end = normalized.indexOf("\n---\n", 4);
+        Map<String, Object> original = yaml.load(normalized.substring(4, end));
+        Map<String, Object> header = new java.util.LinkedHashMap<>(original);
+        header.put("updated-at", java.time.Instant.now().toString());
+        var options = new org.yaml.snakeyaml.DumperOptions();
+        options.setDefaultFlowStyle(org.yaml.snakeyaml.DumperOptions.FlowStyle.BLOCK);
+        return "---\n" + new Yaml(options).dump(header) + "---\n" + normalized.substring(end + 5);
+    }
+
+    public synchronized String updatedAt(String content) {
+        Map<?, ?> header = yaml.load(content.substring(4, content.indexOf("\n---\n", 4)));
+        return header.get("updated-at") instanceof String value ? value : null;
+    }
+
     public synchronized SkillDocument parse(String code, String rawContent) {
         if (rawContent == null || rawContent.isBlank()) {
             throw invalid("SKILL.md 内容不能为空。");

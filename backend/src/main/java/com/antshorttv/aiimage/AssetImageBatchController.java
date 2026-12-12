@@ -44,9 +44,11 @@ class AssetImageBatchController {
     ) {
         AssetImageBatchResponse response = service.create(
             tenantId(request), projectId, body, request.getHeader("Idempotency-Key"));
-        scheduler.dispatchBatch(response.id());
-        return ResponseEntity.status(HttpStatus.ACCEPTED)
-            .body(ApiResponse.success(service.getCreated(tenantId(request), projectId, response.id())));
+        if (body.storyboardId() == null) {
+            scheduler.dispatchBatch(response.id());
+            response = service.getCreated(tenantId(request), projectId, response.id());
+        }
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(ApiResponse.success(response));
     }
 
     @GetMapping("/{batchId}")

@@ -3,6 +3,9 @@ package com.antshorttv.material;
 import com.antshorttv.common.BusinessException;
 import com.antshorttv.common.ErrorCode;
 import com.antshorttv.rbac.ProjectPermissionGuard;
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -88,6 +91,78 @@ public class StoryboardCharacterVoiceService {
     }
 
     public record EffectiveVoice(ProjectAudioService.AudioReference audio, boolean overridden) {}
+
+    public static List<JsonNode> voiceNodesForVideo(JsonNode document) {
+        if (document == null || document.path("version").asInt() != 3) return List.of();
+        var speakers = new HashSet<Long>();
+        var nodes = document.path("nodes");
+        for (var node : nodes) {
+            if ("dialogue".equals(node.path("type").asText()) && node.hasNonNull("speakerId")
+                && !node.path("text").asText("").isBlank()) {
+                speakers.add(node.path("speakerId").asLong());
+            }
+        }
+        var voiceNodes = new ArrayList<JsonNode>();
+        for (var node : nodes) {
+            String type = node.path("type").asText();
+            if (("voice".equals(type) || "dialogue".equals(type)) && speakers.contains(node.path("speakerId").asLong())) {
+                voiceNodes.add(node);
+            }
+        }
+        return voiceNodes;
+    }
+
+    public List<VoiceChoice> choicesForVideo(Long tenant, Long project, Long storyboard,
+        JsonNode document) {
+        var voiceNodes = voiceNodesForVideo(document);
+        if (voiceNodes.isEmpty()) return List.of();
+        var choices = new ArrayList<>(choicesForVideo(tenant, project, storyboard));
+        choices.removeIf(choice -> voiceNodes.stream()
+            .noneMatch(node -> choice.characterId().equals(node.path("speakerId").asLong())));
+        var selections = new java.util.LinkedHashMap<Long, JsonNode>();
+        for (var node : voiceNodes) {
+            long character = node.path("speakerId").asLong();
+            var names = jdbc.queryForList("select name from character_asset where tenant_id=? and project_id=? and id=? and deleted_at is null",
+                String.class, tenant, project, character);
+            if (names.isEmpty()) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "台词角色不存在或不属于当前项目。");
+            String mode = node.path("voiceMode").asText("INHERIT");
+            if ("INHERIT".equals(mode)) {
+                if (!selections.containsKey(character) && choices.stream().noneMatch(choice -> choice.characterId().equals(character))) {
+                    choices.addAll(jdbc.query("""
+                        select source_project_id,resource_type,resource_id from character_voice_reference
+                         where tenant_id=? and project_id=? and character_id=?
+                        """, (rs, index) -> new VoiceChoice(character, names.get(0), null, null, "VOICE", choices.size(),
+                            rs.getLong("source_project_id"), rs.getString("resource_type"), rs.getLong("resource_id"), false),
+                        tenant, project, character));
+                }
+                continue;
+            }
+            var previous = selections.putIfAbsent(character, node);
+            if (previous != null) {
+                var previousVoice = previous.path("voice");
+                var selectedVoice = node.path("voice");
+                if (!previous.path("voiceMode").equals(node.path("voiceMode"))
+                    || !previousVoice.path("sourceProjectId").asText().equals(selectedVoice.path("sourceProjectId").asText())
+                    || !previousVoice.path("resourceType").asText().equals(selectedVoice.path("resourceType").asText())
+                    || !previousVoice.path("resourceId").asText().equals(selectedVoice.path("resourceId").asText())) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "同一角色的台词音色设置冲突，请统一后生成。");
+                }
+                continue;
+            }
+            choices.removeIf(choice -> choice.characterId().equals(character));
+            if ("NONE".equals(mode)) continue;
+            var voice = node.path("voice");
+            if (!"EXPLICIT".equals(mode) || !voice.path("sourceProjectId").isIntegralNumber()
+                || voice.path("sourceProjectId").asLong() <= 0 || !voice.path("resourceId").isIntegralNumber()
+                || voice.path("resourceId").asLong() <= 0
+                || !java.util.Set.of("PROJECT_AUDIO_ASSET", "AI_VOICE_RESULT", "SYSTEM_AUDIO_ASSET").contains(voice.path("resourceType").asText())) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "台词音色引用不正确。");
+            }
+            choices.add(new VoiceChoice(character, names.get(0), null, null, "VOICE", choices.size(),
+                voice.path("sourceProjectId").asLong(), voice.path("resourceType").asText(), voice.path("resourceId").asLong(), true));
+        }
+        return List.copyOf(choices);
+    }
     public record VoiceChoice(Long characterId, String characterName, Long variantId, String variantName,
         String referenceRole, int sortOrder, Long sourceProjectId, String resourceType, Long resourceId, boolean overridden) {}
 }

@@ -545,6 +545,27 @@ class WorkflowAgentRunnerTest {
             org.mockito.ArgumentMatchers.eq("save_episode_assets"), any(), any());
     }
 
+    @Test
+    void executesTenantAssetSnapshotForItsOwnTeam() throws Exception {
+        String agentCode = "short-drama-asset-recognition";
+        String skillCode = "short-drama-asset-recognition-framework";
+        List<String> executed = new ArrayList<>();
+        var read = lookupWorkflowTool("read_current_episode", executed,
+            (c, a) -> json.createObjectNode().put("content", "Test character"));
+        var save = lookupWorkflowTool("save_episode_assets", executed,
+            (c, a) -> json.createObjectNode().put("saved", true));
+        configureLookupAgent(agentCode, List.of(read, save), List.of("read_current_episode", "save_episode_assets"));
+        String content = "---\nname: asset\ndescription: asset extraction\npurpose: asset-extraction\n---\nExtract assets.";
+        when(skills.detail(skillCode)).thenReturn(new WorkflowSkillView(skillCode, "Assets", "", content, "s1", List.of(agentCode)));
+        var plan = new WorkflowAgentExecutionPlan(agents.loadForRun(agentCode),
+            List.of(new WorkflowAgentSkillSnapshot(skillCode, "Team assets", "t1", content, "TENANT", 7L)), 7L);
+        when(invocation.invokeText(any())).thenReturn(
+            result(null, List.of(new AiToolCall("save", "save_episode_assets", lookupSavePayload())), 1301L));
+
+        assertThat(runner.runFormal(plan, lookupInput(agentCode)).output()).contains("saved");
+        assertThat(executed).containsExactly("read_current_episode", "save_episode_assets");
+    }
+
     private void configureLookupAgent(String code, List<WorkflowToolDefinition> definitions, List<String> authorized) {
         runner = runnerWith(definitions, 30);
         when(agents.loadForRun(code)).thenReturn(new WorkflowAgentRecord(6L, code, "识别测试", "", "先读取，再匹配并保存", 8L,
@@ -1270,6 +1291,8 @@ class WorkflowAgentRunnerTest {
         verify(invocation, org.mockito.Mockito.times(1)).invokeText(requests.capture());
         String layeredPrompt = requests.getValue().textRequest().messages().get(0).content();
         assertThat(layeredPrompt).contains("SYSTEM_CREATIVE_RULE").doesNotContain("TENANT_CREATIVE_RULE");
+        assertThat(layeredPrompt).contains("storyboard-reference-protocol", "videoFrameIds", "durationSeconds",
+            "DIALOGUE/NARRATION/INNER_OS", "EXPLICIT", "INHERIT");
         assertThat(requests.getValue().textRequest().tools())
             .extracting(com.antshorttv.ai.AiToolDefinition::code)
             .containsExactly("save_episode_storyboards");
@@ -1286,6 +1309,37 @@ class WorkflowAgentRunnerTest {
         verify(runs).recordModelStep(101L, 6, 950L,
             List.of(new AiToolCall("save", "save_episode_storyboards", "{}")), null);
         verify(runs).recordToolStep(101L, 7, "save_episode_storyboards", "{}", "{}");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"search_project_video_frames", "search_voice_references"})
+    void storyboardAgentCanQueryReferencesAfterPreloadThenSave(String lookupTool) {
+        String skillCode = "short-drama-storyboard-production";
+        when(skills.detail(skillCode)).thenReturn(new WorkflowSkillView(skillCode, "系统规划", "", "RULE", "rev", List.of()));
+        List<String> codes = List.of("read_current_episode", "read_adjacent_episodes", "read_script_analysis",
+            "read_project_context", "read_script_assets", lookupTool, "save_episode_storyboards");
+        List<String> executed = new ArrayList<>();
+        List<WorkflowToolDefinition> definitions = new ArrayList<>();
+        codes.subList(0, 5).forEach(code -> definitions.add(storyboardRead(code, executed)));
+        definitions.add(tool(lookupTool));
+        definitions.add(tool("save_episode_storyboards"));
+        runner = runnerWith(definitions, 30);
+        when(agents.loadForRun("short-drama-storyboard")).thenReturn(new WorkflowAgentRecord(
+            7L, "short-drama-storyboard", "分镜规划", "", "执行", 8L,
+            new BigDecimal("0.2"), 8192, 14, "ENABLED", 0L, 9L, 9L,
+            LocalDateTime.now(), LocalDateTime.now(), List.of(skillCode), codes));
+        when(invocation.invokeText(any())).thenReturn(
+            result(null, List.of(new AiToolCall("lookup", lookupTool, "{}")), 950L),
+            result(null, List.of(new AiToolCall("save", "save_episode_storyboards", "{}")), 951L));
+        runner.runFormal(new WorkflowAgentRunInput("short-drama-storyboard", "执行", 7L, 25L, 91L, 77L,
+            null, null, 9L, 700L, 701L, 1, 8L));
+        var requests = org.mockito.ArgumentCaptor.forClass(com.antshorttv.ai.AiInvocationRequest.class);
+        verify(invocation, org.mockito.Mockito.times(2)).invokeText(requests.capture());
+        assertThat(requests.getAllValues().get(0).textRequest().tools())
+            .extracting(com.antshorttv.ai.AiToolDefinition::code)
+            .containsExactly(lookupTool, "save_episode_storyboards");
+        verify(runs).recordToolStep(101L, 7, lookupTool, "{}", "{}");
+        verify(runs).recordToolStep(101L, 9, "save_episode_storyboards", "{}", "{}");
     }
 
     @Test
@@ -1962,18 +2016,23 @@ class WorkflowAgentRunnerTest {
 
     @Test
     void freezesTenantStoryboardSkillsWithSourceAndRejectsCrossTenantPlan() {
-        String code = "short-drama-storyboard-production";
+        String code = "variant-storyboard-emotion";
+        String templateCode = "short-drama-storyboard-production-v2";
         WorkflowAgentRecord storyboard = new WorkflowAgentRecord(7L, "short-drama-storyboard", "分镜规划", "", "执行", 8L,
             new BigDecimal("0.2"), 8192, 14, "ENABLED", 0L, 9L, 9L,
             LocalDateTime.now(), LocalDateTime.now(), List.of("team:chosen"), List.of("save_episode_storyboards"));
         when(agents.loadForRun("short-drama-storyboard")).thenReturn(storyboard);
-        when(skills.detail(code)).thenReturn(new WorkflowSkillView(code, "规划", "", "system", "system-rev", List.of()));
+        when(skills.detail(code)).thenReturn(new WorkflowSkillView(templateCode, "规划", "", "system", "system-rev", List.of()));
         when(skills.selected("short-drama-storyboard", 7L, "team:chosen")).thenReturn(
-            new WorkflowSkillView(code, "团队规划", "", "tenant-content", "tenant-rev", List.of(), "TENANT", 7L, "团队甲", true));
+            new WorkflowSkillView(code, "团队规划", "", "tenant-content", "tenant-rev", List.of(), "TENANT", 7L, "团队甲", true, templateCode));
         WorkflowAgentExecutionPlan plan = runner.freezeFormal("short-drama-storyboard", 7L);
         assertThat(plan.tenantId()).isEqualTo(7L);
-        assertThat(plan.skillSnapshots()).extracting(WorkflowAgentSkillSnapshot::content).containsExactly("tenant-content");
-        assertThat(plan.skillSnapshots()).extracting(WorkflowAgentSkillSnapshot::scope).containsExactly("TENANT");
+        assertThat(plan.skillSnapshots().get(0).content()).isEqualTo("tenant-content");
+        assertThat(plan.skillSnapshots().get(0).code()).isEqualTo(code);
+        assertThat(plan.skillSnapshots().get(0).templateCode()).isEqualTo(templateCode);
+        assertThat(plan.skillSnapshots()).extracting(WorkflowAgentSkillSnapshot::scope).containsExactly("TENANT", "SYSTEM");
+        assertThat(plan.skillSnapshots().get(1).code()).isEqualTo("storyboard-reference-protocol");
+        assertThat(plan.skillSnapshots().get(1).revision()).isEqualTo("v2");
         assertThat(plan.skillSnapshots().get(0).tenantId()).isEqualTo(7L);
         assertThat(plan.agent().toolCodes()).containsExactly("save_episode_storyboards");
 

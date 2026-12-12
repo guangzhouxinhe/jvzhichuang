@@ -23,6 +23,9 @@ type Props = {
   trailingControls: ReactNode;
   previous: ReactNode;
   next: ReactNode;
+  seekRequest?: { requestId: number; playbackKey: string; seconds: number };
+  onSeekApplied?: (requestId: number, seconds: number) => void;
+  onPlaybackSnapshot?: (snapshot: { playbackKey: string; currentTime: number; duration: number; measured: boolean }) => void;
 };
 
 export default function VideoPreviewPlayer(props: Props) {
@@ -44,6 +47,10 @@ export default function VideoPreviewPlayer(props: Props) {
   const [volume, setVolume] = useState(1);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
+  const report = (currentTime: number, nextDuration: number, measured: boolean) => {
+    if (props.playbackKey !== undefined)
+      props.onPlaybackSnapshot?.({ playbackKey: String(props.playbackKey), currentTime, duration: nextDuration, measured });
+  };
 
   useEffect(() => {
     if (props.playing === undefined) setLocalPlaying(false);
@@ -69,6 +76,21 @@ export default function VideoPreviewPlayer(props: Props) {
       }
     };
   }, [props.src, props.playbackKey, retry]);
+
+  useEffect(() => {
+    const request = props.seekRequest;
+    if (!request || String(props.playbackKey) !== request.playbackKey) return;
+    const next = Math.max(0, request.seconds);
+    const video = videoRef.current;
+    if (props.src && !video?.duration) return;
+    const max = props.src ? mediaDuration : previewDuration;
+    const value = Math.min(max || next, next);
+    timeRef.current = value;
+    setTime(value);
+    if (video) video.currentTime = value;
+    props.onSeekApplied?.(request.requestId, value);
+    report(value, max, Boolean(props.src));
+  }, [props.seekRequest, props.playbackKey, props.src, mediaDuration, previewDuration]);
 
   useEffect(() => {
     if (props.active === false) {
@@ -108,6 +130,7 @@ export default function VideoPreviewPlayer(props: Props) {
       previousTick = now;
       timeRef.current = next;
       setTime(next);
+      report(next, previewDuration, false);
       if (next >= previewDuration) {
         window.clearInterval(timer);
         finishPlayback();
@@ -150,10 +173,13 @@ export default function VideoPreviewPlayer(props: Props) {
             onTimeUpdate={(event) => {
               timeRef.current = event.currentTarget.currentTime;
               setTime(event.currentTarget.currentTime);
+              report(event.currentTarget.currentTime, mediaDuration, true);
             }}
-            onLoadedMetadata={(event) =>
-              setMediaDuration(event.currentTarget.duration)
-            }
+            onLoadedMetadata={(event) => {
+              const nextDuration = Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0;
+              setMediaDuration(nextDuration);
+              report(timeRef.current, nextDuration, true);
+            }}
             onError={() => {
               setPlaying(false);
               setError('视频加载失败，请重试或刷新素材。');

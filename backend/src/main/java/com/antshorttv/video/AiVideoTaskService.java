@@ -30,6 +30,7 @@ import com.antshorttv.execution.AiExecutionService;
 import com.antshorttv.execution.AiExecutionTaskEntity;
 import com.antshorttv.execution.AiExecutionTaskMapper;
 import com.antshorttv.material.MaterialFileAccessService;
+import com.antshorttv.material.StoryboardCharacterVoiceService;
 import com.antshorttv.material.VideoMaterialEntity;
 import com.antshorttv.material.VideoMaterialMapper;
 import com.antshorttv.operationlog.OperationLogService;
@@ -124,6 +125,8 @@ public class AiVideoTaskService {
     private final StoryboardAssetReferenceRepository storyboardReferenceRepository;
     private final VideoTaskReferenceResolver referenceResolver;
     private final CharacterVoiceVideoReferences characterVoiceReferences;
+    @org.springframework.beans.factory.annotation.Autowired private VideoContinuationReferences continuationReferences;
+    @org.springframework.beans.factory.annotation.Autowired private VideoContinuationSnapshot continuationSnapshots;
     private final VideoReferenceSubsetSelector referenceSubsetSelector;
     private final SeedanceVideoRequestValidator seedanceValidator;
     private final com.antshorttv.ai.AiInvocationService invocationService;
@@ -291,6 +294,69 @@ public class AiVideoTaskService {
             grouped.getOrDefault(view.resultTaskId(), List.of()), counts.getOrDefault(view.resultTaskId(), 0L))).toList();
     }
 
+    @Transactional(readOnly = true)
+    public JsonNode freezeContinuation(Long tenantId, Long projectId, CreateAiVideoTaskRequest request) {
+        TenantContext context = tenantContextResolver.requireActiveMember(tenantId);
+        ProjectEntity project = requireProjectAccess(context, projectId);
+        if (!avatarPermissions.hasProjectPermission(context, projectId, "STORYBOARD:EDIT")
+            || !avatarPermissions.hasProjectPermission(context, projectId, "AI_VIDEO_TASK:CREATE")
+            || !avatarPermissions.hasProjectPermission(context, projectId, "AI_SERVICE:USE"))
+            throw new BusinessException(ErrorCode.FORBIDDEN, "Video continuation requires storyboard and generation permissions.");
+        StoryboardEntity storyboard = requireStoryboard(tenantId, projectId, request.storyboardId());
+        AiModelRoute route = resolveVideoModel(tenantId, projectId, request.modelId());
+        if (!isSeedance(route)) throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+            "Selected model does not support continuation video references.");
+        var prepared = prepareContinuationBase(project, storyboard, route, request);
+        var frozen = objectMapper.createObjectNode().put("tenantId", tenantId).put("projectId", projectId)
+            .put("createdBy", context.userId()).put("providerCode", route.provider().getCode());
+        frozen.set("request", objectMapper.valueToTree(request));
+        frozen.set("firstFrameImageId", objectMapper.valueToTree(
+            request.firstFrameImageId() == null ? storyboard.firstFrameImageId : request.firstFrameImageId()));
+        try {
+            frozen.set("snapshot", objectMapper.readTree(prepared.snapshotJson()));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
+            throw new IllegalStateException("Unable to freeze video request.", exception);
+        }
+        return frozen;
+    }
+
+    @Transactional
+    public AiVideoTaskResponse createFrozenContinuation(Long tenantId, Long projectId, JsonNode frozen,
+        VideoContinuationSettingsService.Settings configuration) {
+        TenantContext context = tenantContextResolver.requireActiveMember(tenantId);
+        requireProjectAccess(context, projectId);
+        if (frozen == null || frozen.path("tenantId").asLong() != tenantId
+            || frozen.path("projectId").asLong() != projectId || frozen.path("createdBy").asLong() != context.userId())
+            throw new BusinessException(ErrorCode.FORBIDDEN, "Frozen request scope does not match.");
+        if (!avatarPermissions.hasProjectPermission(context, projectId, "STORYBOARD:EDIT")
+            || !avatarPermissions.hasProjectPermission(context, projectId, "AI_VIDEO_TASK:CREATE")
+            || !avatarPermissions.hasProjectPermission(context, projectId, "AI_SERVICE:USE"))
+            throw new BusinessException(ErrorCode.FORBIDDEN, "Video generation permission is required.");
+        var request = objectMapper.convertValue(frozen.path("request"), CreateAiVideoTaskRequest.class);
+        if (propProduction != null) propProduction.lockProject(tenantId, projectId);
+        var storyboard = requireStoryboard(tenantId, projectId, request.storyboardId());
+        var route = resolveVideoModel(tenantId, projectId, frozen.path("snapshot").path("modelId").asLong());
+        if (!isSeedance(route) || !route.provider().getCode().equals(frozen.path("providerCode").asText()))
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Frozen video model route changed.");
+        var snapshot = continuationSnapshots.bind(tenantId, projectId, storyboard.id, route.model(),
+            frozen.path("snapshot"), configuration);
+        // Signed URL renewal must not change the identity of a frozen shot request.
+        String identity = hash(tenantId + ":" + projectId + ":" + storyboard.id + ":" + frozen + ":" + configuration);
+        var refreshed = avatarUrls.refreshSnapshotUrls(snapshot);
+        List<VideoTaskReferenceResolver.ResolvedReference> references = objectMapper.convertValue(refreshed.path("references"),
+            new com.fasterxml.jackson.core.type.TypeReference<List<VideoTaskReferenceResolver.ResolvedReference>>() {});
+        String firstFrameUrl = references.stream().filter(value -> "IMAGE".equals(value.reference().mediaType()))
+            .map(VideoTaskReferenceResolver.ResolvedReference::browserDisplayUrl).filter(java.util.Objects::nonNull)
+            .findFirst().orElse(null);
+        storyboard.firstFrameImageId = frozen.path("firstFrameImageId").isNumber()
+            ? frozen.path("firstFrameImageId").asLong() : null;
+        var prepared = new PreparedVideoRequest(refreshed.path("compiledPrompt").asText(), firstFrameUrl,
+            refreshed.path("duration").asInt(), refreshed.path("ratio").asText(), refreshed.path("resolution").asText(),
+            refreshed.path("generateAudio").asBoolean(), refreshed.path("watermark").asBoolean(), refreshed.toString(),
+            identity, refreshed.path("billingDurationSeconds").asInt(), references);
+        return persistPreparedTask(context, projectId, storyboard, route, request, prepared, null);
+    }
+
     @Transactional
     public AiVideoTaskResponse create(
         Long tenantId,
@@ -303,9 +369,16 @@ public class AiVideoTaskService {
         if(propProduction!=null) propProduction.lockProject(tenantId,projectId);
         StoryboardEntity storyboard = requireStoryboard(tenantId, projectId, request.storyboardId());
         AiModelRoute route = resolveVideoModel(tenantId, projectId, request.modelId());
-        PreparedVideoRequest prepared = isSeedance(route)
+        PreparedVideoRequest prepared = isSeedance(route) || route.adapter() instanceof SandAiVideoProviderAdapter
             ? prepareSeedanceRequest(project, storyboard, route, request)
             : prepareLegacyRequest(storyboard, route, request);
+        return persistPreparedTask(context, projectId, storyboard, route, request, prepared, servletRequest);
+    }
+
+    private AiVideoTaskResponse persistPreparedTask(TenantContext context, Long projectId, StoryboardEntity storyboard,
+        AiModelRoute route, CreateAiVideoTaskRequest request, PreparedVideoRequest prepared,
+        HttpServletRequest servletRequest) {
+        Long tenantId = storyboard.tenantId;
         String requestHash = prepared.requestHash();
         AiVideoTaskEntity duplicate = aiVideoTaskMapper.selectActiveDuplicate(tenantId, projectId, requestHash);
         if (duplicate != null) {
@@ -345,7 +418,7 @@ public class AiVideoTaskService {
         task.nextPollAt = now;
         aiVideoTaskMapper.insert(task);
         persistReferences(task, prepared.references(), now);
-        if(avatarAssets!=null)avatarAssets.pinVideo(task.id,videoSnapshot(task));
+        if(avatarAssets!=null && !(route.adapter() instanceof SandAiVideoProviderAdapter))avatarAssets.pinVideo(task.id,videoSnapshot(task));
 
         AiExecutionTaskEntity execution = executionService.createWithReservation(
             new AiExecutionCreateCommand(
@@ -868,8 +941,24 @@ public class AiVideoTaskService {
         AiModelRoute route,
         CreateAiVideoTaskRequest request
     ) {
+        continuationReferences.requireLegacyCompatible(storyboard.tenantId, storyboard.projectId, storyboard.id);
+        JsonNode document = null;
+        if (storyboard.promptDocumentJson != null && !storyboard.promptDocumentJson.isBlank()) {
+            try {
+                document = objectMapper.readTree(storyboard.promptDocumentJson);
+            } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "分镜提示词文档不正确。");
+            }
+            promptCompiler.compile(document, List.of());
+            for (JsonNode node : StoryboardCharacterVoiceService.voiceNodesForVideo(document)) {
+                if ("EXPLICIT".equals(node.path("voiceMode").asText())) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                        "台词已指定音色，所选视频模型不支持参考音色，请选择支持参考音频的 Seedance 模型。");
+                }
+            }
+        }
         if (!Boolean.FALSE.equals(request.generateAudio()) && characterVoiceReferences.hasVoices(
-            storyboard.tenantId, storyboard.projectId, storyboard.id)) {
+            storyboard.tenantId, storyboard.projectId, storyboard.id, document)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR,
                 "所选视频模型不支持角色参考音色，请选择支持参考音频的 Seedance 模型。");
         }
@@ -903,6 +992,16 @@ public class AiVideoTaskService {
         AiModelRoute route,
         CreateAiVideoTaskRequest request
     ) {
+        return prepareSeedanceRequest(project, storyboard, route, request, true);
+    }
+
+    private PreparedVideoRequest prepareContinuationBase(ProjectEntity project, StoryboardEntity storyboard,
+        AiModelRoute route, CreateAiVideoTaskRequest request) {
+        return prepareSeedanceRequest(project, storyboard, route, request, false);
+    }
+
+    private PreparedVideoRequest prepareSeedanceRequest(ProjectEntity project, StoryboardEntity storyboard,
+        AiModelRoute route, CreateAiVideoTaskRequest request, boolean includeCurrentContinuation) {
         boolean textOnly = Boolean.TRUE.equals(request.textOnly());
         boolean skipUnavailableImages = Boolean.TRUE.equals(request.skipUnavailableImages());
         List<StoryboardAssetReferenceEntity> formalRows = textOnly ? List.of() : storyboardReferenceRepository.listActive(
@@ -916,6 +1015,7 @@ public class AiVideoTaskService {
                 var target=propProduction.target(storyboard.tenantId,storyboard.projectId,row.assetId,
                     row.variantId,storyboard.episodeId);
                 if(target.scene()) {
+                    row.resolutionStatus = "SCENE_INCLUDED";
                     var policy=propProduction.policy(storyboard.tenantId,storyboard.projectId,row.assetId);
                     boolean scenePresent=false;
                     for(JsonNode sceneId:policy.path("sceneIds")) if(formalRows.stream().anyMatch(r -> "SCENE".equals(r.assetType) && r.assetId!=null && r.assetId==sceneId.asLong())) scenePresent=true;
@@ -945,6 +1045,7 @@ public class AiVideoTaskService {
                 row.referenceRole, row.sortOrder));
         }
         StoryboardPromptCompiler.CompiledPrompt compiled;
+        JsonNode effectiveDocument = null;
         try {
             if (textOnly) {
                 compiled = new StoryboardPromptCompiler.CompiledPrompt(request.prompt(), List.of());
@@ -957,12 +1058,41 @@ public class AiVideoTaskService {
                 } else {
                     document = objectMapper.readTree(storyboard.promptDocumentJson);
                 }
+                effectiveDocument = document;
                 for (JsonNode node : document.path("nodes")) {
                     if(node instanceof com.fasterxml.jackson.databind.node.ObjectNode mention && "mention".equals(node.path("type").asText())
                         && "FORMAL".equals(node.path("bindingSource").asText()) && "IMAGE".equals(node.path("mediaType").asText())) {
-                        long original=node.path("sourceId").asLong();
-                        if(scenePropMentions.containsKey(original)) {mention.removeAll();mention.put("type","text").put("text",scenePropMentions.get(original));}
-                        else if(propVariantRemap.containsKey(original)) mention.put("sourceId",propVariantRemap.get(original));
+                        long original = node.path("sourceId").asLong();
+                        if (scenePropMentions.containsKey(original)) {
+                            mention.removeAll();
+                            mention.put("type", "text").put("text", scenePropMentions.get(original));
+                            continue;
+                        }
+                        if (document.path("version").asInt() == 3 || node.hasNonNull("assetId")) {
+                            var candidates = formalRows.stream().filter(row -> node.hasNonNull("assetId")
+                                ? java.util.Objects.equals(row.assetId, node.path("assetId").asLong())
+                                    && java.util.Objects.equals(row.assetType, node.path("assetType").asText())
+                                : java.util.Objects.equals(row.variantId, propVariantRemap.getOrDefault(original, original))).toList();
+                            long preferred = node.path("variantId").asLong(original);
+                            long effectiveVariant = propVariantRemap.getOrDefault(preferred, preferred);
+                            var current = candidates.stream().filter(row -> java.util.Objects.equals(row.variantId, effectiveVariant))
+                                .findFirst().orElse(null);
+                            if (current == null && !candidates.isEmpty()
+                                && candidates.stream().map(row -> row.variantId).distinct().count() == 1) {
+                                current = candidates.get(0);
+                            }
+                            if (current == null || "SCENE_INCLUDED".equals(current.resolutionStatus)) {
+                                String name = node.path("displayName").asText();
+                                mention.removeAll();
+                                mention.put("type", "text").put("text", name);
+                                continue;
+                            }
+                            if ("RESOLVED".equals(current.resolutionStatus) && current.variantId != null) {
+                                mention.put("sourceId", current.variantId).put("variantId", current.variantId);
+                            }
+                        } else if (propVariantRemap.containsKey(original)) {
+                            mention.put("sourceId", propVariantRemap.get(original)).put("variantId", propVariantRemap.get(original));
+                        }
                     }
                     if (!skipUnavailableImages && "mention".equals(node.path("type").asText())
                         && "IMAGE".equals(node.path("mediaType").asText())
@@ -988,29 +1118,63 @@ public class AiVideoTaskService {
         }
         List<VideoTaskReferenceResolver.ResolvedReference> resolvedReferences = referenceResolver.resolve(
             storyboard.tenantId, storyboard.projectId, compiled.references());
+        boolean sandAi = route.adapter() instanceof SandAiVideoProviderAdapter;
+        if (sandAi && includeCurrentContinuation) {
+            continuationReferences.requireLegacyCompatible(storyboard.tenantId, storyboard.projectId, storyboard.id);
+        }
+        var continuation = includeCurrentContinuation && !sandAi
+            ? continuationReferences.append(storyboard.tenantId, storyboard.projectId, storyboard.id, resolvedReferences)
+            : new VideoContinuationReferences.Augmentation(resolvedReferences, null);
+        resolvedReferences = continuation.references();
         int duration = request.durationSeconds() == null
             ? (storyboard.durationSeconds == null ? 5 : storyboard.durationSeconds)
             : request.durationSeconds();
         String aspectRatio = firstNonBlank(request.aspectRatio(), project.aspectRatio, "9:16");
-        if (!SUPPORTED_ASPECT_RATIOS.contains(aspectRatio)) {
+        if (!(sandAi ? List.of("21:9", "16:9", "4:3", "1:1", "3:4", "9:16") : SUPPORTED_ASPECT_RATIOS).contains(aspectRatio)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "项目视频比例不受支持。");
         }
-        String resolution = firstNonBlank(request.resolution(), project.videoResolution, "720p").toLowerCase();
+        String resolution = sandAi ? "1080p" : firstNonBlank(request.resolution(), project.videoResolution, "720p").toLowerCase();
+        if (sandAi && (duration < 4 || duration > 30)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Magi-2 视频时长必须为 4 至 30 秒。");
+        }
         boolean generateAudio = request.generateAudio() == null
             ? project.videoGenerateAudio == null || project.videoGenerateAudio
             : request.generateAudio();
+        if (!generateAudio && effectiveDocument != null) {
+            for (JsonNode node : StoryboardCharacterVoiceService.voiceNodesForVideo(effectiveDocument)) {
+                if ("EXPLICIT".equals(node.path("voiceMode").asText())) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                        "台词已指定音色，请开启生成音频或取消指定音色后再提交。");
+                }
+            }
+        }
         boolean watermark = request.watermark() == null
             ? Boolean.TRUE.equals(project.videoWatermark)
             : request.watermark();
         var characterVoices = generateAudio
-            ? characterVoiceReferences.append(storyboard.tenantId, storyboard.projectId, storyboard.id, resolvedReferences)
+            ? characterVoiceReferences.append(storyboard.tenantId, storyboard.projectId, storyboard.id, resolvedReferences, effectiveDocument)
             : new CharacterVoiceVideoReferences.Augmentation(resolvedReferences, List.of());
         resolvedReferences = characterVoices.references();
         JsonNode constraints = seedanceValidator.constraints(route.model());
+        if (effectiveDocument != null && effectiveDocument.path("version").asInt() == 3) {
+            BigDecimal plannedDuration = BigDecimal.ZERO;
+            for (JsonNode node : effectiveDocument.path("nodes")) {
+                if ("duration".equals(node.path("type").asText())) {
+                    plannedDuration = plannedDuration.add(node.path("seconds").decimalValue());
+                }
+            }
+            int allowedDuration = duration == -1 ? constraints.path("duration").path("max").asInt() : duration;
+            if (plannedDuration.compareTo(BigDecimal.valueOf(allowedDuration)) > 0) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "镜头时长合计 " + plannedDuration.stripTrailingZeros().toPlainString()
+                        + " 秒超过生成时长 " + allowedDuration + " 秒，请调整时长标签或生成设置。");
+            }
+        }
         VideoReferenceSubsetSelector.Selection selection = referenceSubsetSelector.select(
             resolvedReferences, constraints);
-        List<VideoTaskReferenceResolver.ResolvedReference> references = characterVoices.selectedReferences(selection.kept());
-        String compiledPrompt = characterVoices.prompt(compiled.text(), references);
+        List<VideoTaskReferenceResolver.ResolvedReference> references = continuation.selectedReferences(
+            characterVoices.selectedReferences(selection.kept()));
+        String compiledPrompt = continuation.prompt(characterVoices.prompt(compiled.text(), references), references);
         if(propProduction!=null) {
             for(var row:formalRows) if("SCENE".equals(row.assetType) && row.assetId!=null)
                 compiledPrompt+=propProduction.sceneContext(storyboard.tenantId,storyboard.projectId,row.assetId);
@@ -1026,6 +1190,9 @@ public class AiVideoTaskService {
             .filter(value -> value != null && !value.isBlank())
             .orElse(null);
         seedanceValidator.validate(route.model(), duration, resolution, references);
+        if (sandAi && references.stream().anyMatch(item -> item.providerUrl() == null || !item.providerUrl().startsWith("https://"))) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Magi-2 参考素材需要可访问的 HTTPS 链接。");
+        }
         int billingDuration = duration == -1
             ? constraints.path("duration").path("max").asInt()
             : duration;
@@ -1034,6 +1201,8 @@ public class AiVideoTaskService {
         snapshot.put("modelId", route.model().getId());
         snapshot.put("endpointId", route.model().getModelCode());
         snapshot.put("compiledPrompt", compiledPrompt);
+        if (effectiveDocument != null) snapshot.put("promptDocument", effectiveDocument);
+        if (continuation.clip() != null) snapshot.put("continuation", continuation.clip());
         snapshot.put("characterVoices", characterVoices.assignments());
         snapshot.put("duration", duration);
         snapshot.put("billingDurationSeconds", billingDuration);
@@ -1048,7 +1217,15 @@ public class AiVideoTaskService {
         snapshot.put("textOnly", references.isEmpty());
         snapshot.put("explicitTextOnly", textOnly);
         snapshot.put("skipUnavailableImages", skipUnavailableImages);
-        snapshot.put("references", references);
+        if (sandAi) {
+            JsonNode frozenReferences = objectMapper.valueToTree(references);
+            for (JsonNode item : frozenReferences) {
+                ((com.fasterxml.jackson.databind.node.ObjectNode) item).remove("providerAssetId");
+            }
+            snapshot.put("references", frozenReferences);
+        } else {
+            snapshot.put("references", references);
+        }
         snapshot.put("omittedReferences", omittedReferences);
         String snapshotJson;
         try {
@@ -1327,6 +1504,10 @@ public class AiVideoTaskService {
         AiVideoTaskEntity task,
         String idempotencyKey
     ) throws Exception {
+        if (route.adapter() instanceof SandAiVideoProviderAdapter sandAi) {
+            task.requestSnapshotJson = avatarUrls.refreshSnapshotUrls(videoSnapshot(task)).toString();
+            return sandAi.submit(route.providerConfig(), route.model(), task, idempotencyKey);
+        }
         if (com.antshorttv.ai.VolcengineProviderCodes.isArk(route.provider().getCode())) {
             return seedanceArkProviderAdapter.submit(route.providerConfig(), route.model(), task, idempotencyKey);
         }
@@ -1338,6 +1519,9 @@ public class AiVideoTaskService {
         String externalTaskId,
         String idempotencyKey
     ) throws Exception {
+        if (route.adapter() instanceof SandAiVideoProviderAdapter sandAi) {
+            return sandAi.poll(route.providerConfig(), route.model(), externalTaskId, idempotencyKey);
+        }
         if (com.antshorttv.ai.VolcengineProviderCodes.isArk(route.provider().getCode())) {
             return seedanceArkProviderAdapter.poll(route.providerConfig(), route.model(), externalTaskId, idempotencyKey);
         }
@@ -1345,7 +1529,7 @@ public class AiVideoTaskService {
     }
 
     private void protectUnknownQuery(AiVideoTaskEntity task) {
-        if(com.antshorttv.ai.VolcengineProviderCodes.isArk(task.providerCode) && task.externalTaskId!=null) {
+        if((com.antshorttv.ai.VolcengineProviderCodes.isArk(task.providerCode) || SandAiVideoProviderAdapter.CODE.equals(task.providerCode)) && task.externalTaskId!=null) {
             task.externalStatus="QUERY_UNKNOWN";saveOwnedTask(task);
         }
     }
@@ -1667,6 +1851,70 @@ public class AiVideoTaskService {
             input.path("promptDocument"));
     }
 
+    @Transactional(readOnly = true)
+    public com.antshorttv.points.AiPointEstimatePlan pointEstimateFrozenContinuation(
+        Long tenantId, Long projectId, JsonNode frozen, VideoContinuationSettingsService.Settings configuration
+    ) {
+        return pointEstimateFrozenContinuation(tenantId, projectId, frozen, configuration, false);
+    }
+
+    @Transactional(readOnly = true)
+    public com.antshorttv.points.AiPointEstimatePlan pointEstimatePendingContinuation(
+        Long tenantId, Long projectId, JsonNode frozen
+    ) {
+        return pointEstimateFrozenContinuation(tenantId, projectId, frozen,
+            new VideoContinuationSettingsService.Settings(false, null, false), true);
+    }
+
+    private com.antshorttv.points.AiPointEstimatePlan pointEstimateFrozenContinuation(
+        Long tenantId, Long projectId, JsonNode frozen, VideoContinuationSettingsService.Settings configuration,
+        boolean pendingTail
+    ) {
+        var context = tenantContextResolver.requireActiveMember(tenantId);
+        requireProjectAccess(context, projectId);
+        if (frozen == null || frozen.path("tenantId").asLong() != tenantId
+            || frozen.path("projectId").asLong() != projectId || frozen.path("createdBy").asLong() != context.userId())
+            throw new BusinessException(ErrorCode.FORBIDDEN, "Frozen request scope does not match.");
+        if (!avatarPermissions.hasProjectPermission(context, projectId, "STORYBOARD:EDIT")
+            || !avatarPermissions.hasProjectPermission(context, projectId, "AI_VIDEO_TASK:CREATE")
+            || !avatarPermissions.hasProjectPermission(context, projectId, "AI_SERVICE:USE"))
+            throw new BusinessException(ErrorCode.FORBIDDEN, "Video generation permission is required.");
+        var storyboard = requireStoryboard(tenantId, projectId, frozen.path("request").path("storyboardId").asLong());
+        var route = resolveVideoModel(tenantId, projectId, frozen.path("snapshot").path("modelId").asLong());
+        if (!isSeedance(route) || !route.provider().getCode().equals(frozen.path("providerCode").asText()))
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Frozen video model route changed.");
+        var snapshot = continuationSnapshots.bind(tenantId, projectId, storyboard.id, route.model(),
+            frozen.path("snapshot"), configuration);
+        if (pendingTail) {
+            var rules = seedanceValidator.constraints(route.model()).path("video");
+            int count = 1;
+            BigDecimal total = BigDecimal.valueOf(2);
+            for (var reference : snapshot.path("references")) {
+                if (!"VIDEO".equals(reference.path("reference").path("mediaType").asText())) continue;
+                count++;
+                total = total.add(reference.path("durationSeconds").decimalValue());
+            }
+            int dimension = rules.path("maxDimension").asInt();
+            BigDecimal fps = rules.path("maxFps").decimalValue();
+            if (dimension <= 0 || fps.signum() <= 0 || count > rules.path("maxCount").asInt()
+                || total.compareTo(rules.path("maxTotalDurationSeconds").decimalValue()) > 0
+                || rules.path("minDurationSeconds").decimalValue().compareTo(BigDecimal.valueOf(2)) > 0
+                || rules.path("maxDurationSeconds").decimalValue().compareTo(BigDecimal.valueOf(2)) < 0)
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Model cannot accept the pending two-second reference.");
+            // Pricing-only upper bound, never persisted or submitted as a real reference.
+            var tail = snapshot.withArray("references").addObject();
+            tail.putObject("reference").put("mediaType", "VIDEO");
+            tail.put("width", dimension).put("height", dimension).put("fps", fps).put("durationSeconds", 2);
+        }
+        var task = new AiVideoTaskEntity();
+        task.providerCode = route.provider().getCode();
+        task.resolution = snapshot.path("resolution").asText();
+        task.aspectRatio = snapshot.path("ratio").asText();
+        task.requestSnapshotJson = snapshot.toString();
+        return new com.antshorttv.points.AiPointEstimatePlan("生成分镜视频", route.model().getId(),
+            videoAuthorizedUsage(task, snapshot.path("billingDurationSeconds").asInt()), videoDimensions(task), true).paidOnly();
+    }
+
     public com.antshorttv.points.AiPointEstimatePlan pointEstimate(
         Long tenantId, Long projectId, CreateAiVideoTaskRequest request
     ) {
@@ -1680,7 +1928,7 @@ public class AiVideoTaskService {
         StoryboardEntity storyboard = requireStoryboard(tenantId, projectId, request.storyboardId());
         if (promptDocument != null && promptDocument.isObject()) storyboard.promptDocumentJson = promptDocument.toString();
         AiModelRoute route = resolveVideoModel(tenantId, projectId, request.modelId());
-        PreparedVideoRequest prepared = isSeedance(route)
+        PreparedVideoRequest prepared = isSeedance(route) || route.adapter() instanceof SandAiVideoProviderAdapter
             ? prepareSeedanceRequest(project, storyboard, route, request)
             : prepareLegacyRequest(storyboard, route, request);
         AiVideoTaskEntity task = new AiVideoTaskEntity();

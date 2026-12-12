@@ -4,8 +4,9 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
-import { App } from 'antd';
+import { App, ConfigProvider } from 'antd';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import CharacterVoiceModal from './CharacterVoiceModal';
 
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   current: vi.fn(),
   save: vi.fn(),
   register: vi.fn(),
+  rename: vi.fn(),
   upload: vi.fn(),
   saved: vi.fn(),
   close: vi.fn(),
@@ -37,6 +39,7 @@ vi.mock('@/pages/asset-library/audio-service', () => ({
   queryCharacterVoice: mocks.current,
   saveCharacterVoice: mocks.save,
   registerProjectAudio: mocks.register,
+  renameProjectAudio: mocks.rename,
   queryStoryboardCharacterVoice: mocks.storyboardCurrent,
   saveStoryboardCharacterVoice: mocks.storyboardSave,
   resetStoryboardCharacterVoice: mocks.storyboardReset,
@@ -49,7 +52,8 @@ vi.mock('@/services/mediaUpload', () => ({ startMediaUpload: mocks.upload }));
 const project = {
   id: 1,
   name: '匠心',
-  effectivePermissions: ['MENU:ASSET_LIBRARY'],
+  effectivePermissions: ['MENU:ASSET_LIBRARY', 'MENU:PROJECTS'],
+  capabilities: { canEdit: true },
 };
 const otherProject = { ...project, id: 2, name: '另一项目' };
 const audio = {
@@ -78,15 +82,17 @@ const response = (items = [audio]) => ({
 });
 const show = (system = false) => {
   const view = render(
-    <App>
-      <CharacterVoiceModal
-        projectId={1}
-        characterId={11}
-        characterName="陈志国"
-        onClose={mocks.close}
-        onSaved={mocks.saved}
-      />
-    </App>,
+    <ConfigProvider theme={{ token: { motion: false } }}>
+      <App>
+        <CharacterVoiceModal
+          projectId={1}
+          characterId={11}
+          characterName="陈志国"
+          onClose={mocks.close}
+          onSaved={mocks.saved}
+        />
+      </App>
+    </ConfigProvider>,
   );
   if (!system) fireEvent.click(screen.getByRole('tab', { name: '项目音频库' }));
   return view;
@@ -142,6 +148,17 @@ beforeEach(() => {
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
 });
 afterEach(() => vi.restoreAllMocks());
+
+it('returns a selected voice without changing character or storyboard defaults', async () => {
+  render(<App><CharacterVoiceModal projectId={1} characterId={11} characterName="陈志国"
+    selectionOnly onClose={mocks.close} onSaved={mocks.saved} /></App>);
+  fireEvent.click(await screen.findByRole('radio', { name: /清朗少年/ }));
+  fireEvent.click(screen.getByRole('button', { name: '选择音色' }));
+  await waitFor(() => expect(mocks.saved).toHaveBeenCalledWith(expect.objectContaining({ resourceId: 71 })));
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(mocks.storyboardSave).not.toHaveBeenCalled();
+  expect(mocks.current).not.toHaveBeenCalled();
+});
 
 it('clears the draft and audition without saving a voice', async () => {
   show(true);
@@ -209,6 +226,80 @@ it('loads project folders first and saves an audio only from the selected projec
     11,
     expect.objectContaining({ sourceProjectId: 1, resourceId: 51 }),
   );
+});
+
+it('only reveals the rename pencil after clicking the same selected upload again', async () => {
+  mocks.library.mockResolvedValue(response([
+    audio,
+    { ...audio, id: 52, name: '另一条录音.wav', previewUrl: '/audio/52' },
+    { ...audio, id: 53, name: '生成语音', resourceType: 'AI_VOICE_RESULT' },
+  ]));
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: '打开匠心音频库' }));
+  const first = await screen.findByRole('radio', { name: '角色参考.wav' });
+  const name = within(screen.getByRole('radiogroup', { name: '选择参考音频' }))
+    .getByText('角色参考.wav');
+  fireEvent.click(name);
+  expect(first).toBeChecked();
+  const pencil = { name: '修改音色名称：角色参考.wav' };
+  expect(screen.queryByRole('button', pencil)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '试听角色参考.wav' }));
+  expect(screen.queryByRole('button', pencil)).not.toBeInTheDocument();
+  fireEvent.click(name);
+  expect(screen.getByRole('button', pencil)).toBeInTheDocument();
+  expect(screen.queryByRole('textbox', { name: '音色名称' })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('radio', { name: '另一条录音.wav' }));
+  expect(screen.queryByRole('button', { name: /^修改音色名称/ })).not.toBeInTheDocument();
+  const generated = screen.getByRole('radio', { name: '生成语音' });
+  fireEvent.click(generated);
+  fireEvent.click(generated);
+  expect(screen.queryByRole('button', { name: /^修改音色名称/ })).not.toBeInTheDocument();
+});
+
+it('renames an upload without applying or changing its voice reference', async () => {
+  mocks.current.mockResolvedValue({ success: true, data: reference });
+  mocks.rename.mockResolvedValue({ success: true, data: { ...reference, name: '新名称.wav' } });
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: '打开匠心音频库' }));
+  const radio = await screen.findByRole('radio', { name: '角色参考.wav' });
+  fireEvent.click(radio);
+  fireEvent.click(radio);
+  fireEvent.click(screen.getByRole('button', { name: '修改音色名称：角色参考.wav' }));
+  const input = await screen.findByRole('textbox', { name: '音色名称' });
+  expect(input).toHaveValue('角色参考.wav');
+  fireEvent.change(input, { target: { value: '  新名称.wav  ' } });
+  const dialog = input.closest<HTMLElement>('[role="dialog"]');
+  if (!dialog) throw new Error('Missing audio rename dialog');
+  fireEvent.click(within(dialog).getByRole('button', { name: /^保\s*存$/ }));
+
+  expect(await screen.findByRole('radio', { name: '新名称.wav' })).toBeChecked();
+  expect(screen.getByText('当前音色：新名称.wav')).toBeInTheDocument();
+  expect(screen.getByLabelText('试听新名称.wav', { selector: 'audio' })).toHaveAttribute('src', '/audio/51');
+  expect(mocks.rename).toHaveBeenCalledWith(1, 51, '新名称.wav');
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(mocks.storyboardSave).not.toHaveBeenCalled();
+});
+
+it('keeps the original name and allows cancellation when the rename is rejected', async () => {
+  mocks.rename.mockResolvedValueOnce({ success: false, errorMessage: '音频已失效' });
+  show();
+  fireEvent.click(await screen.findByRole('button', { name: '打开匠心音频库' }));
+  const radio = await screen.findByRole('radio', { name: '角色参考.wav' });
+  fireEvent.click(radio);
+  fireEvent.click(radio);
+  fireEvent.click(screen.getByRole('button', { name: '修改音色名称：角色参考.wav' }));
+  const input = await screen.findByRole('textbox', { name: '音色名称' });
+  const dialog = input.closest<HTMLElement>('[role="dialog"]');
+  if (!dialog) throw new Error('Missing audio rename dialog');
+  fireEvent.change(input, { target: { value: '未保存.wav' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: /^保\s*存$/ }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('音频已失效');
+  expect(input).toHaveValue('未保存.wav');
+  fireEvent.click(within(dialog).getByRole('button', { name: /^取\s*消$/ }));
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: '音色名称' })).not.toBeInTheDocument());
+  expect(radio).toBeChecked();
+  expect(screen.queryByRole('radio', { name: '未保存.wav' })).not.toBeInTheDocument();
 });
 
 it('selects system audio and saves its reference in the current project without uploading', async () => {
@@ -430,6 +521,27 @@ it('shows persisted voice information and does not silently accept a failed save
   expect(mocks.close).not.toHaveBeenCalled();
 });
 
+it('opens the configured character voice for audition without staging a new binding', async () => {
+  mocks.current.mockResolvedValue({ success: true, data: reference });
+  show(true);
+  const player = await screen.findByLabelText('试听角色参考.wav', {
+    selector: 'audio',
+  });
+  expect(player).toHaveAttribute('src', '/audio/51');
+  expect(player).not.toHaveAttribute('autoplay');
+  expect(screen.getByRole('button', { name: '应用音色' })).toBeDisabled();
+
+  fireEvent.click(await screen.findByRole('radio', { name: /清朗少年/ }));
+  expect(
+    screen.getByLabelText('试听清朗少年', { selector: 'audio' }),
+  ).toHaveAttribute('src', '/api/system-audio/71/playback');
+  fireEvent.click(screen.getByRole('button', { name: '清除' }));
+  expect(
+    screen.getByLabelText('试听角色参考.wav', { selector: 'audio' }),
+  ).toHaveAttribute('src', '/audio/51');
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+
 it('saves a storyboard shape override without changing the characters default voice', async () => {
   const scope = { id: 301, variantId: 101, variantName: '老年形态' };
   const changed = vi.fn();
@@ -446,7 +558,10 @@ it('saves a storyboard shape override without changing the characters default vo
       />
     </App>,
   );
-  await screen.findByText(/使用角色默认音色/);
+  expect(
+    await screen.findByLabelText('试听角色参考.wav', { selector: 'audio' }),
+  ).toHaveAttribute('src', '/audio/51');
+  expect(screen.getByText(/使用角色默认音色/)).toBeInTheDocument();
   expect(mocks.current).not.toHaveBeenCalled();
   expect(mocks.storyboardCurrent).toHaveBeenCalledWith(
     1,
@@ -478,7 +593,10 @@ it('removes only the storyboard override when restoring the default voice', asyn
   });
   mocks.storyboardReset.mockResolvedValue({
     success: true,
-    data: { audio: { ...reference, name: '角色默认.wav' }, overridden: false },
+    data: {
+      audio: { ...reference, resourceId: 52, name: '角色默认.wav', previewUrl: '/audio/52' },
+      overridden: false,
+    },
   });
   const scope = { id: 301, variantId: 101 };
   render(
@@ -493,10 +611,16 @@ it('removes only the storyboard override when restoring the default voice', asyn
       />
     </App>,
   );
+  expect(
+    await screen.findByLabelText('试听角色参考.wav', { selector: 'audio' }),
+  ).toHaveAttribute('src', '/audio/51');
   fireEvent.click(
     await screen.findByRole('button', { name: '恢复角色默认音色' }),
   );
   await screen.findByText('当前音色：角色默认.wav');
+  expect(
+    screen.getByLabelText('试听角色默认.wav', { selector: 'audio' }),
+  ).toHaveAttribute('src', '/audio/52');
   expect(mocks.storyboardReset).toHaveBeenCalledWith(1, 11, scope);
   expect(
     screen.queryByRole('button', { name: '恢复角色默认音色' }),

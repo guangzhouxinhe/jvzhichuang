@@ -10,18 +10,20 @@ import org.junit.jupiter.api.Test;
 
 class MenuProjectScopeTest {
     @Test
-    void tenantMenuCannotBypassProjectMembershipInBackgroundPermissionChecks() {
+    void activeTeamMemberCanAccessProjectsButNotOtherTeamsOrUnassignedMenus() {
         RoleMapper roles = mock(RoleMapper.class);
         PermissionMapper permissions = mock(PermissionMapper.class);
         RolePermissionMapper rolePermissions = mock(RolePermissionMapper.class);
         MemberRoleMapper memberRoles = mock(MemberRoleMapper.class);
         ProjectMapper projects = mock(ProjectMapper.class);
-        ProjectMemberMapper members = mock(ProjectMemberMapper.class);
         ProjectRolePermissionMapper projectPermissions = mock(ProjectRolePermissionMapper.class);
-        ProjectRoleMapper projectRoles = mock(ProjectRoleMapper.class);
+        var teamMembers = mock(com.antshorttv.member.TenantMemberMapper.class);
         RbacPermissionService service = new RbacPermissionService(roles, permissions, rolePermissions,
-            memberRoles, projects, members, projectPermissions, projectRoles);
+            memberRoles, projects, projectPermissions, teamMembers);
         TenantContext context = new TenantContext(1L, 2L, 3L, "MEMBER");
+        var teamMember = new com.antshorttv.member.TenantMemberEntity();
+        teamMember.setStatus("ACTIVE");
+        when(teamMembers.selectByTenantIdAndUserId(2L, 1L)).thenReturn(teamMember);
         MemberRoleEntity assignment = new MemberRoleEntity();
         assignment.setRoleId(4L);
         RoleEntity role = new RoleEntity();
@@ -35,9 +37,14 @@ class MenuProjectScopeTest {
         ProjectEntity project = new ProjectEntity(); project.id = 6L; project.tenantId = 2L;
         when(projects.selectByTenantIdAndId(2L, 6L)).thenReturn(project);
         assertThat(service.hasPermission(context, "STORYBOARD:AI_BREAKDOWN")).isTrue();
-        assertThat(service.hasPermission(context, "STORYBOARD:AI_BREAKDOWN", 6L)).isFalse();
-        role.setProjectAccessAll(true);
         assertThat(service.hasPermission(context, "STORYBOARD:AI_BREAKDOWN", 6L)).isTrue();
         assertThat(service.hasPermission(context, "STORYBOARD:AI_BREAKDOWN", 99L)).isFalse();
+        assertThat(service.hasPermission(context, "ROLE:EDIT", 6L)).isFalse();
+        assertThat(service.canAccessAllProjects(context)).isFalse();
+        menu.setCode("MENU:ASSET_LIBRARY");
+        assertThat(service.hasPermission(context, "PROJECT:VIEW", 6L)).isTrue();
+        assertThat(service.hasPermission(context, "PROJECT:DELETE", 6L)).isFalse();
+        teamMember.setStatus("REMOVED");
+        assertThat(service.hasPermission(context, "PROJECT:VIEW", 6L)).isFalse();
     }
 }

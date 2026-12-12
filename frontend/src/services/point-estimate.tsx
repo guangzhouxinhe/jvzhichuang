@@ -30,6 +30,7 @@ export type PointEstimate = {
   sufficient: boolean;
   lines: {
     label: string;
+    modelId?: number;
     points: number;
     estimated: boolean;
     trialEligible: boolean;

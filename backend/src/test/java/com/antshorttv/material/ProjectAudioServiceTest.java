@@ -12,6 +12,7 @@ import com.antshorttv.security.TenantContext;
 import com.antshorttv.storage.*;
 import com.qcloud.cos.COS;
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -128,6 +129,41 @@ class ProjectAudioServiceTest {
     }
 
     @Test
+    void renamingUpdatesTheBoundAudioDisplayNameWithoutChangingTheFile() {
+        audio(21, 1, 3);
+        var bound = service.bind(1L, 2L, 10L, 3L, "PROJECT_AUDIO_ASSET", 21L);
+        var renamed = service.rename(1L, 3L, 21L, " 新名称.wav ");
+
+        assertThat(renamed.name()).isEqualTo("新名称.wav");
+        assertThat(renamed.resourceId()).isEqualTo(21L);
+        assertThat(renamed.previewUrl()).isEqualTo(bound.previewUrl());
+        assertThat(service.current(1L, 2L, 10L)).isEqualTo(renamed);
+        assertThat(service.trustedMedia(1L, 3L, "PROJECT_AUDIO_ASSET", 21L).storagePath())
+            .isEqualTo("materials/1/3/audio.wav");
+    }
+
+    @Test
+    void renamingRejectsWrongProjectReadOnlyAccessInvalidNamesAndInactiveAudio() {
+        audio(21, 1, 3);
+        assertThatThrownBy(() -> service.rename(1L, 2L, 21L, "新名称.wav"))
+            .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+        var allowed = access.requireView(1L, 3L);
+        doReturn(new ProjectAccessContext(allowed.tenant(), allowed.project(), ProjectAccessSource.PROJECT_MEMBER,
+            null, null, Set.of("MENU:ASSET_LIBRARY"), null)).when(access).requireView(1L, 3L);
+        assertThatThrownBy(() -> service.rename(1L, 3L, 21L, "新名称.wav"))
+            .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+        grant(1, 3);
+        for (String invalid : List.of("  ", "x".repeat(256))) {
+            assertThatThrownBy(() -> service.rename(1L, 3L, 21L, invalid))
+                .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR));
+        }
+        assertThat(service.reference(1L, 3L, "PROJECT_AUDIO_ASSET", 21L).name()).isEqualTo("参考音频");
+        jdbc.update("update project_audio_asset set status='DELETED' where id=21");
+        assertThatThrownBy(() -> service.rename(1L, 3L, 21L, "新名称.wav"))
+            .isInstanceOfSatisfying(BusinessException.class, error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+    }
+
+    @Test
     void nativePlaybackResolvesProjectScopeAndRequiresAccessBeforeIssuingAGrant() {
         audio(21, 1, 2);
         when(grants.issue(any())).thenReturn(new DeliveryGrant("https://cdn.example/audio.wav", Instant.now().plusSeconds(60)));
@@ -158,6 +194,10 @@ class ProjectAudioServiceTest {
         var inherited = storyboardVoices.current(1L, 2L, 20L, 10L, 100L);
         assertThat(inherited.overridden()).isFalse();
         assertThat(inherited.audio().resourceId()).isEqualTo(21L);
+        var noVoice = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode().put("version", 3);
+        noVoice.putArray("nodes").addObject().put("type", "dialogue").put("speakerId", 10).put("text", "Hello").put("voiceMode", "NONE");
+        assertThat(storyboardVoices.choicesForVideo(1L, 2L, 20L, noVoice)).isEmpty();
+        assertThat(storyboardVoices.choicesForVideo(1L, 2L, 20L)).isNotEmpty();
         storyboardVoices.bind(1L, 2L, 20L, 10L, 100L, 3L, "PROJECT_AUDIO_ASSET", 22L);
         assertThat(storyboardVoices.current(1L, 2L, 20L, 10L, 100L).audio().resourceId()).isEqualTo(22L);
         assertThat(storyboardVoices.current(1L, 2L, 20L, 10L, 101L).audio().resourceId()).isEqualTo(21L);
@@ -175,6 +215,24 @@ class ProjectAudioServiceTest {
         assertThat(jdbc.queryForObject("select count(*) from storyboard_character_voice", Integer.class)).isZero();
         jdbc.update("update storyboard_asset_reference set retired_at=now() where storyboard_id=20");
         assertThat(storyboardVoices.choicesForVideo(1L, 2L, 20L)).isEmpty();
+    }
+
+    @Test
+    void selectsAudioOnlyForTheCharacterWithDialogue() throws Exception {
+        audio(21, 1, 2); audio(22, 1, 2);
+        jdbc.update("insert into character_asset values (12,1,2,null,null,'角色丙')");
+        jdbc.update("insert into storyboard_asset_reference values (4,1,2,20,'CHARACTER',12,null,'VISIBLE',2,null)");
+        service.bind(1L, 2L, 10L, 2L, "PROJECT_AUDIO_ASSET", 21L);
+        service.bind(1L, 2L, 12L, 2L, "PROJECT_AUDIO_ASSET", 22L);
+        var document = new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+            {"version":3,"nodes":[
+              {"type":"text","text":"角色丙在旁边看着。"},
+              {"type":"voice","speakerId":12,"speakerName":"角色丙","voiceMode":"INHERIT"},
+              {"type":"dialogue","shotId":"a","kind":"DIALOGUE","text":"你好。","speakerId":10,"speakerName":"角色甲"}
+            ]}
+            """);
+        assertThat(storyboardVoices.choicesForVideo(1L, 2L, 20L, document))
+            .extracting(StoryboardCharacterVoiceService.VoiceChoice::resourceId).containsOnly(21L);
     }
 
     @Test

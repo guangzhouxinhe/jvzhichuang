@@ -121,7 +121,12 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
     const applyReferences = (next: StoryboardAssetReference[], fields = displayFields) => {
       if (active) callbacks.patchShot(storyboard.id, { ...fields, assetReferences: next });
     };
-    applyReferences(references);
+    // The optimistic set is not yet a persisted binding for voice lookups.
+    const pendingReferences = references.map(reference => ({ ...reference, id: undefined,
+      clientKey: (reference as StoryboardAssetReference & { clientKey?: string }).clientKey
+        || (reference.id ? String(reference.id) : undefined),
+    }));
+    applyReferences(pendingReferences);
     let saveState = referenceSaveStates.current.get(storyboard.id);
     if (!saveState) {
       saveState = { tail: Promise.resolve(), latestVersion: 0, pendingCount: 0,
@@ -139,7 +144,7 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
           assetType: reference.assetType, assetId: reference.assetId, variantId: reference.variantId,
           referenceRole: reference.referenceRole, sortOrder: reference.sortOrder, sourceName: reference.sourceName,
         })));
-        const savedReferences = preserveReferenceClientKeys(references, response.data || references);
+        const savedReferences = preserveReferenceClientKeys(pendingReferences, response.data || references);
         currentSaveState.confirmedReferences = savedReferences;
         currentSaveState.confirmedFields = getReferenceDisplayFields(savedReferences);
         if (active && version === currentSaveState.latestVersion) {

@@ -13,37 +13,88 @@ import java.time.Instant;
 public class AsyncImageHttpClient {
     private final ObjectMapper json;
     private final AsyncImageProtocol protocol;
+    private final AgCloudAsyncImageProtocol agcloud;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
         .followRedirects(HttpClient.Redirect.NEVER).build();
 
-    public AsyncImageHttpClient(ObjectMapper json) { this.json = json; this.protocol = new AsyncImageProtocol(json); }
+    public AsyncImageHttpClient(ObjectMapper json) {
+        this.json = json; this.protocol = new AsyncImageProtocol(json); this.agcloud = new AgCloudAsyncImageProtocol(json);
+    }
 
     public AsyncImageProtocol.Accepted submit(String origin, String key, String model, AiImageRequest image) {
-        var body = protocol.body(model, image);
-        String path = body.containsKey("images") ? "/v1/images/edits/async" : "/v1/images/generations/async";
+        return submit(origin, key, model, image, null, null);
+    }
+
+    public AsyncImageProtocol.Accepted submit(String origin, String key, String model, AiImageRequest image,
+        String provider, String idempotencyKey) {
+        boolean sp = AgCloudAsyncImageProtocol.matches(provider, model);
+        var body = sp ? agcloud.body(model, image) : protocol.body(model, image);
+        String path = sp ? AgCloudAsyncImageProtocol.PATH
+            : body.containsKey("images") ? "/v1/images/edits/async" : "/v1/images/generations/async";
         try {
-            var response = http.send(builder(origin, key, path).POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build(),
-                HttpResponse.BodyHandlers.ofString());
+            var request = builder(origin, key, path).timeout(Duration.ofSeconds(sp ? 30 : ImageGenerationTimeout.SECONDS));
+            if (sp) request.header("Idempotency-Key", idempotencyKey);
+            var response = http.send(request.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build(),
+                sp ? limitedJson(64 * 1024) : HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 202) throw failure("异步提交返回 HTTP " + response.statusCode() + "，需核查受理结果后再决定是否重提。");
-            return protocol.accepted(protocol.parse(response.body()), Instant.now());
+            var root = protocol.parse(response.body());
+            return sp ? agcloud.accepted(root, Instant.now()) : protocol.accepted(root, Instant.now());
         } catch (AiGatewayException failure) { throw failure; }
+        catch (java.net.http.HttpTimeoutException failure) { throw ImageGenerationTimeout.failure(null); }
         catch (InterruptedException failure) { Thread.currentThread().interrupt(); throw failure("异步提交被中断，结果不明，禁止自动重提。"); }
         catch (Exception failure) { throw failure("异步提交响应未确认，禁止自动重提。"); }
     }
 
     public Poll poll(String origin, String key, String taskId) {
+        return poll(origin, key, taskId, 30);
+    }
+
+    public Poll poll(String origin, String key, String taskId, int remainingSeconds) {
+        return poll(origin, key, taskId, null, remainingSeconds);
+    }
+
+    public Poll poll(String origin, String key, String taskId, String provider, int remainingSeconds) {
+        boolean sp = AgCloudImageAdapter.CODE.equalsIgnoreCase(provider);
         try {
-            var response = http.send(builder(origin, key, protocol.path(taskId)).GET().build(), HttpResponse.BodyHandlers.ofString());
+            var response = http.send(builder(origin, key, sp ? agcloud.path(taskId) : protocol.path(taskId))
+                .timeout(Duration.ofSeconds(Math.max(1, Math.min(30, remainingSeconds)))).GET().build(),
+                sp ? limitedJson(32 * 1024 * 1024) : HttpResponse.BodyHandlers.ofString());
             int status = response.statusCode();
             int delay = 3;
             try { delay = Math.max(3, Math.min(300, Integer.parseInt(response.headers().firstValue("Retry-After").orElse("3")))); }
             catch (NumberFormatException ignored) { /* Keep the documented default for non-numeric retry headers. */ }
             if (status == 408 || status == 429 || status >= 500) return new Poll(null, Math.max(delay, 10), status);
             if (status != 200) throw failure("异步查询返回 HTTP " + status + "，请核查任务和提交凭据。");
-            return new Poll(protocol.result(taskId, protocol.parse(response.body())), delay, status);
+            var root = protocol.parse(response.body());
+            return new Poll(sp ? agcloud.result(taskId, root) : protocol.result(taskId, root), delay, status);
         } catch (AiGatewayException failure) { throw failure; }
         catch (InterruptedException failure) { Thread.currentThread().interrupt(); throw failure("异步查询被中断。"); }
         catch (java.io.IOException failure) { return new Poll(null, 10, 0); }
+    }
+
+    private HttpResponse.BodyHandler<String> limitedJson(int maxBytes) {
+        return info -> {
+            var body = HttpResponse.BodySubscribers.ofString(java.nio.charset.StandardCharsets.UTF_8);
+            return new HttpResponse.BodySubscriber<>() {
+                private java.util.concurrent.Flow.Subscription subscription;
+                private long size;
+                public java.util.concurrent.CompletionStage<String> getBody() { return body.getBody(); }
+                public void onSubscribe(java.util.concurrent.Flow.Subscription value) {
+                    subscription = value;
+                    body.onSubscribe(value);
+                }
+                public void onNext(java.util.List<java.nio.ByteBuffer> buffers) {
+                    for (var buffer : buffers) size += buffer.remaining();
+                    if (size <= maxBytes) body.onNext(buffers);
+                    else {
+                        subscription.cancel();
+                        body.onError(failure("AGCloud 异步查询响应超过大小限制。"));
+                    }
+                }
+                public void onError(Throwable error) { body.onError(error); }
+                public void onComplete() { body.onComplete(); }
+            };
+        };
     }
 
     private HttpRequest.Builder builder(String origin, String key, String path) {

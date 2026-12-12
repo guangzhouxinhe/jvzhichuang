@@ -26,6 +26,13 @@ class StoryboardEditorController {
             episodeNo, current, pageSize, storyboardId));
     }
 
+    @GetMapping("/storyboard-generations/{executionId}/result")
+    @RequireProjectPermission("STORYBOARD:VIEW")
+    public ApiResponse<StoryboardEditorQueryService.GenerationResult> generationResult(
+        @PathVariable Long projectId, @PathVariable Long executionId, HttpServletRequest request) {
+        return ApiResponse.success(editor.generationResult(TenantRequestSupport.tenantId(request), projectId, executionId));
+    }
+
     @GetMapping("/storyboard-episodes/{episodeId}/details")
     @RequireProjectPermission("PROJECT:VIEW")
     public ApiResponse<ScriptEpisodeResponse> details(@PathVariable Long projectId, @PathVariable Long episodeId,

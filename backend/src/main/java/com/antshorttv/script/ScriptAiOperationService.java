@@ -71,7 +71,7 @@ class ScriptAiOperationService {
             context.tenantId(), operationType, idempotencyKey
         );
         if (existing != null && existing.executionId != null) {
-            if (java.util.Set.of("SCOPED_ASSET_REEXTRACTION","ASSET_NORMALIZATION","PROP_SIMPLIFICATION",CharacterPromptSimilarityService.OPERATION).contains(operationType)
+            if (java.util.Set.of("SCOPED_ASSET_REEXTRACTION","ASSET_NORMALIZATION","PROP_SIMPLIFICATION",CharacterPromptSimilarityService.OPERATION,StoryboardPromptOptimizeService.OPERATION).contains(operationType)
                 && (!java.util.Objects.equals(existing.createdBy,context.userId())
                     || !java.util.Objects.equals(existing.projectId,projectId)
                     || !java.util.Objects.equals(existing.scriptId,scriptId)
@@ -84,7 +84,8 @@ class ScriptAiOperationService {
 
         String frozenArtStyle = artStyles != null && ("SCOPED_ASSET_REEXTRACTION".equals(operationType)
             || "PROMPT_GENERATE".equals(operationType)) ? artStyles.snapshot(context.tenantId(), projectId) : null;
-        Long frozenModel = projectAiConfigService.resolveModelId(context.tenantId(), projectId, "TEXT");
+        Long frozenModel = resumableInput instanceof StoryboardPromptOptimizeInput optimization
+            ? optimization.modelId() : projectAiConfigService.resolveModelId(context.tenantId(), projectId, "TEXT");
         String assetFingerprint = null;
         if (java.util.Set.of("SCOPED_ASSET_REEXTRACTION","ASSET_NORMALIZATION").contains(operationType)) {
             if (frozenModel == null) throw new IllegalStateException("资产重提取缺少冻结文本模型。");

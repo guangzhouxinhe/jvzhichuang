@@ -90,6 +90,36 @@ class ProductionTaskControllerTest extends com.antshorttv.support.RegistrationTe
         org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject("select count(*) from ai_image_result where tenant_id=?",Long.class,tenant)).isEqualTo(resultsBefore);
     }
 
+    @Test void cancelsLingeringExecutionForFailedImageWithoutChangingFailure() throws Exception {
+        String token=register("13800019819");long tenant=tenant(token),user=user("13800019819");
+        jdbc.update("insert into project(tenant_id,name,code,owner_id,status,created_by,created_at,updated_at) values (?,'image','image',?,'ACTIVE',?,now(),now())",tenant,user,user);
+        long project=jdbc.queryForObject("select id from project where tenant_id=?",Long.class,tenant);
+        var execution=executions.create(new com.antshorttv.execution.AiExecutionCreateCommand(
+            tenant,user,project,"ai_image_generate","IMAGE","AI_IMAGE_TASK",1L,null,"SUBMIT","image-cancel-test","trace",true,"{}"));
+        jdbc.update("update ai_execution_task set status='RUNNING', claim_expires_at=? where id=?",
+            java.time.LocalDateTime.now().plusMinutes(10),execution.id);
+        jdbc.update("""
+            insert into ai_image_task(tenant_id,project_id,task_type,target_type,target_id,provider_code,model,prompt,
+                aspect_ratio,image_count,status,error_message,execution_id,created_by,created_at,updated_at,completed_at)
+            values (?,?,'SCENE','VISUAL_VARIANT',999999,'test','test','prompt','1:1',1,
+                'FAILED','Model not supported',?,?,now(),now(),now())
+            """,tenant,project,execution.id,user);
+        long task=jdbc.queryForObject("select id from ai_image_task where execution_id=?",Long.class,execution.id);
+        jdbc.update("update ai_execution_task set business_id=? where id=?",task,execution.id);
+        String path="/api/tenants/"+tenant+"/production-tasks/IMAGE:"+task;
+
+        mvc.perform(get(path).with(authenticated(token))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.allowedActions",org.hamcrest.Matchers.hasItem("CANCEL")));
+        mvc.perform(post(path+"/cancel").with(authenticated(token))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.statusGroup").value("CANCELED"))
+            .andExpect(jsonPath("$.data.allowedActions",org.hamcrest.Matchers.not(org.hamcrest.Matchers.hasItem("CANCEL"))));
+        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
+            "select status from ai_execution_task where id=?",String.class,execution.id)).isEqualTo("CANCELED");
+        org.assertj.core.api.Assertions.assertThat(jdbc.queryForMap(
+            "select status, error_message from ai_image_task where id=?",task))
+            .containsEntry("status","FAILED").containsEntry("error_message","Model not supported");
+    }
+
     @Test void readsScopedAssetReextractionSnapshotWithoutUsingCurrentAssets() throws Exception {
         String token=register("13800019814");long tenant=tenant(token),user=user("13800019814");
         jdbc.update("insert into project(tenant_id,name,code,owner_id,status,created_by,created_at,updated_at) values (?,'assets','assets',?,'ACTIVE',?,now(),now())",tenant,user,user);

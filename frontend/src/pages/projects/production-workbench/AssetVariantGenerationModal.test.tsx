@@ -38,7 +38,18 @@ describe('AssetVariantGenerationModal', () => {
           primary: false,
           usable: false,
         }}
-        primaryImageUrl="/primary-display.png"
+        primaryVariant={{
+          id: 11,
+          assetType: 'CHARACTER',
+          assetId: 1,
+          name: '默认形象',
+          sourceType: 'USER',
+          generationStatus: 'COMPLETED',
+          currentImageResultId: 10,
+          currentImageThumbnailUrl: '/primary-display.png',
+          primary: true,
+          usable: true,
+        }}
         imageModels={[{ id: 7, name: '图片模型A' }]}
         values={{
           prompt: '原提示词',
@@ -80,6 +91,7 @@ describe('AssetVariantGenerationModal', () => {
     expect(onChange).toHaveBeenNthCalledWith(3, { aspectRatio: '3:4' });
     expect(onChange).toHaveBeenNthCalledWith(4, { imageCount: 2 });
     expect(onSubmit).toHaveBeenCalledOnce();
+    expect(onSubmit).toHaveBeenCalledWith({ usePrimaryReference: true, uploadedReferenceIds: [] });
   });
 
   it('uses the current asset type in the shared dialog title', () => {

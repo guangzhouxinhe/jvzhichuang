@@ -62,6 +62,8 @@ public class ScriptWorkflowService {
     @org.springframework.beans.factory.annotation.Autowired private AssetNameService assetNameService;
     @org.springframework.beans.factory.annotation.Autowired private AssetExtractionCoordination normalizationCoordination;
     @Autowired private AssetDeletionService assetDeletionService;
+    @Autowired private StoryboardPromptCompiler storyboardPromptCompiler;
+    @Autowired private com.antshorttv.material.ProjectAudioService projectAudioService;
 
     public AiExecutionResponse submitAssetNormalization(Long tenantId,Long projectId,HttpServletRequest request) {
         TenantContext context=tenantContextResolver.requireActiveMember(tenantId);
@@ -318,7 +320,7 @@ public class ScriptWorkflowService {
         requireActiveExecutionClaim(executionContext);
         StoryboardAgentAdapter.Execution agent = storyboardAgentAdapter.execute(
             operation, request.episodeId(), executionContext,
-            Boolean.TRUE.equals(request.overwriteMaterials()));
+            Boolean.TRUE.equals(request.overwriteMaterials()), Boolean.TRUE.equals(request.overwritePrompts()));
         markOperationResult(operation, "STORYBOARD_SET", request.episodeId());
         return new ScriptAiOperationExecutionResult(
             "STORYBOARD_SET", request.episodeId(), List.of(), agent.modelCalls());
@@ -704,7 +706,7 @@ public class ScriptWorkflowService {
     }
 
     @Transactional
-    public AiExecutionResponse reanalyze(Long tenantId, Long projectId) {
+    public AiExecutionResponse reanalyze(Long tenantId, Long projectId, Long expectedModelId) {
         TenantContext context = tenantContextResolver.requireActiveMember(tenantId);
         requireProjectAccess(context, projectId);
         requirePermission(context, "AI_SERVICE:USE", projectId);
@@ -712,7 +714,7 @@ public class ScriptWorkflowService {
         if (script == null || script.getCurrentVersionId() == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前项目暂无可重新分析的剧本版本。");
         }
-        return reanalyzeVersion(tenantId, projectId, script.getCurrentVersionId(), context);
+        return reanalyzeVersion(tenantId, projectId, script.getCurrentVersionId(), context, expectedModelId);
     }
 
     @Transactional
@@ -720,14 +722,15 @@ public class ScriptWorkflowService {
         TenantContext context = tenantContextResolver.requireActiveMember(tenantId);
         requireProjectAccess(context, projectId);
         requirePermission(context, "AI_SERVICE:USE", projectId);
-        return reanalyzeVersion(tenantId, projectId, versionId, context);
+        return reanalyzeVersion(tenantId, projectId, versionId, context, null);
     }
 
     private AiExecutionResponse reanalyzeVersion(
         Long tenantId,
         Long projectId,
         Long versionId,
-        TenantContext context
+        TenantContext context,
+        Long expectedModelId
     ) {
         ScriptVersionEntity version = scriptVersionMapper.selectById(versionId);
         if (version == null || !tenantId.equals(version.getTenantId()) || !projectId.equals(version.getProjectId())) {
@@ -748,7 +751,7 @@ public class ScriptWorkflowService {
         if (task == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前剧本内容为空，无法重新分析。");
         }
-        return scriptAnalysisExecutionCoordinator.submitManual(task);
+        return scriptAnalysisExecutionCoordinator.submitManual(task, expectedModelId);
     }
 
     private ScriptAnalysisTaskResponse analysis(Long tenantId, Long projectId, ScriptEntity script) {
@@ -1394,26 +1397,143 @@ public class ScriptWorkflowService {
 
     @Transactional
     public Void createStoryboard(Long tenantId, Long projectId, SaveStoryboardRequest request, HttpServletRequest servletRequest) {
+        createStoryboardRow(tenantId, projectId, request);
+        return null;
+    }
+
+    private Long createStoryboardRow(Long tenantId, Long projectId, SaveStoryboardRequest request) {
         TenantContext context = tenantContextResolver.requireActiveMember(tenantId);
         requireProjectAccess(context, projectId);
         requirePermission(context, "STORYBOARD:EDIT", projectId);
         StoryboardPromptDocuments.validate(request.promptDocument());
-        var editableDocument = assetDeletionService.retainDeletedAssetText(tenantId, projectId, request.promptDocument());
+        var editableDocument = normalizeDialogueSpeakers(tenantId, projectId,
+            assetDeletionService.retainDeletedAssetText(tenantId, projectId, request.promptDocument()));
         var documentAssets = assetNameService.lockDocumentAssets(tenantId, projectId, editableDocument);
         ScriptEntity script = scriptMapper.selectCurrentByProject(tenantId, projectId);
         Long episodeId = lockStoryboardEpisode(tenantId, projectId, script == null ? null : script.getId(), request.episodeNo());
-        insertStoryboard(tenantId, projectId, script == null ? null : script.getId(), episodeId, context.userId(), request.episodeNo(), request.shotNo(), request.sceneNo(), request.shotType(), request.visualDescription(), request.characters(), request.actions(), request.dialogue(), request.scene(), request.props(), request.mood(), request.durationSeconds(), request.imagePrompt(), request.videoPrompt(), normalizeStatus(request.status()));
+        Long createdId = insertStoryboard(tenantId, projectId, script == null ? null : script.getId(), episodeId, context.userId(), request.episodeNo(), request.shotNo(), request.sceneNo(), request.shotType(), request.visualDescription(), request.characters(), request.actions(), request.dialogue(), request.scene(), request.props(), request.mood(), request.durationSeconds(), request.imagePrompt(), request.videoPrompt(), normalizeStatus(request.status()));
         if (request.storyboardNo() != null || request.promptDocument() != null) {
             jdbcTemplate.update("""
                 update storyboard set storyboard_no = coalesce(?, shot_no), prompt_document_json = ?, updated_at = now()
-                 where tenant_id = ? and project_id = ? and id = (
-                   select id from (select id from storyboard where tenant_id = ? and project_id = ?
-                     and deleted_at is null order by id desc limit 1) latest)
+                 where tenant_id = ? and project_id = ? and id = ? and deleted_at is null
                 """, request.storyboardNo(), writeJson(assetNameService.normalizeDocument(tenantId, projectId,
                     CharacterVariantReferenceFallback.normalizeDocument(jdbcTemplate,tenantId,projectId,editableDocument), documentAssets)), tenantId, projectId,
-                tenantId, projectId);
+                createdId);
+            if (request.promptDocument() != null && request.promptDocument().path("version").asInt() == 3) {
+                synchronizeStoryboardTools(tenantId, projectId, createdId);
+            }
         }
-        return null;
+        return createdId;
+    }
+
+    public record StoryboardInsertionResponse(Long id, Integer episodeNo, Integer shotNo, Integer position) {}
+
+    @Transactional
+    public StoryboardInsertionResponse insertStoryboard(Long tenantId, Long projectId,
+        InsertStoryboardRequest request, String requestKey, HttpServletRequest servletRequest) {
+        TenantContext context = tenantContextResolver.requireActiveMember(tenantId);
+        requireProjectAccess(context, projectId);
+        requirePermission(context, "STORYBOARD:EDIT", projectId);
+        if (request == null || request.values() == null || request.anchorStoryboardId() == null
+            || request.insertPosition() == null || !List.of("BEFORE", "AFTER").contains(request.insertPosition())
+            || requestKey == null || requestKey.isBlank() || requestKey.length() > 128) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请选择分镜插入位置并提供有效请求标识。");
+        }
+        String fingerprint;
+        try {
+            fingerprint = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(objectMapper.writeValueAsBytes(request)));
+        } catch (Exception exception) { throw new IllegalStateException("Cannot fingerprint insertion", exception); }
+        var completed = insertionReplay(tenantId, projectId, context.userId(), requestKey, fingerprint, false);
+        if (completed != null) return completed;
+        // Match normal creation's asset-before-episode lock order before serializing insertion requests.
+        var values = request.values();
+        StoryboardPromptDocuments.validate(values.promptDocument());
+        var document = normalizeDialogueSpeakers(tenantId, projectId,
+            assetDeletionService.retainDeletedAssetText(tenantId, projectId, values.promptDocument()));
+        assetNameService.lockDocumentAssets(tenantId, projectId, document);
+        if (jdbcTemplate.queryForList("select id from project where tenant_id=? and id=? for update",
+            Long.class, tenantId, projectId).isEmpty()) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "项目不存在。");
+        }
+        completed = insertionReplay(tenantId, projectId, context.userId(), requestKey, fingerprint, true);
+        if (completed != null) return completed;
+        var anchors = jdbcTemplate.queryForList("""
+            select episode_no from storyboard where tenant_id=? and project_id=? and id=? and deleted_at is null
+            """, Integer.class, tenantId, projectId, request.anchorStoryboardId());
+        if (anchors.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "当前分镜已不存在，请刷新后重试。");
+        int episodeNo = anchors.get(0);
+        if (values.episodeNo() != null && values.episodeNo() != episodeNo)
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "分镜所属剧集已变更，请刷新后重试。");
+        var script = scriptMapper.selectCurrentByProject(tenantId, projectId);
+        Long episodeId = lockStoryboardEpisode(tenantId, projectId, script == null ? null : script.getId(), episodeNo);
+        if (episodeId != null && !jdbcTemplate.queryForList("""
+            select e.id from storyboard_generation_admission a join ai_execution_task e on e.id=a.execution_id
+             where a.tenant_id=? and a.project_id=? and a.episode_id=? and e.status in ('PENDING','RUNNING')
+             for update
+            """, Long.class, tenantId, projectId, episodeId).isEmpty()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该集正在生成分镜，请完成后再插入。");
+        }
+        var shots = jdbcTemplate.queryForList("""
+            select id,shot_no,episode_id from storyboard where tenant_id=? and project_id=?
+             and (script_id=? or (script_id is null and ? is null))
+             and (episode_id=? or (episode_id is null and episode_no=?))
+             and deleted_at is null order by shot_no,id for update
+            """, tenantId, projectId, script == null ? null : script.getId(),
+            script == null ? null : script.getId(), episodeId, episodeNo);
+        int anchorIndex = -1;
+        var numbers = new java.util.HashSet<Integer>();
+        for (int i = 0; i < shots.size(); i++) {
+            var row = shots.get(i);
+            int number = ((Number) row.get("shot_no")).intValue();
+            if (number < 1 || number >= 9999 || !numbers.add(number))
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "分镜序号重复或超出范围，请先整理该集分镜。");
+            if (((Number) row.get("id")).longValue() == request.anchorStoryboardId()) {
+                var storedEpisode = row.get("episode_id") instanceof Number value ? value.longValue() : null;
+                if (storedEpisode != null && !java.util.Objects.equals(storedEpisode, episodeId))
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前分镜所属剧集已变更，请刷新后重试。");
+                anchorIndex = i;
+            }
+        }
+        if (anchorIndex < 0) throw new BusinessException(ErrorCode.NOT_FOUND, "当前分镜已变更，请刷新后重试。");
+        int position = anchorIndex + ("AFTER".equals(request.insertPosition()) ? 1 : 0);
+        int number = ((Number) shots.get(anchorIndex).get("shot_no")).intValue()
+            + ("AFTER".equals(request.insertPosition()) ? 1 : 0);
+        for (int i = shots.size() - 1; i >= position; i--) {
+            var row = shots.get(i);
+            jdbcTemplate.update("update storyboard set shot_no=shot_no+1,updated_at=now() where id=?",
+                row.get("id"));
+        }
+        var inserted = new SaveStoryboardRequest(episodeNo, number, null, values.sceneNo(), values.shotType(),
+            values.visualDescription(), values.characters(), values.actions(), values.dialogue(), values.scene(),
+            values.props(), values.mood(), values.durationSeconds(), values.imagePrompt(), values.videoPrompt(),
+            values.promptDocument(), "DRAFT");
+        Long id = createStoryboardRow(tenantId, projectId, inserted);
+        if (Boolean.TRUE.equals(request.copyAssetBindings())) {
+            storyboardAssetReferenceRepository.copyActiveToNewStoryboard(
+                tenantId, projectId, request.anchorStoryboardId(), id, context.userId());
+        }
+        jdbcTemplate.update("""
+            insert into storyboard_insertion_request
+             (tenant_id,project_id,user_id,request_key,request_hash,storyboard_id,episode_no,shot_no,position_index,created_at)
+             values(?,?,?,?,?,?,?,?,?,now())
+            """, tenantId, projectId, context.userId(), requestKey, fingerprint, id, episodeNo, number, position);
+        return new StoryboardInsertionResponse(id, episodeNo, number, position);
+    }
+
+    private StoryboardInsertionResponse insertionReplay(Long tenantId, Long projectId, Long userId,
+        String key, String fingerprint, boolean lock) {
+        var rows = jdbcTemplate.queryForList("""
+            select request_hash,storyboard_id,episode_no,shot_no,position_index from storyboard_insertion_request
+             where tenant_id=? and project_id=? and user_id=? and request_key=?
+            """ + (lock ? " for update" : ""), tenantId, projectId, userId, key);
+        if (rows.isEmpty()) return null;
+        var row = rows.get(0);
+        if (!fingerprint.equals(row.get("request_hash")))
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "同一插入请求不能修改参数。");
+        return new StoryboardInsertionResponse(((Number) row.get("storyboard_id")).longValue(),
+            ((Number) row.get("episode_no")).intValue(), ((Number) row.get("shot_no")).intValue(),
+            ((Number) row.get("position_index")).intValue());
     }
 
     @Transactional
@@ -1422,10 +1542,29 @@ public class ScriptWorkflowService {
         requireProjectAccess(context, projectId);
         requirePermission(context, "STORYBOARD:EDIT", projectId);
         StoryboardPromptDocuments.validate(request.promptDocument());
-        var editableDocument = assetDeletionService.retainDeletedAssetText(tenantId, projectId, request.promptDocument());
+        var editableDocument = normalizeDialogueSpeakers(tenantId, projectId,
+            assetDeletionService.retainDeletedAssetText(tenantId, projectId, request.promptDocument()));
         var documentAssets = assetNameService.lockDocumentAssets(tenantId, projectId, editableDocument);
-        StoryboardUpdateState existing = lockStoryboardForUpdate(tenantId, projectId, storyboardId);
         ScriptEntity script = scriptMapper.selectCurrentByProject(tenantId, projectId);
+        var scope = jdbcTemplate.queryForList("""
+            select episode_id,episode_no from storyboard
+             where tenant_id=? and project_id=? and id=? and deleted_at is null
+            """, tenantId, projectId, storyboardId);
+        if (scope.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "分镜不存在。");
+        Long originalEpisodeId = scope.get(0).get("episode_id") instanceof Number id ? id.longValue() : null;
+        Integer originalEpisodeNo = scope.get(0).get("episode_no") instanceof Number number ? number.intValue() : null;
+        // Match Agent's episode-before-storyboard order; lock both scopes when moving a shot.
+        jdbcTemplate.queryForList("""
+            select id from script_episode where tenant_id=? and project_id=?
+               and (id=? or (script_id=? and episode_no=? and status='ACTIVE' and retired_at is null))
+             order by id for update
+            """, Long.class, tenantId, projectId, originalEpisodeId, script == null ? null : script.getId(),
+            request.episodeNo() == null ? (originalEpisodeNo == null ? 1 : originalEpisodeNo) : request.episodeNo());
+        StoryboardUpdateState existing = lockStoryboardForUpdate(tenantId, projectId, storyboardId);
+        if (!java.util.Objects.equals(originalEpisodeId, existing.episodeId())
+            || !java.util.Objects.equals(originalEpisodeNo, existing.episodeNo())) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "分镜所属剧集已变更，请刷新后重试。");
+        }
         Integer episodeNo;
         Long episodeId;
         if (request.episodeNo() == null && existing.episodeId() != null) {
@@ -1465,7 +1604,61 @@ public class ScriptWorkflowService {
                     CharacterVariantReferenceFallback.normalizeDocument(jdbcTemplate,tenantId,projectId,editableDocument), documentAssets)),
             request.status() == null ? existing.status() : normalizeStatus(request.status()),
             tenantId, projectId, storyboardId);
+        if (request.promptDocument() != null && request.promptDocument().path("version").asInt() == 3) {
+            synchronizeStoryboardTools(tenantId, projectId, storyboardId);
+        }
         return null;
+    }
+
+    private JsonNode normalizeDialogueSpeakers(Long tenantId, Long projectId, JsonNode document) {
+        if (document == null || document.isNull()) return document;
+        JsonNode normalized = document.deepCopy();
+        ((ObjectNode) normalized).put("manuallyEdited", true);
+        if (document.path("version").asInt() != 3) return normalized;
+        var names = new java.util.TreeMap<Long, String>();
+        for (JsonNode node : normalized.path("nodes")) {
+            if (("dialogue".equals(node.path("type").asText()) || "voice".equals(node.path("type").asText())) && node.hasNonNull("speakerId")) {
+                names.put(node.path("speakerId").asLong(), "");
+            }
+        }
+        for (Long id : names.keySet()) {
+            var current = jdbcTemplate.queryForList("""
+                select name from character_asset where tenant_id=? and project_id=? and id=?
+                 and deleted_at is null for update
+                """, String.class, tenantId, projectId, id);
+            if (current.isEmpty()) throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                "台词角色不存在、已删除或不属于当前项目，请重新选择。");
+            names.put(id, current.get(0));
+        }
+        for (JsonNode node : normalized.path("nodes")) {
+            if (("dialogue".equals(node.path("type").asText()) || "voice".equals(node.path("type").asText())) && node.hasNonNull("speakerId")) {
+                ((ObjectNode) node).put("speakerName", names.get(node.path("speakerId").asLong()));
+            }
+            if (("dialogue".equals(node.path("type").asText()) || "voice".equals(node.path("type").asText())) && "EXPLICIT".equals(node.path("voiceMode").asText())) {
+                JsonNode voice = node.path("voice");
+                projectAudioService.trustedMedia(tenantId, voice.path("sourceProjectId").asLong(),
+                    voice.path("resourceType").asText(), voice.path("resourceId").asLong());
+            }
+        }
+        return normalized;
+    }
+
+    private void synchronizeStoryboardTools(Long tenantId, Long projectId, Long storyboardId) {
+        var row = jdbcTemplate.queryForMap("""
+            select prompt_document_json,shot_plan_json from storyboard
+             where tenant_id=? and project_id=? and id=? and deleted_at is null for update
+            """, tenantId, projectId, storyboardId);
+        JsonNode document = readJson((String) row.get("prompt_document_json"));
+        JsonNode plan = StoryboardPromptDocuments.synchronizePlan(document, readJson((String) row.get("shot_plan_json")));
+        var dialogue = new java.util.ArrayList<String>();
+        for (JsonNode node : document.path("nodes")) {
+            if ("dialogue".equals(node.path("type").asText())) dialogue.add(node.path("text").asText());
+        }
+        jdbcTemplate.update("""
+            update storyboard set shot_plan_json=?,video_prompt=?,dialogue=?
+             where tenant_id=? and project_id=? and id=? and deleted_at is null
+            """, writeJson(plan), storyboardPromptCompiler.compile(document).text(), String.join("\n", dialogue),
+            tenantId, projectId, storyboardId);
     }
 
     private StoryboardUpdateState lockStoryboardForUpdate(Long tenantId, Long projectId, Long storyboardId) {
@@ -1752,7 +1945,7 @@ public class ScriptWorkflowService {
         return jdbcTemplate.query("""
             select asset.id, asset.name, asset.role_type, asset.gender, asset.age_range, asset.identity,
                    asset.personality, asset.appearance, asset.prompt, asset.status, asset.merge_target_id,
-                   asset.main_image_url, asset.main_image_result_id, %s
+                   asset.main_image_url, asset.main_image_result_id, asset.content_json, %s
               from character_asset asset
              where asset.tenant_id = ? and asset.project_id = ? and asset.deleted_at is null
                and (asset.script_id = ? or asset.script_id is null)
@@ -1765,8 +1958,25 @@ public class ScriptWorkflowService {
                 mainImageThumbnailUrl(projectId, rs.getObject("main_image_result_id", Long.class)),
                 new AssetImagePreview(rs.getString("image_generation_status"),
                     mainImageThumbnailUrl(projectId, rs.getObject("pending_image_result_id", Long.class))),
-                new AssetVisualSummary(rs.getInt("variant_count"), rs.getInt("episode_count"))),
+                new AssetVisualSummary(rs.getInt("variant_count"), rs.getInt("episode_count")),
+                characterAliasNames(rs.getString("content_json"))),
             tenantId, projectId, scriptId);
+    }
+
+    private List<String> characterAliasNames(String contentJson) {
+        if (contentJson == null || contentJson.isBlank()) return List.of();
+        try {
+            JsonNode aliases = objectMapper.readTree(contentJson).path("aliases");
+            if (!aliases.isArray()) return List.of();
+            var names = new java.util.LinkedHashSet<String>();
+            for (JsonNode alias : aliases) {
+                JsonNode name = alias.isTextual() ? alias : alias.path("name");
+                if (name.isTextual() && !name.textValue().isBlank()) names.add(name.textValue().strip());
+            }
+            return List.copyOf(names);
+        } catch (JsonProcessingException exception) {
+            return List.of();
+        }
     }
 
     private List<SceneAssetSummaryResponse> sceneSummaries(Long tenantId, Long projectId, Long scriptId) {
@@ -1910,7 +2120,7 @@ public class ScriptWorkflowService {
         );
     }
 
-    private void insertStoryboard(
+    private Long insertStoryboard(
         Long tenantId,
         Long projectId,
         Long scriptId,
@@ -1932,11 +2142,12 @@ public class ScriptWorkflowService {
         String videoPrompt,
         String status
     ) {
-        jdbcTemplate.update("""
+        String sql = """
             insert into storyboard
               (tenant_id, project_id, script_id, episode_id, episode_no, shot_no, scene_no, shot_type, visual_description, characters, actions, dialogue, scene, props, mood, duration_seconds, image_prompt, video_prompt, status, created_by, created_at, updated_at)
             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, now(), now())
-            """,
+            """;
+        Object[] values = {
             tenantId,
             projectId,
             scriptId,
@@ -1957,7 +2168,14 @@ public class ScriptWorkflowService {
             blankToNull(videoPrompt),
             normalizeStatus(status),
             userId
-        );
+        };
+        KeyHolder key = new GeneratedKeyHolder();
+        jdbcTemplate.update(connection -> {
+            PreparedStatement statement = connection.prepareStatement(sql, new String[] {"id"});
+            for (int i = 0; i < values.length; i++) statement.setObject(i + 1, values[i]);
+            return statement;
+        }, key);
+        return java.util.Objects.requireNonNull(key.getKey(), "Storyboard insert did not return an ID").longValue();
     }
 
     private int nextShotNo(Long tenantId, Long projectId, Integer episodeNo) {

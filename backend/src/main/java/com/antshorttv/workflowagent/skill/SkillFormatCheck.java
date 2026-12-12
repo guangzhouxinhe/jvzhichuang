@@ -10,7 +10,7 @@ final class SkillFormatCheck {
     record Checked(Result result,SkillDocument document) {}
     static Checked inspect(SkillDocumentParser parser,WorkflowSkillView template,String code,String raw,long limit) {
         String base=template.code();
-        String scope=V1SkillLayout.CODE.equals(base)?"分镜 V1 八节及通用格式":base.endsWith("storyboard-production-v2")?"通用格式（未检查 V2 章节）":"通用格式及资产协议";
+        String scope=V1SkillLayout.CODE.equals(base)?"分镜 V1 创作章节及通用格式":base.endsWith("storyboard-production-v2")?"通用格式（未检查 V2 章节）":"通用格式及资产协议";
         SkillDocument system=parser.parse(base,template.content());
         boolean plain=false; int shift=0;
         try {

@@ -522,16 +522,23 @@ public class AssetVisualVariantService {
     @Transactional
     public GenerationInput prepareGeneration(Long tenantId, Long projectId, Long variantId) {
         AssetVisualVariantEntity variant = requireVariant(tenantId, projectId, variantId, true);
-        return generationInput(tenantId, projectId, variant, effectivePrompt(variant));
+        return generationInput(tenantId, projectId, variant, effectivePrompt(variant), null);
     }
 
     @Transactional(readOnly = true)
     public GenerationInput previewGeneration(Long tenantId, Long projectId, Long variantId, String draftPrompt) {
-        AssetVisualVariantEntity variant = requireVariant(tenantId, projectId, variantId, true);
-        return generationInput(tenantId, projectId, variant, draftPrompt);
+        return previewGeneration(tenantId, projectId, variantId, draftPrompt, null);
     }
 
-    private GenerationInput generationInput(Long tenantId, Long projectId, AssetVisualVariantEntity variant, String prompt) {
+    @Transactional(readOnly = true)
+    public GenerationInput previewGeneration(Long tenantId, Long projectId, Long variantId, String draftPrompt,
+        Boolean usePrimaryReference) {
+        AssetVisualVariantEntity variant = requireVariant(tenantId, projectId, variantId, true);
+        return generationInput(tenantId, projectId, variant, draftPrompt, usePrimaryReference);
+    }
+
+    private GenerationInput generationInput(Long tenantId, Long projectId, AssetVisualVariantEntity variant, String prompt,
+        Boolean usePrimaryReference) {
         AssetType type = AssetType.fromStorageValue(variant.getAssetType());
         if (type == AssetType.SCENE && propProduction != null && prompt != null && !prompt.isBlank()
             && (generationSpecs == null || !generationSpecs.read(tenantId, projectId, "VISUAL_VARIANT", variant.getId()).complete()))
@@ -542,12 +549,21 @@ public class AssetVisualVariantService {
                 ? "请先完成资产主体提示词后再生成图片。"
                 : "请先完成视觉形象提示词后再生成图片。");
         }
-        if (type != AssetType.CHARACTER || primaryVariant) {
+        boolean legacyCharacterReference = !primaryVariant && usePrimaryReference == null && type == AssetType.CHARACTER;
+        if (!(legacyCharacterReference || Boolean.TRUE.equals(usePrimaryReference))) {
             return new GenerationInput(prompt, List.of());
         }
-        ResolvedVisual primary = primaryVisual(tenantId, projectId, "CHARACTER", variant.getAssetId());
+        ResolvedVisual primary = primaryVariant
+            ? new ResolvedVisual(variant.getId(), variant.getCurrentImageResultId(),
+                variant.getCurrentImageUrl(), "PRIMARY_VARIANT")
+            : primaryVisual(tenantId, projectId, type.name(), variant.getAssetId());
+        if (!legacyCharacterReference && primary != null && primary.imageResultId() != null) {
+            return new GenerationInput(prompt, List.of("/api/projects/" + projectId + "/ai-image-results/"
+                + primary.imageResultId() + "/download"));
+        }
         if (primary == null || primary.imageUrl() == null || primary.imageUrl().isBlank()) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请先生成主体主图。");
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, legacyCharacterReference
+                ? "请先生成主体主图。" : "主图已不可用，请刷新或取消勾选主图参考。");
         }
         return new GenerationInput(prompt, List.of(primary.imageUrl()));
     }

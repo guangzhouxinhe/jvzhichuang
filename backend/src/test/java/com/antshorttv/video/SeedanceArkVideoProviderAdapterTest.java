@@ -89,8 +89,11 @@ class SeedanceArkVideoProviderAdapterTest {
             task.firstFrameUrl = "https://cdn.example/stale-first-frame.png";
             task.requestSnapshotJson = "{\"textOnly\":true,\"references\":[]}";
             var adapter = new SeedanceArkVideoProviderAdapter(secretCodec, objectMapper);
-            var outcome = adapter.submit(config(server), model("ep-seedance-mini"), task, "text-only-1");
+            var mini = model("ep-seedance-mini");
+            mini.setCode("SEEDANCE_2_0_MINI");
+            var outcome = adapter.submit(config(server), mini, task, "text-only-1");
             assertThat(outcome.externalTaskId()).isEqualTo("ark-text-only");
+            assertThat(requestBody.get().has("bitrate_mode")).isFalse();
             assertThat(requestBody.get().path("content")).hasSize(1);
             assertThat(requestBody.get().at("/content/0/type").asText()).isEqualTo("text");
             assertThat(requestBody.get().at("/content/0/text").asText()).isEqualTo("王大山在卧室醒来");
@@ -115,7 +118,9 @@ class SeedanceArkVideoProviderAdapterTest {
         try {
             SeedanceArkVideoProviderAdapter adapter = new SeedanceArkVideoProviderAdapter(secretCodec, objectMapper);
 
-            var outcome = adapter.submit(config(server), model("ep-seedance-fast"), multimodalTask(), "request-1");
+            var fast = model("ep-seedance-fast");
+            fast.setCode("SEEDANCE_2_0_FAST");
+            var outcome = adapter.submit(config(server), fast, multimodalTask(), "request-1");
 
             assertThat(outcome.externalTaskId()).isEqualTo("ark-task-1");
             assertThat(outcome.providerRequestId()).isEqualTo("ark-request-1");
@@ -138,6 +143,7 @@ class SeedanceArkVideoProviderAdapterTest {
             assertThat(requestBody.get().path("duration").asInt()).isEqualTo(11);
             assertThat(requestBody.get().path("ratio").asText()).isEqualTo("16:9");
             assertThat(requestBody.get().path("resolution").asText()).isEqualTo("720p");
+            assertThat(requestBody.get().path("bitrate_mode").asText()).isEqualTo("high");
             assertThat(requestBody.get().path("watermark").asBoolean()).isFalse();
         } finally {
             server.stop(0);

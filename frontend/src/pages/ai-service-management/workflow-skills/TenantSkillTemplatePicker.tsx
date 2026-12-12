@@ -11,9 +11,9 @@ export default function TenantSkillTemplatePicker({
   value,
   onCreate,
 }: {
-  tenantId: number;
+  tenantId?: number;
   loading: boolean;
-  value: string;
+  value?: string;
   onCreate: (code: string) => void;
 }) {
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -26,7 +26,7 @@ export default function TenantSkillTemplatePicker({
     setError(false);
     setTemplates([]);
     request<{ data: Template[] }>(
-      `/api/tenants/${tenantId}/workflow-skills/templates`,
+      tenantId === undefined ? '/api/platform/ai/workflow-skills' : `/api/tenants/${tenantId}/workflow-skills/templates`,
     )
       .then(({ data }) => {
         if (active) setTemplates(data);
@@ -42,9 +42,9 @@ export default function TenantSkillTemplatePicker({
       active = false;
     };
   }, [tenantId, retry]);
-  const isStoryboard = (code: string) => ['short-drama-storyboard-production', 'short-drama-storyboard-production-v2'].includes(code);
+  const isStoryboard = (code?: string) => ['short-drama-storyboard-production', 'short-drama-storyboard-production-v2'].includes(code || '');
   const agent = isStoryboard(value) ? 'storyboard' : 'asset';
-  const available = templates.filter((item) => isStoryboard(item.code) === isStoryboard(value));
+  const available = value ? templates.filter((item) => isStoryboard(item.code) === isStoryboard(value)) : templates;
   if (error)
     return (
       <Button onClick={() => setRetry((value) => value + 1)}>
@@ -53,19 +53,19 @@ export default function TenantSkillTemplatePicker({
     );
   return (
     <>
-      <label htmlFor="tenant-skill-agent">适用 Agent</label>
+      {value && <><label htmlFor="tenant-skill-agent">适用 Agent</label>
       <Select id="tenant-skill-agent" style={{ width: 144 }} value={agent} disabled={loading || pending} onChange={(next) => {
         const first = templates.find((item) => isStoryboard(item.code) === (next === 'storyboard'));
         if (first) onCreate(first.code);
       }} options={[{value: 'storyboard', label: '分镜', disabled: !templates.some((item) => isStoryboard(item.code))}, {value: 'asset', label: '资产提取', disabled: !templates.some((item) => !isStoryboard(item.code))}]} />
-      <label htmlFor="tenant-skill-template">规则模板</label>
+      </>}<label htmlFor="tenant-skill-template">规则模板</label>
       <Select
         id="tenant-skill-template"
         aria-label="新增团队 Skill 类型"
         loading={pending}
         disabled={pending || loading}
         value={value}
-        placeholder={pending ? '加载模板中' : '暂无可新增模板'}
+        placeholder={pending ? '加载模板中' : '选择 Skill 规则模板'}
         onChange={onCreate}
         style={{ width: 240 }}
         options={available.map((item) => ({

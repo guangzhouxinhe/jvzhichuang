@@ -125,6 +125,34 @@ class ProjectAssetLibraryServiceTest {
     }
 
     @Test
+    void frameLibraryOffersEpisodesAcrossTheProject() {
+        grant(91001, 91002, Set.of("MENU:SHORT_DRAMA_CREATION"));
+        image(91970,91001,91002,"VIDEO_FRAME",91402,"ACTIVE");
+        jdbc.update("""
+            insert into video_frame_capture (image_result_id,tenant_id,project_id,source_video_result_id,
+              storyboard_id,frame_time_seconds,session_token,created_by,created_at)
+            values (91970,91001,91002,91602,91402,2.5,'library-frame-filter',99,now())
+            """);
+        var frames=service.list(91001L,91002L,"IMAGE","VIDEO_FRAME",null,null,1,24);
+        assertThat(frames.episodeNumbers()).containsExactly(2);
+        assertThat(frames.items().data()).singleElement().satisfies(item -> {
+            assertThat(item.id()).isEqualTo(91970L);
+            assertThat(item.name()).contains("91602", "2.5");
+        });
+        assertThat(service.list(91001L,91003L,"IMAGE","VIDEO_FRAME",null,null,1,24).items().total()).isZero();
+        assertThat(service.list(91001L,91002L,"IMAGE","VIDEO_FRAME",2,null,1,24,3,91602L).items().total()).isEqualTo(1);
+        assertThat(service.list(91001L,91002L,"IMAGE","VIDEO_FRAME",2,null,1,24,1,91602L).items().total()).isZero();
+        assertThat(service.list(91001L,91002L,"IMAGE","VIDEO_FRAME",2,null,1,24,3,91601L).items().total()).isZero();
+        jdbc.update("update storyboard set deleted_at=now() where id=91402");
+        assertThat(service.list(91001L,91002L,"IMAGE","VIDEO_FRAME",2,null,1,24,3,91602L).items().total()).isEqualTo(1);
+        jdbc.update("update ai_image_result set target_id=999999 where id=91970");
+        assertThat(service.list(91001L,91002L,"IMAGE","VIDEO_FRAME",null,null,1,24).items().total()).isZero();
+        jdbc.update("update ai_image_result set target_id=91402 where id=91970");
+        jdbc.update("update ai_image_result set status='DELETED' where id=91970");
+        assertThat(service.list(91001L,91002L,"IMAGE","VIDEO_FRAME",2,null,1,24,3,91602L).items().total()).isZero();
+    }
+
+    @Test
     void includesGeneratedVideoCoversInOtherImagesWithTheirShotAndVersion() {
         image(91901, 91001, 91002, "VIDEO_COVER", 91501, "ACTIVE");
         var covers = service.list(91001L, 91002L, "IMAGE", "OTHER", 1, "视频封面", 1, 24);

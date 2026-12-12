@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 /** Only the server supplies baseline text. The model assigns paragraph numbers, never writes Markdown. */
 final class V1SkillLayout {
     static final String CODE = "short-drama-storyboard-production";
-    static final List<String> TITLES = List.of("可信上下文与执行边界", "分镜与内部镜头", "按事件选择拆镜方法", "景别、运镜与空间连续性", "平台时长与声画关系", "正式素材与富文本引用", "字段映射与正式保存", "保存前核对");
+    static final List<String> TITLES = List.of("可信上下文与执行边界", "分镜与内部镜头", "按事件选择拆镜方法", "景别、运镜与空间连续性", "平台时长与声画关系", "正式素材与富文本引用", "保存前核对");
     private static final Pattern H2 = Pattern.compile("(?m)^##[ \\t]+(?:\\d+[.、．]\\s*)?([^\\n]+)$");
     private final String template, draft, header;
     private final List<String> blocks = new ArrayList<>(), missing = new ArrayList<>(), paragraphs = new ArrayList<>();
@@ -17,7 +17,7 @@ final class V1SkillLayout {
     private final boolean aligned;
 
     V1SkillLayout(SkillDocument system, SkillDocument team) {
-        template = system.markdown().strip(); draft = team.markdown().strip();
+        template = withoutMapping(system.markdown()).strip(); draft = withoutMapping(team.markdown()).strip();
         header = team.content().substring(0, team.content().indexOf("\n---\n", 4) + 5);
         if (!Objects.equals(system.purpose(), team.purpose()) || !Objects.equals(system.promptContract(), team.promptContract())) throw invalid("文档头中的模板用途或协议与系统模板不符");
         var headings = H2.matcher(template);
@@ -34,22 +34,23 @@ final class V1SkillLayout {
             while (fenced && fences.end() <= draftHeadings.start()) fenced = fences.find();
             if (!fenced || draftHeadings.start() < fences.start()) locations.computeIfAbsent(draftHeadings.group(1).strip(), k -> new ArrayList<>()).add(draftHeadings.start());
         }
-        int offset = team.content().indexOf(draft, header.length());
+        String checkedContent = withoutMapping(team.content());
+        int offset = checkedContent.indexOf(draft, header.length());
         String remaining = draft; int last = -1;
         for (int i=0; i<TITLES.size(); i++) {
-            String block = template.substring(starts.get(i), i==7 ? template.length() : starts.get(i+1)).strip(); blocks.add(block);
+            String block = template.substring(starts.get(i), i==TITLES.size()-1 ? template.length() : starts.get(i+1)).strip(); blocks.add(block);
             var loc = locations.getOrDefault(TITLES.get(i), List.of());
             String title = TITLES.get(i);
             String kind = loc.isEmpty() ? "MISSING" : loc.size()>1 ? "DUPLICATE" : loc.get(0)<=last ? "ORDER" : !draft.startsWith(block,loc.get(0)) ? "CHANGED" : null;
             if (kind != null) {
                 missing.add(title);
                 int next = draft.length();
-                for (String later : TITLES.subList(i+1,8)) for(int pos:locations.getOrDefault(later,List.of())) if(loc.isEmpty() || pos>loc.get(0)) next=Math.min(next,pos);
+                for (String later : TITLES.subList(i+1,TITLES.size())) for(int pos:locations.getOrDefault(later,List.of())) if(loc.isEmpty() || pos>loc.get(0)) next=Math.min(next,pos);
                 String message = switch(kind) { case "MISSING" -> "缺少章节"; case "DUPLICATE" -> "标题重复"; case "ORDER" -> "章节顺序不对"; default -> "系统原文不完整或已改动"; };
-                Integer line = loc.isEmpty()?null:lineAt(team.content(),offset+loc.get(loc.size()>1?1:0));
+                Integer line = loc.isEmpty()?null:lineAt(checkedContent,offset+loc.get(loc.size()>1?1:0));
                 issues.add(new SkillFormatIssue(kind,message+"："+title,line,line==null?null:1,title,
                     kind.equals("CHANGED")?block:null,kind.equals("CHANGED")?draft.substring(loc.get(0),next).strip():null,
-                    loc.isEmpty()?block:null,loc.isEmpty() && next<draft.length()?lineAt(team.content(),offset+next):null));
+                    loc.isEmpty()?block:null,loc.isEmpty() && next<draft.length()?lineAt(checkedContent,offset+next):null));
             }
             if (!loc.isEmpty()) last=Math.max(last,loc.get(0));
             remaining = remaining.replace(block, "");
@@ -71,7 +72,7 @@ final class V1SkillLayout {
         if (aligned) return header + "\n" + draft + "\n";
         if (destinations.size()!=paragraphs.size()) throw invalid("整理结果未覆盖全部原文");
         var out = new StringBuilder(header).append('\n').append(template,0,starts.get(0));
-        for (int i=0;i<8;i++) {
+        for (int i=0;i<TITLES.size();i++) {
             out.append(blocks.get(i)).append("\n\n");
             for(int j=0;j<paragraphs.size();j++) if(destinations.get(j)==i+1) {
                 if(i<1 || i>4) throw invalid("团队规则只能补充到创作章节");
@@ -80,6 +81,9 @@ final class V1SkillLayout {
             }
         }
         return out.toString().stripTrailing()+"\n";
+    }
+    private static String withoutMapping(String text) {
+        return text.replaceFirst("(?ms)^## 7\\. 字段映射与正式保存\\s*\\n.*?(?=^## 8\\. 保存前核对|\\z)", "");
     }
     static BusinessException invalid(String message) { return new BusinessException(ErrorCode.VALIDATION_ERROR,message); }
 }

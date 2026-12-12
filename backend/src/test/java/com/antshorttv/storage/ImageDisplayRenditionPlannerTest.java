@@ -11,20 +11,20 @@ class ImageDisplayRenditionPlannerTest {
 
     @Test
     void appliesImageSlimOnceWithoutResizingSupportedFormats() {
-        assertPlan("image/png", "display.png", "image/png", "imageSlim");
+        assertPlan("image/png", "display.png", "image/png", "imageMogr2/format/png");
         assertPlan("image/jpeg", "display.jpg", "image/jpeg", "imageSlim");
         assertPlan("image/gif", "display.gif", "image/gif", "imageSlim");
     }
 
     @Test
-    void convertsUnsupportedWebpToPngBeforeImageSlim() {
+    void convertsUnsupportedWebpToPngWithoutImageSlim() {
         ImageDisplayRenditionPlan plan = planner.plan(
             "materials/11/22/images/202609/44/v1/original.webp", "image/webp"
         );
 
         assertThat(plan.objectKey()).endsWith("/derived/display.png");
         assertThat(plan.mimeType()).isEqualTo("image/png");
-        assertThat(plan.processRule()).isEqualTo("imageMogr2/format/png|imageSlim");
+        assertThat(plan.processRule()).isEqualTo("imageMogr2/format/png");
         assertThat(plan.processRule()).doesNotContain("thumbnail", "resize");
     }
 

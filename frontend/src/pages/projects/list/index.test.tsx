@@ -5,6 +5,9 @@ import ProjectList from './index';
 const mocks = vi.hoisted(() => ({
   historyPush: vi.fn(),
   canCreateProject: true,
+  deleteProject: vi.fn(),
+  messageError: vi.fn(),
+  messageSuccess: vi.fn(),
   queryProjects: vi.fn(),
   queryTenantMembers: vi.fn(),
 }));
@@ -13,6 +16,7 @@ vi.mock('@umijs/max', () => ({
   history: {
     push: mocks.historyPush,
   },
+  request: async () => ({ data: [] }),
   useAccess: () => ({ canCreateProject: mocks.canCreateProject }),
 }));
 
@@ -26,6 +30,7 @@ vi.mock('@/components/ProjectArtStylePicker', () => ({
 
 vi.mock('./service', () => ({
   createProject: vi.fn(),
+  deleteProject: mocks.deleteProject,
   queryProjects: async (...args: unknown[]) => {
     const response = await mocks.queryProjects(...args);
     return { ...response, data: Array.isArray(response.data)
@@ -37,6 +42,7 @@ vi.mock('./service', () => ({
 }));
 
 vi.mock('@ant-design/icons', () => ({
+  DeleteOutlined: () => <span data-testid="delete-icon" />,
   EditOutlined: () => <span data-testid="edit-icon" />,
   MoreOutlined: () => <span data-testid="more-icon" />,
   PlusOutlined: () => <span data-testid="plus-icon" />,
@@ -46,7 +52,7 @@ vi.mock('@ant-design/icons', () => ({
 vi.mock('antd', () => ({
   Spin: () => <span aria-hidden="true" />,
   App: {
-    useApp: () => ({ message: { success: vi.fn() } }),
+    useApp: () => ({ message: { error: mocks.messageError, success: mocks.messageSuccess } }),
   },
   Button: ({ children, icon, onClick, type, disabled }: any) => (
     <button
@@ -61,6 +67,9 @@ vi.mock('antd', () => ({
   ),
   Empty: ({ description, children }: any) => <div>{description}{children}</div>,
   Pagination: ({ current, onChange }: any) => <button type="button" aria-label="下一页" onClick={() => onChange(current + 1, 20)}>下一页</button>,
+  Popconfirm: ({ children, description, onConfirm }: any) => (
+    <>{children}<span>{description}</span><span data-testid="popconfirm-confirm" onClick={() => void onConfirm?.()} /></>
+  ),
   Select: ({ value, options, onChange, 'aria-label': label }: any) => (
     <><select multiple aria-label={label} value={value}
       onChange={(event) => onChange(Array.from(event.target.selectedOptions, option => option.value))}>
@@ -339,6 +348,38 @@ describe('ProjectList', () => {
     expect(
       screen.queryByText('SHORT_DRAMA_1790949676308'),
     ).not.toBeInTheDocument();
+    expect(
+      within(menu as HTMLElement).queryByRole('button', { name: '删除' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('deletes an archived project only after confirmation and refreshes the list', async () => {
+    const response = await mocks.queryProjects();
+    response.data[0].status = 'ARCHIVED';
+    response.data[0].capabilities.canDelete = true;
+    mocks.queryProjects.mockResolvedValue(response);
+
+    render(<ProjectList />);
+
+    await screen.findByText('测试短剧');
+    const menu = screen.getByLabelText('测试短剧更多操作').closest('details') as HTMLElement;
+    expect(
+      within(menu).getByRole('button', { name: '编辑' }),
+    ).toBeInTheDocument();
+    expect(
+      within(menu).getByRole('button', { name: '删除' }),
+    ).toBeInTheDocument();
+    expect(
+      within(menu).queryByRole('button', { name: '归档' }),
+    ).not.toBeInTheDocument();
+    const callsBeforeDelete = mocks.queryProjects.mock.calls.length;
+
+    expect(within(menu).getByText('删除后，项目将不再显示在项目列表中。')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('popconfirm-confirm'));
+
+    await waitFor(() => expect(mocks.deleteProject).toHaveBeenCalledExactlyOnceWith(1));
+    expect(mocks.messageSuccess).toHaveBeenCalledWith('项目已删除');
+    await waitFor(() => expect(mocks.queryProjects.mock.calls.length).toBeGreaterThan(callsBeforeDelete));
   });
 
   it('does not show an empty operation menu for read-only projects', async () => {

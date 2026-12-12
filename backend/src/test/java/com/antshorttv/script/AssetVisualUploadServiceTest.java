@@ -48,12 +48,13 @@ class AssetVisualUploadServiceTest {
     private void verified(byte[] bytes, String mime) {
         when(uploads.requireCompleted(4L, 1L, 2L, "token"))
             .thenReturn(new VerifiedMediaUpload("token", "verified-original", mime, bytes.length, "etag"));
-        when(storage.resource("verified-original")).thenReturn(new ByteArrayResource(bytes));
+        when(storage.originalImageResource("verified-original")).thenReturn(new ByteArrayResource(bytes));
     }
 
     @Test
     void persistsLocalImageWithoutAiExecutionAndRegistersMediaDelivery() {
         service.bind(1L, 2L, 3L, 4L, "token");
+        verify(storage, never()).resource(anyString());
         verify(uploads).requireCompleted(4L, 1L, 2L, "token");
         verify(renditions).registerOriginalAndSubmit(eq(new MediaObjectIdentity(1L, 2L, "AI_IMAGE_RESULT", 99L, "result-99")),
             any(), eq(20), eq(30), anyString());
@@ -86,7 +87,7 @@ class AssetVisualUploadServiceTest {
     void rejectsUploadsOutsideTheUsersProjectBeforeReadingStorage() {
         when(uploads.requireCompleted(4L, 1L, 2L, "token")).thenThrow(new IllegalArgumentException("scope"));
         assertThatThrownBy(() -> service.bind(1L, 2L, 3L, 4L, "token")).hasMessage("scope");
-        verify(storage, never()).resource(anyString());
+        verify(storage, never()).originalImageResource(anyString());
         verify(variants, never()).bindUploadedImage(any(), any(), any(), any(), any());
     }
 

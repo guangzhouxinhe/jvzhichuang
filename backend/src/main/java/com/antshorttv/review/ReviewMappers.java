@@ -20,20 +20,10 @@ interface ReviewProjectMapper extends BaseMapper<ReviewProjectEntity> {
              or (rp.main_project_id is null and rp.created_by = #{userId})
              or exists (
                select 1
-                 from project_member pm
-                 join project_role pr on pr.id = pm.role_id
-                   and pr.tenant_id = pm.tenant_id
-                   and pr.project_id = pm.project_id
-                   and pr.status = 'ACTIVE'
-                 join project_role_permission prp on prp.tenant_id = pm.tenant_id
-                   and prp.project_id = pm.project_id
-                   and prp.role_id = pm.role_id
-                 join permission permission on permission.id = prp.permission_id
-                where pm.tenant_id = rp.tenant_id
-                  and pm.project_id = rp.main_project_id
-                  and pm.user_id = #{userId}
-                  and pm.status = 'ACTIVE'
-                  and permission.code = 'MENU:PROJECTS'
+                 from project p
+                where p.tenant_id = rp.tenant_id
+                  and p.id = rp.main_project_id
+                  and p.deleted_at is null
              )
            )
          order by rp.updated_at desc, rp.id desc

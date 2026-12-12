@@ -1,6 +1,8 @@
 import { Button, Empty, Flex, Select, Spin, Tabs, Tag } from 'antd';
 import { useState } from 'react';
 import LazyMediaImage from '@/components/LazyMediaImage';
+import VideoFrameReferencePicker from './VideoFrameReferencePicker';
+import usePromptVoiceLabels, { type PromptVoiceBinding } from './usePromptVoiceLabels';
 import type {
   CharacterAsset, PropAsset, SceneAsset, StoryboardAssetReference,
   StoryboardPromptNode, VisualVariant,
@@ -16,8 +18,13 @@ const variantsFor = (asset: CharacterAsset | SceneAsset | PropAsset) => [...new 
   .map((variant) => [variant.id, variant])).values()];
 
 export default function StoryboardPromptReferencePicker({
-  storyboardNo, characters, scenes, props, references, thumbnails, onSelect, onLoadVariants,
+  projectId, storyboardId, storyboardNo, promptNodes = [], assetReferences,
+  characters, scenes, props, references, thumbnails, onSelect, onVoice, onLoadVariants,
 }: {
+  projectId: number;
+  storyboardId?: number;
+  promptNodes?: StoryboardPromptNode[];
+  assetReferences?: PromptVoiceBinding[];
   storyboardNo: number;
   characters: CharacterAsset[];
   scenes: SceneAsset[];
@@ -25,6 +32,7 @@ export default function StoryboardPromptReferencePicker({
   references: Record<'IMAGE' | 'VIDEO' | 'AUDIO', Reference[]>;
   thumbnails?: ReadonlyMap<string, string>;
   onSelect: (reference: Reference) => void;
+  onVoice?: (character: { id: number; name: string }) => void;
   onLoadVariants: (
     assetType: AssetType, assetId: number, selectedVariantId?: number | null,
     current?: number, pageSize?: number,
@@ -32,6 +40,13 @@ export default function StoryboardPromptReferencePicker({
 }) {
   const [assetKey, setAssetKey] = useState<string>();
   const [loadingKey, setLoadingKey] = useState<string>();
+  const [activeTab, setActiveTab] = useState('IMAGE');
+  const [voiceCharacterId, setVoiceCharacterId] = useState<number>();
+  const voiceCharacter = characters.find(character => character.id === voiceCharacterId);
+  const voiceLabels = usePromptVoiceLabels(projectId, storyboardId, activeTab === 'VOICE' && voiceCharacter ? [{
+    type: 'voice', speakerId: voiceCharacter.id, speakerName: voiceCharacter.name, voiceMode: 'INHERIT',
+  }, ...promptNodes.filter(node => (node.type === 'voice' || node.type === 'dialogue')
+    && node.speakerId === voiceCharacter.id)] : [], assetReferences);
   const assets = [
     ...characters.map((asset) => ({ asset, type: 'CHARACTER' as const, label: '角色' })),
     ...scenes.map((asset) => ({ asset, type: 'SCENE' as const, label: '场景' })),
@@ -102,7 +117,9 @@ export default function StoryboardPromptReferencePicker({
     <div style={{ width: 320, maxWidth: 'calc(100vw - 48px)' }}>
       <Tabs
         size="small"
-        items={(['IMAGE', 'VIDEO', 'AUDIO'] as const).map((mediaType) => ({
+        activeKey={activeTab}
+        onChange={setActiveTab}
+        items={[...(['IMAGE', 'VIDEO', 'AUDIO'] as const).map((mediaType) => ({
           key: mediaType,
           label: { IMAGE: '图片', VIDEO: '视频', AUDIO: '音频' }[mediaType],
           children: mediaType === 'IMAGE' ? (
@@ -132,7 +149,17 @@ export default function StoryboardPromptReferencePicker({
               ) : null}
             </Flex>
           ) : choices(references[mediaType].map((reference) => ({ reference }))),
-        }))}
+        })), { key: 'VIDEO_FRAME', label: '视频帧', children: activeTab === 'VIDEO_FRAME'
+          ? <VideoFrameReferencePicker key={projectId} projectId={projectId} onSelect={onSelect} /> : null },
+        ...(onVoice ? [{ key: 'VOICE', label: '角色音色', children: <Flex vertical gap={8}>
+          <Select aria-label="音色对应角色" placeholder="选择角色" value={voiceCharacterId}
+            showSearch={{ optionFilterProp: 'label' }} onChange={setVoiceCharacterId}
+            options={characters.map(character => ({ value: character.id, label: character.name }))} />
+          {voiceCharacter ? <>
+            <span>{voiceLabels.get(voiceCharacter.id)}</span>
+            <Button onClick={() => onVoice(voiceCharacter)}>引用角色音色</Button>
+          </> : !characters.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无角色" /> : null}
+        </Flex> }] : [])]}
       />
     </div>
   );

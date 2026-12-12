@@ -1,4 +1,5 @@
 import { request } from '@umijs/max';
+import { pollingDelay } from '@/utils/polling';
 import { cachedDownload, type DownloadDelivery } from './file-cache';
 
 export type DownloadStatus =
@@ -46,6 +47,7 @@ export const sourceLabels: Record<string, string> = {
   VIDEO: '分镜视频',
   COMPOSE: '合成视频',
   EPISODE_VERSION: '成片',
+  JIANYING_DRAFT: '剪映草稿',
   VOICE: '语音',
   SUBTITLE: '字幕',
   REVIEW: '审核报告',
@@ -71,16 +73,39 @@ export async function createDownloadTask(
   name: string,
   sources: DownloadSource[],
   signal?: AbortSignal,
+  options?: { notify?: boolean },
 ) {
   const task = await read<DownloadTask>('/api/downloads', {
     method: 'POST',
     data: { name, sources },
     signal,
   });
-  if (!signal?.aborted)
+  if (!signal?.aborted && options?.notify !== false)
     window.dispatchEvent(
       new CustomEvent('download-center-created', { detail: task }),
     );
+  return task;
+}
+export async function waitForDownload(
+  tenant: number,
+  task: DownloadTask,
+  signal: AbortSignal,
+) {
+  const url = `/api/downloads/${encodeURIComponent(task.id)}`;
+  while (task.status === 'QUEUED' || task.status === 'RUNNING') {
+    await pollingDelay(2000, signal);
+    signal.throwIfAborted();
+    task = await read<DownloadTask>(url, {
+      headers: { 'X-Tenant-Id': String(tenant) },
+      cache: 'no-store',
+      signal,
+    });
+  }
+  signal.throwIfAborted();
+  const status = effectiveStatus(task);
+  if (status === 'EXPIRED') throw new Error('文件已过期，请重新生成');
+  if (status !== 'READY')
+    throw new Error(task.errorMessage || '剪映草稿打包失败，请重试。');
   return task;
 }
 export const listDownloadTasks = (
@@ -98,17 +123,23 @@ export const retryDownloadTask = (tenant: number, id: string) =>
     method: 'POST',
     headers: { 'X-Tenant-Id': String(tenant) },
   });
-export async function receiveDownload(tenant: number, task: DownloadTask) {
+export async function receiveDownload(
+  tenant: number,
+  task: DownloadTask,
+  signal?: AbortSignal,
+) {
   const delivery = await read<DownloadDelivery>(
     `/api/downloads/${task.id}/delivery`,
     {
       headers: { 'X-Tenant-Id': String(tenant) },
       cache: 'no-store',
+      signal,
     },
   );
   if (!(Date.parse(delivery.expiresAt) > Date.now()))
     throw new Error('文件已过期，请重新生成');
   const blob = await cachedDownload(delivery);
+  signal?.throwIfAborted();
   if (!(Date.parse(delivery.expiresAt) > Date.now()))
     throw new Error('文件已过期，请重新生成');
   const objectUrl = blob ? URL.createObjectURL(blob) : undefined;

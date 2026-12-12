@@ -12,6 +12,7 @@ import {
   canUseProjectFeatures,
   queryProject,
 } from '@/services/account-team/project';
+import { refreshPoints } from '@/utils/point-refresh';
 import styles from './index.module.css';
 import type {
   ProjectAiConfig,
@@ -154,6 +155,7 @@ const ProjectAiConfigPage = ({
       });
       setConfig(response.data);
       setSavedConfig(response.data);
+      if (response.data.textModelId !== savedConfig?.textModelId) refreshPoints();
       message.success('项目 AI 模型配置已保存');
     } catch {
       message.error('项目 AI 模型配置保存失败，请重试');

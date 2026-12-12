@@ -27,6 +27,8 @@ public class ScriptAnalysisExecutionCoordinator {
     private final AiExecutionResponseMapper responseMapper;
     @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.workflowagent.agent.WorkflowAgentModelLookup workflowAgentModelLookup;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ScriptAnalysisConfigSnapshotService configSnapshotService;
 
     public ScriptAnalysisExecutionCoordinator(
         ScriptAnalysisTaskMapper taskMapper,
@@ -62,8 +64,8 @@ public class ScriptAnalysisExecutionCoordinator {
     }
 
     @Transactional
-    public AiExecutionResponse submitManual(ScriptAnalysisTaskEntity task) {
-        return responseMapper.toResponse(createExecution(task));
+    public AiExecutionResponse submitManual(ScriptAnalysisTaskEntity task, Long expectedModelId) {
+        return responseMapper.toResponse(createExecution(task, expectedModelId));
     }
 
     @Transactional
@@ -79,8 +81,7 @@ public class ScriptAnalysisExecutionCoordinator {
             if (version == null || version.getContent() == null || version.getContent().isBlank()) {
                 throw new IllegalStateException("Script analysis version is unavailable.");
             }
-            Long modelId = projectAiConfigService.resolveModelId(
-                task.getTenantId(), task.getProjectId(), "TEXT");
+            Long modelId = configSnapshotService.modelIdFor(task.getId());
             workflowAgentModelLookup.requireEnabledTextModel(modelId);
             String restartKey = "script-analysis-resume-" + task.getId() + "-" + execution.id;
             var usage = Map.of(AiUsageMetric.CALL, BigDecimal.valueOf(maximumCallCount(version.getContent())));
@@ -101,6 +102,10 @@ public class ScriptAnalysisExecutionCoordinator {
 
     @Transactional
     public AiExecutionTaskEntity createExecution(ScriptAnalysisTaskEntity task) {
+        return createExecution(task, null);
+    }
+
+    private AiExecutionTaskEntity createExecution(ScriptAnalysisTaskEntity task, Long expectedModelId) {
         ScriptAnalysisTaskEntity current = taskMapper.selectById(task.getId());
         if (current.getExecutionId() != null) {
             return executionService.requireTask(current.getExecutionId());
@@ -109,7 +114,11 @@ public class ScriptAnalysisExecutionCoordinator {
         if (version == null || version.getContent() == null || version.getContent().isBlank()) {
             throw new IllegalStateException("Script analysis version is unavailable.");
         }
-        Long modelId = projectAiConfigService.resolveModelId(current.getTenantId(), current.getProjectId(), "TEXT");
+        Long modelId = configSnapshotService.modelIdForFirstSubmission(current,
+            () -> projectAiConfigService.resolveModelId(current.getTenantId(), current.getProjectId(), "TEXT"));
+        if (expectedModelId != null && !expectedModelId.equals(modelId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "项目文本模型已变更，请重新预估积分后再提交。");
+        }
         workflowAgentModelLookup.requireEnabledTextModel(modelId);
         int maximumCalls = maximumCallCount(version.getContent());
         AiExecutionTaskEntity execution = executionService.createWithReservation(

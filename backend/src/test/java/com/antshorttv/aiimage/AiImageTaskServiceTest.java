@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -151,10 +152,40 @@ class AiImageTaskServiceTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"PENDING", "RUNNING"})
+    void cancelsLingeringExecutionWithoutOverwritingImageFailureOrReleasingPoints(String status) {
+        Fixture fixture = new Fixture("FAILED");
+        fixture.task.setErrorMessage("Model not supported");
+        fixture.task.setCompletedAt(java.time.LocalDateTime.of(2026, 12, 8, 10, 41));
+        fixture.reservation.status = "SETTLEMENT_REVIEW_REQUIRED";
+        fixture.reservation.reservedPoints = new BigDecimal("126");
+        fixture.reservation.settledPoints = BigDecimal.ZERO;
+        fixture.reservation.releasedPoints = BigDecimal.ZERO;
+        fixture.executions.requireTask(99L).status = status;
+        doAnswer(invocation -> {
+            var execution = fixture.executions.requireTask(99L);
+            execution.status = "CANCELED";
+            return new AiExecutionService.AiExecutionCancellation(execution, "PENDING".equals(status));
+        }).when(fixture.executions).cancelWithDisposition(99L);
+
+        AiImageTaskResponse response = fixture.service.cancel(11L, 22L, 33L, fixture.request);
+
+        assertThat(response.status()).isEqualTo("FAILED");
+        assertThat(response.errorMessage()).isEqualTo("Model not supported");
+        assertThat(response.completedAt()).isEqualTo(java.time.LocalDateTime.of(2026, 12, 8, 10, 41));
+        assertThat(fixture.executions.requireTask(99L).status).isEqualTo("CANCELED");
+        assertThat(fixture.reservation.status).isEqualTo("SETTLEMENT_REVIEW_REQUIRED");
+        assertThat(fixture.reservation.releasedPoints).isZero();
+        verify(fixture.tasks, never()).updateById(any(AiImageTaskEntity.class));
+        org.mockito.Mockito.verifyNoInteractions(fixture.accounting, fixture.ledger, fixture.variants);
+    }
+
+    @ParameterizedTest
     @NullSource
     @ValueSource(strings = {"SUCCESS", "FAILED", "CANCELED", "UNKNOWN"})
     void rejectsCancellationForTerminalAndUnknownStatuses(String status) {
         Fixture fixture = new Fixture(status);
+        fixture.executions.requireTask(99L).status = "FAILED";
 
         assertThatThrownBy(() -> fixture.service.cancel(11L, 22L, 33L, fixture.request))
             .isInstanceOf(BusinessException.class);

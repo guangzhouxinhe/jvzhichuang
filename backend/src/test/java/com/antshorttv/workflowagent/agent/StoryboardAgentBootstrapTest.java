@@ -42,6 +42,7 @@ class StoryboardAgentBootstrapTest {
         assertThat(agent.modelId()).isEqualTo(modelId);
         assertThat(agent.skillCodes()).containsExactlyElementsOf(StoryboardAgentBootstrap.SKILLS);
         assertThat(agent.toolCodes()).containsExactlyInAnyOrderElementsOf(StoryboardAgentBootstrap.TOOLS);
+        assertThat(agent.toolCodes()).contains("search_project_video_frames");
         assertThat(agent.maxSteps()).isEqualTo(14);
         assertThat(agent.maxTokens()).isEqualTo(16384);
         assertThat(agent.systemPrompt())

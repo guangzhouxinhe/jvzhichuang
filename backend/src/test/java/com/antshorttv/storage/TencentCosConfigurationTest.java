@@ -12,6 +12,21 @@ import org.junit.jupiter.api.Test;
 class TencentCosConfigurationTest {
 
     @Test
+    void boundsPoolWaitAndEnablesRequestDeadlineForSharedClient() {
+        ObjectStorageProperties properties = new ObjectStorageProperties();
+        properties.setRegion("ap-guangzhou");
+
+        ClientConfig config = TencentCosConfiguration.clientConfig(properties);
+
+        assertThat(config.getRequestTimeOutEnable()).isTrue();
+        assertThat(config.getConnectionRequestTimeout()).isEqualTo(30_000);
+        assertThat(config.getRequestTimeout()).isEqualTo(300_000);
+        assertThat(config.getConnectionTimeout()).isEqualTo(30_000);
+        assertThat(config.getSocketTimeout()).isEqualTo(30_000);
+        assertThat(config.getMaxErrorRetry()).isEqualTo(3);
+    }
+
+    @Test
     void usesTheSameRegionCosInternalEndpoint() {
         ObjectStorageProperties properties = new ObjectStorageProperties();
         properties.setRegion("ap-guangzhou");

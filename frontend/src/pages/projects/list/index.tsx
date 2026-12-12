@@ -1,4 +1,5 @@
 import {
+  DeleteOutlined,
   MoreOutlined,
   PlusOutlined,
   TeamOutlined,
@@ -19,6 +20,7 @@ import type {
 import styles from './index.module.css';
 import ProjectEditor from './ProjectEditor';
 import {
+  deleteProject,
   queryProjects,
   queryTenantMembers,
   updateProjectStatus,
@@ -56,9 +58,42 @@ const ProjectCard = ({
   onDone: () => void;
   onEditOpen: () => void;
 }) => {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
+  const canDelete = project.status === 'ARCHIVED' && project.capabilities.canDelete;
+  const canManage = project.capabilities.canEdit || canDelete;
   const openProject = () =>
     history.push(`/projects/${project.id}/production-workbench/script`);
+
+  const confirmProjectAction = async (action: '归档' | '删除') => {
+    const deleting = action === '删除';
+    const dialog = modal.confirm({
+      centered: true,
+      focusable: { autoFocusButton: 'cancel' },
+      title: `${action}「${project.name}」？`,
+      content: deleting
+        ? '删除后，项目将从列表中移除。符合清理条件的生成图片和视频可能被后台删除，清理后无法恢复。'
+        : '归档后可在「已归档」筛选中查看，部分编辑操作将受限。',
+      okText: `确认${action}`,
+      cancelText: '取消',
+      okButtonProps: { danger: deleting },
+      onOk: async () => {
+        dialog.update({ keyboard: false, cancelButtonProps: { disabled: true } });
+        try {
+          if (deleting) {
+            await deleteProject(project.id);
+          } else {
+            await updateProjectStatus(project.id, 'ARCHIVED');
+          }
+        } catch (error) {
+          dialog.update({ keyboard: true, cancelButtonProps: { disabled: false } });
+          throw error;
+        }
+        message.success(`项目已${action}`);
+        onDone();
+      },
+    });
+    await dialog;
+  };
 
   return (
     <article className={styles.card}>
@@ -110,31 +145,46 @@ const ProjectCard = ({
           </div>
         </div>
       </button>
-      {project.capabilities.canEdit && (
+      {canManage && (
         <details className={styles.moreMenu}>
           <summary aria-label={`${project.name}更多操作`}>
             <MoreOutlined />
           </summary>
           <div className={styles.menuPanel}>
-            <ProjectEditor
-              project={project}
-              members={members}
-              onDone={onDone}
-              onOpen={onEditOpen}
-            />
-            <Button
-              type="text"
-              disabled={project.status === 'ARCHIVED'}
-              onClick={async () => {
-                const nextStatus =
-                  project.status === 'NOT_STARTED' ? 'IN_PROGRESS' : 'ARCHIVED';
-                await updateProjectStatus(project.id, nextStatus);
-                message.success('项目状态已更新');
-                onDone();
-              }}
-            >
-              {project.status === 'NOT_STARTED' ? '启动' : '归档'}
-            </Button>
+            {project.capabilities.canEdit && (
+              <ProjectEditor
+                project={project}
+                members={members}
+                onDone={onDone}
+                onOpen={onEditOpen}
+              />
+            )}
+            {project.capabilities.canEdit && project.status !== 'ARCHIVED' && (
+              <Button
+                type="text"
+                onClick={async () => {
+                  if (project.status !== 'NOT_STARTED') {
+                    await confirmProjectAction('归档');
+                    return;
+                  }
+                  await updateProjectStatus(project.id, 'IN_PROGRESS');
+                  message.success('项目状态已更新');
+                  onDone();
+                }}
+              >
+                {project.status === 'NOT_STARTED' ? '启动' : '归档'}
+              </Button>
+            )}
+            {canDelete && (
+              <Button
+                type="text"
+                danger
+                icon={<DeleteOutlined />}
+                onClick={() => void confirmProjectAction('删除')}
+              >
+                删除
+              </Button>
+            )}
           </div>
         </details>
       )}

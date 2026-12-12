@@ -44,7 +44,9 @@ import AssetLocalImageUpload from './AssetLocalImageUpload';
 import AssetNormalizationPanel from './AssetNormalizationPanel';
 import AssetVisualPromptEditor from './AssetVisualPromptEditor';
 import type { ProductionWorkbenchOutletContext } from './index';
-import AssetVariantGenerationModal from './AssetVariantGenerationModal';
+import AssetVariantGenerationModal, {
+  type AssetVariantGenerationReferences,
+} from './AssetVariantGenerationModal';
 import CharacterVoiceModal from './CharacterVoiceModal';
 import PropSimplificationControl from './PropSimplificationControl';
 import { propProductionView, type PropSimplificationStatus } from './prop-simplification-service';
@@ -755,7 +757,9 @@ const ProductionWorkbenchSettings = () => {
   const assetSearch = assetKeyword.trim().toLocaleLowerCase();
   const matchesAssetName = (name: string) => name.toLocaleLowerCase().includes(assetSearch);
   const visibleAssets = activeAssets.filter((item) =>
-    [item.name, assetDisplayName(item), ...('production' in item ? item.production?.sourceNames ?? [] : [])]
+    [item.name, assetDisplayName(item),
+      ...('aliases' in item ? item.aliases ?? [] : []),
+      ...('production' in item ? item.production?.sourceNames ?? [] : [])]
       .some(matchesAssetName) && assetMatchesGeneration(item, generationFilter));
   const visibleSceneProps = productionProps.sceneItems.filter((item) => matchesAssetName(item.sourceName));
   const generationFilters: { value: AssetGenerationFilter; label: string }[] = [
@@ -1128,15 +1132,6 @@ const ProductionWorkbenchSettings = () => {
 
   const openVariantGenerator = async (variant: VisualVariant) => {
     if (normalizationBlocked || !visualAsset || variant.generationStatus === 'GENERATING') return;
-    const primaryImage = visualAsset?.item.visual?.resolvedImageUrl;
-    if (
-      visualAsset?.type === 'CHARACTER' &&
-      !variant.primary &&
-      !primaryImage
-    ) {
-      message.error('请先生成主体主图');
-      return;
-    }
     setGenerationVariantId(variant.id);
     setGenerationPrompt(variant.prompt || '');
     setGenerationAspectRatio('ASSET');
@@ -1256,7 +1251,7 @@ const ProductionWorkbenchSettings = () => {
     }
   };
 
-  const submitVariantGeneration = async () => {
+  const submitVariantGeneration = async (references: AssetVariantGenerationReferences) => {
     if (normalizationBlocked || generationSubmitting || !visualAsset || !generationVariantId) return;
     const visual = visualAsset.item.visual;
     const variant = [...(visual?.variants || []), visual?.selectedVariant, visual?.primaryVariant].find(
@@ -1272,7 +1267,6 @@ const ProductionWorkbenchSettings = () => {
       );
       return;
     }
-    const primaryImage = visualAsset.item.visual?.resolvedImageUrl;
     const requestId = visualRequestIdRef.current;
     setGenerationSubmitting(true);
     try {
@@ -1288,10 +1282,7 @@ const ProductionWorkbenchSettings = () => {
         targetId: variant.id,
         modelId: generationModelId,
         prompt,
-        referenceImages:
-          visualAsset.type === 'CHARACTER' && !variant.primary && primaryImage
-            ? [primaryImage]
-            : undefined,
+        ...references,
         negativePrompt: generationNegativePrompt,
         aspectRatio: generationAspectRatio,
         imageCount: generationImageCount,
@@ -1715,7 +1706,7 @@ const ProductionWorkbenchSettings = () => {
             ref={searchRef}
             className={styles.assetSearch}
             aria-label="搜索资产"
-            placeholder={`搜索${elementLabels[activeType]}名称`}
+            placeholder={activeType === 'CHARACTER' ? '搜索角色名称或别名' : `搜索${elementLabels[activeType]}名称`}
             prefix={<SearchOutlined />}
             suffix={<kbd className={styles.searchHint}>/</kbd>}
             allowClear
@@ -1974,6 +1965,11 @@ const ProductionWorkbenchSettings = () => {
                             <span className={styles.detailConfirmed}>{visualAsset.item.status === 'CONFIRMED' ? '已确认' : '待确认'}</span>
                           </span>
                         </Typography.Title>
+                        {visualAsset.type === 'CHARACTER' && (
+                          <div className={styles.visualAliases}>
+                            别名：{('aliases' in visualAsset.item && visualAsset.item.aliases?.join('、')) || '无'}
+                          </div>
+                        )}
                       </div>
                       <Button
                         type="text"
@@ -2277,8 +2273,7 @@ const ProductionWorkbenchSettings = () => {
                     disabled={normalizationBlocked}
                     onImageSelected={() => mutateVariant(async () => undefined, '已选用配图')}
                     assetType={visualAsset.type}
-                    primaryImageUrl={visualAsset.item.visual?.primaryVariant?.currentImageThumbnailUrl}
-                    referenceImageUrl={visualAsset.item.visual?.resolvedImageUrl}
+                    primaryVariant={primaryVariant}
                     imageModels={imageModels}
                     values={{
                       prompt: generationPrompt,

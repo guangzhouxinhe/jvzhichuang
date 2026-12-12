@@ -47,6 +47,8 @@ public class EpisodePromptContextService {
     ) {
         EpisodeSource episode = episode(
             operation.tenantId, operation.projectId, operation.scriptId, episodeId);
+        // First-episode planning is preloaded from the filtered source, not the saved raw prefix.
+        if (episode.episodeNo() == 1) return null;
         var existing = repository.findLatest(
             operation.tenantId, operation.projectId, operation.scriptId, episodeId,
             modelId, episode.fingerprint());
@@ -62,7 +64,7 @@ public class EpisodePromptContextService {
 
     private EpisodeSource episode(Long tenantId, Long projectId, Long scriptId, Long episodeId) {
         List<Map<String, Object>> rows = jdbc.queryForList("""
-            select content, content_fingerprint
+            select content, content_fingerprint, episode_no
               from script_episode
              where tenant_id = ? and project_id = ? and script_id = ? and id = ?
                and status = 'ACTIVE' and retired_at is null
@@ -73,7 +75,7 @@ public class EpisodePromptContextService {
         String source = String.valueOf(rows.get(0).getOrDefault("content", ""));
         String fingerprint = String.valueOf(rows.get(0).getOrDefault(
             "content_fingerprint", EpisodePromptContextFactory.hash(source)));
-        return new EpisodeSource(source, fingerprint);
+        return new EpisodeSource(source, fingerprint, ((Number) rows.get(0).getOrDefault("episode_no", 0)).intValue());
     }
 
     private Prepared create(
@@ -112,5 +114,5 @@ public class EpisodePromptContextService {
 
     public record Prepared(Long snapshotId, String commonPrefix, String cacheKey, String contextHash) {}
 
-    private record EpisodeSource(String content, String fingerprint) {}
+    private record EpisodeSource(String content, String fingerprint, int episodeNo) {}
 }

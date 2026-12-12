@@ -50,7 +50,7 @@ class ProjectReadPerformanceIntegrationTest {
         TenantContext tenant = new TenantContext(1L, TENANT, 1L, "OWNER");
         when(tenants.requireActiveMember(TENANT)).thenReturn(tenant);
         when(permissions.permissionCodes(tenant)).thenReturn(Set.of("MENU:PROJECTS"));
-        when(permissions.canAccessAllProjects(tenant)).thenReturn(true);
+        when(permissions.canAccessTeamProjects(tenant)).thenReturn(true);
         queries.sql.get().clear();
     }
 

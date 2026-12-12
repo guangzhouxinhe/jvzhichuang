@@ -79,6 +79,9 @@ public class ArkAssetClient {
     public String createAsset(String group,String name,String url) throws Exception {
         return id(call("CreateAsset",Map.of("Name",limit(name,64),"GroupId",group,"AssetType","Image","URL",url)));
     }
+    String createTailVideo(String group,String name,String url) throws Exception {
+        return id(call("CreateAsset",Map.of("Name",limit(name,64),"GroupId",group,"AssetType","Video","URL",url)));
+    }
     public Asset getAsset(String id) throws Exception { return asset(call("GetAsset",Map.of("Id",id))); }
     static Asset asset(JsonNode value) {
         String status=value.path("Status").asText();

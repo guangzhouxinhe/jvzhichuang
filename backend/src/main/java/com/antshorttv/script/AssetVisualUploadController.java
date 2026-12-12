@@ -3,6 +3,7 @@ package com.antshorttv.script;
 import com.antshorttv.common.ApiResponse;
 import com.antshorttv.common.TenantRequestSupport;
 import com.antshorttv.rbac.ProjectPermissionGuard;
+import com.antshorttv.rbac.RequireProjectPermission;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -30,4 +31,15 @@ public class AssetVisualUploadController {
     }
 
     public record UploadRequest(@NotBlank String sessionToken) {}
+
+    @PostMapping("/reference")
+    @RequireProjectPermission({"AI_IMAGE_TASK:CREATE", "AI_SERVICE:USE", "MEDIA:UPLOAD"})
+    public ApiResponse<AssetVisualUploadService.UploadedReference> uploadReference(
+        @PathVariable Long projectId, @PathVariable Long variantId,
+        @Valid @RequestBody UploadRequest body, HttpServletRequest request
+    ) {
+        Long tenantId = TenantRequestSupport.tenantId(request);
+        var context = permissions.require(tenantId, projectId, "MEDIA:UPLOAD");
+        return ApiResponse.success(uploads.reference(tenantId, projectId, variantId, context.userId(), body.sessionToken()));
+    }
 }

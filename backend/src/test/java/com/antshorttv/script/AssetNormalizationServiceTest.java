@@ -82,6 +82,35 @@ class AssetNormalizationServiceTest {
             .satisfies(error -> assertThat(handler.retryPolicy(error)).isEqualTo(AiExecutionRetryPolicy.none()));
         assertThat(jdbc.queryForObject("select merge_target_id from character_asset where id=757",Long.class)).isNull();
     }
+    @Test void normalizationExplainsHistoricalOnlyBindingsWithoutRemovingTheirEvidence() throws Exception {
+        jdbc.update("update asset_visual_variant_episode set binding_status='RETIRED',retired_at=now() where asset_id=1511");
+        when(runner.runFormal(any())).thenAnswer(call -> {
+            com.antshorttv.workflowagent.run.WorkflowAgentRunInput input=call.getArgument(0);
+            assertThat(input.input()).contains(
+                "splits.bindingIds 只能从 bindings 中选择",
+                "historicalBindings 仅供身份判断和合并证据参考，不能用于拆分",
+                "没有当前 bindings 的资产不得拆分");
+            JsonNode payload=json.readTree(input.input().substring(input.input().lastIndexOf("\n{")+1));
+            assertThat(payload.path("historicalBindings").findValues("id"))
+                .contains(json.getNodeFactory().numberNode(3),json.getNodeFactory().numberNode(4));
+            ObjectNode request=(ObjectNode)decision();
+            request.putArray("splits");
+            return new com.antshorttv.workflowagent.run.WorkflowAgentRunResult(1L,service.publish(tools,request).toString());
+        });
+        service.normalize(9803,9804,execution);
+        assertThat(jdbc.queryForObject("select binding_status from asset_visual_variant_episode where id=4",String.class))
+            .isEqualTo("RETIRED");
+    }
+    @Test void historicalBindingsSupportMergesButCannotBeSplit() throws Exception {
+        jdbc.update("update asset_visual_variant_episode set binding_status='RETIRED',retired_at=now()");
+        service.prepare(9803,9804,execution);
+        assertThatThrownBy(()->service.publish(tools,decision()))
+            .hasMessageContaining("拆分绑定不属于源资产");
+        assertThat(jdbc.queryForObject("select merge_target_id from character_asset where id=757",Long.class)).isNull();
+        ObjectNode request=(ObjectNode)decision();
+        request.putArray("splits");
+        assertThat(service.publish(tools,request).path("mergedAssets").asInt()).isEqualTo(1);
+    }
     @Test void providesFrozenSourceSegmentsForTheSingleNormalizationModelCall() throws Exception {
         when(runner.runFormal(any())).thenAnswer(call -> {
             com.antshorttv.workflowagent.run.WorkflowAgentRunInput input=call.getArgument(0);
@@ -149,6 +178,42 @@ class AssetNormalizationServiceTest {
         assertThat(jdbc.queryForObject("select merge_target_id from character_asset where id=757",Long.class)).isNull();
         assertThatThrownBy(()->service.normalize(9803,9804,execution)).hasMessageContaining("输入已变化");
         verifyNoInteractions(runner);
+    }
+    @Test void normalizationDeduplicatesDefaultPromptsAndTransfersBindingsWithoutDeletingImages() throws Exception {
+        jdbc.update("update asset_visual_variant set prompt='same bag' where id=1511");
+        jdbc.update("insert into asset_visual_variant (id,tenant_id,project_id,asset_type,asset_id,name,prompt,source_type,generation_status,current_image_url,is_primary,created_by,created_at,updated_at) values (1512,9801,9802,'PROP',1511,'默认形态','same bag','AI','COMPLETED','second-image',false,1,now(),now())");
+        jdbc.update("insert into asset_visual_variant_episode (id,tenant_id,project_id,script_id,episode_id,asset_type,asset_id,variant_id,is_preferred,binding_status,created_by,created_at,updated_at) values (6,9801,9802,9803,9801,'PROP',1511,1512,false,'ACTIVE',1,now(),now()),(7,9801,9802,9803,9807,'PROP',1511,1512,true,'ACTIVE',1,now(),now())");
+        jdbc.update("update storyboard_asset_reference set variant_id=1512 where storyboard_id=9850");
+        jdbc.update("update storyboard set prompt_document_json=? where id=9850", "{\"nodes\":[{\"type\":\"mention\",\"mediaType\":\"IMAGE\",\"sourceType\":\"ASSET_VISUAL_VARIANT\",\"sourceId\":1512,\"assetId\":1511,\"assetType\":\"PROP\"}]}");
+        service.prepare(9803,9804,execution);
+        ObjectNode request=(ObjectNode)decision(); request.putArray("splits");
+        service.publish(tools,request);
+        assertThat(jdbc.queryForObject("select count(*) from asset_visual_variant where asset_type='PROP' and asset_id=1511 and deleted_at is null",Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select current_image_url from asset_visual_variant where id=1512",String.class)).isEqualTo("second-image");
+        assertThat(jdbc.queryForObject("select binding_status from asset_visual_variant_episode where id=6",String.class)).isEqualTo("RETIRED");
+        assertThat(jdbc.queryForObject("select variant_id from asset_visual_variant_episode where id=7",Long.class)).isEqualTo(1511);
+        assertThat(jdbc.queryForObject("select variant_id from storyboard_asset_reference where storyboard_id=9850",Long.class)).isEqualTo(1511);
+        assertThat(json.readTree(jdbc.queryForObject("select prompt_document_json from storyboard where id=9850",String.class)).path("nodes").get(0).path("sourceId").asLong()).isEqualTo(1511);
+    }
+
+    @Test void normalizationKeepsDifferentPromptsAndNonDefaultStates() throws Exception {
+        jdbc.update("update asset_visual_variant set prompt='same bag' where id=1511");
+        for(long id:new long[]{1512,1513}) jdbc.update("insert into asset_visual_variant (id,tenant_id,project_id,asset_type,asset_id,name,prompt,source_type,generation_status,is_primary,created_by,created_at,updated_at) values (?,9801,9802,'PROP',1511,?,?,'AI','NOT_STARTED',false,1,now(),now())",id,id==1512?"破损挎包":"默认形态",id==1512?"same bag":"different bag");
+        service.prepare(9803,9804,execution);
+        ObjectNode request=(ObjectNode)decision(); request.putArray("splits");
+        service.publish(tools,request);
+        assertThat(jdbc.queryForObject("select count(*) from asset_visual_variant where asset_type='PROP' and asset_id=1511 and deleted_at is null",Integer.class)).isEqualTo(3);
+    }
+    @Test void defaultDeduplicationKeepsGeneratedImageOverEmptyPrimaryAndDoesNotCrossOwners() throws Exception {
+        jdbc.update("update asset_visual_variant set prompt='phone',current_image_url=null,generation_status='NOT_STARTED' where id=1511");
+        jdbc.update("insert into asset_visual_variant (id,tenant_id,project_id,asset_type,asset_id,name,prompt,source_type,generation_status,current_image_url,is_primary,created_by,created_at,updated_at) values (1512,9801,9802,'PROP',1511,'默认形态','phone','AI','COMPLETED','phone-image',false,1,now(),now())");
+        jdbc.update("update asset_visual_variant set prompt='phone' where id=747");
+        service.prepare(9803,9804,execution);
+        ObjectNode request=(ObjectNode)decision(); request.putArray("splits");
+        service.publish(tools,request);
+        assertThat(jdbc.queryForObject("select is_primary from asset_visual_variant where id=1512",Boolean.class)).isTrue();
+        assertThat(jdbc.queryForObject("select main_image_url from prop_asset where id=1511",String.class)).isEqualTo("phone-image");
+        assertThat(jdbc.queryForObject("select deleted_at from asset_visual_variant where id=747",String.class)).isNull();
     }
     @Test void lostClaimCannotPublish() throws Exception {
         service.prepare(9803,9804,execution);

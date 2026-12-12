@@ -39,8 +39,8 @@ public class WorkflowSkillService {
         String base = tenantSkills.base(tenant, key, false);
         var team = tenantSkills.find(tenant, key).orElseThrow();
         if (!team.referencingAgentCodes().contains(agent)) throw new BusinessException(ErrorCode.VALIDATION_ERROR, "方案与 Agent 不匹配。");
-        // Keep the template code in snapshots: storyboard timing and asset output contracts depend on it.
-        return new WorkflowSkillView(base, team.name(), team.description(), team.content(), team.revision(), team.referencingAgentCodes(), "TENANT", tenant, team.tenantName(), true);
+        // Keep the team instance code in snapshots; templateCode carries the system contract.
+        return new WorkflowSkillView(team.code(), team.name(), team.description(), team.content(), team.revision(), team.referencingAgentCodes(), "TENANT", tenant, team.tenantName(), true, base);
     }
 
     public List<WorkflowSkillView> list(String query) {
@@ -71,6 +71,9 @@ public class WorkflowSkillService {
     }
 
     public void delete(String code) {
+        if (code.equals("short-drama-storyboard-save-contract") || code.equals("short-drama-asset-save-contract")) {
+            throw new BusinessException(ErrorCode.WORKFLOW_SKILL_IN_USE, "平台自动追加的保存协议不能删除。");
+        }
         if (TenantStoryboardSkillPolicy.EDITABLE_CODES.contains(code)) {
             throw new BusinessException(ErrorCode.WORKFLOW_SKILL_IN_USE, "项目创建可选的内置分镜 Skill 不能删除。");
         }
@@ -87,6 +90,8 @@ public class WorkflowSkillService {
 
     private WorkflowSkillView view(SkillDocument document) {
         return new WorkflowSkillView(document.code(), document.name(), document.description(),
-            document.content(), document.revision(), List.copyOf(references.findAgentCodes(document.code())));
+            document.content(), document.revision(), List.copyOf(references.findAgentCodes(document.code())),
+            "SYSTEM", null, null, TenantStoryboardSkillPolicy.EDITABLE_CODES.contains(document.code()), document.code(),
+            new SkillDocumentParser().updatedAt(document.content()));
     }
 }

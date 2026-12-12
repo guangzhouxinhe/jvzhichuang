@@ -85,7 +85,7 @@ class CloudInfiniteProcessingServiceTest {
         assertThat(request.getValue().getOperation().getOutput().getObject())
             .isEqualTo("materials/11/22/images/202609/42/v1/derived/display.png");
         assertThat(request.getValue().getOperation().getPicProcess().getProcessRule())
-            .isEqualTo("imageSlim");
+            .isEqualTo("imageMogr2/format/png");
         assertThat(request.getValue().getCallBack()).startsWith(
             "https://app.example/api/media-processing/callbacks/tencent-ci/"
         );
@@ -355,7 +355,7 @@ class CloudInfiniteProcessingServiceTest {
     }
 
     @Test
-    void convertsUnsupportedImageToPngBeforeImageSlim() {
+    void convertsUnsupportedImageToPngWithoutImageSlim() {
         service.submitImageDisplay(command("image/webp"));
 
         ArgumentCaptor<MediaJobsRequest> request = ArgumentCaptor.forClass(MediaJobsRequest.class);
@@ -363,7 +363,7 @@ class CloudInfiniteProcessingServiceTest {
         assertThat(request.getValue().getOperation().getOutput().getObject())
             .isEqualTo("materials/11/22/images/202609/42/v1/derived/display.png");
         assertThat(request.getValue().getOperation().getPicProcess().getProcessRule())
-            .isEqualTo("imageMogr2/format/png|imageSlim");
+            .isEqualTo("imageMogr2/format/png");
     }
 
     @Test

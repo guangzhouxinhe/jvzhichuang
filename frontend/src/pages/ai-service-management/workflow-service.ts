@@ -29,6 +29,10 @@ export type WorkflowAgentPayload = Omit<
 >;
 
 export type WorkflowSkill = {
+  draftId?: string;
+  draftRevision?: string;
+  baseRevision?: string;
+  updatedAt?: string;
   templateCode?: string;
   code: string;
   name: string;

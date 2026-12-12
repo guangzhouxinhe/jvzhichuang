@@ -38,6 +38,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class ScriptAiOperationExecutionHandler extends AiExecutionHandler {
+    @org.springframework.beans.factory.annotation.Autowired private StoryboardPromptOptimizeService promptOptimization;
     @org.springframework.beans.factory.annotation.Autowired private CharacterPromptSimilarityService characterSimilarity;
     @org.springframework.beans.factory.annotation.Autowired private PropSimplificationService propSimplification;
     @org.springframework.beans.factory.annotation.Autowired
@@ -108,6 +109,7 @@ public class ScriptAiOperationExecutionHandler extends AiExecutionHandler {
 
     @Override
     public AiExecutionRetryPolicy retryPolicy(Throwable failure) {
+        if (failure instanceof StoryboardPromptOptimizeService.InvalidResult) return AiExecutionRetryPolicy.none();
         if(failure instanceof com.antshorttv.common.BusinessException business
             && business.getErrorCode()==com.antshorttv.common.ErrorCode.ANALYSIS_EPISODE_SNAPSHOT_CHANGED)
             return AiExecutionRetryPolicy.none();
@@ -142,7 +144,10 @@ public class ScriptAiOperationExecutionHandler extends AiExecutionHandler {
             Long callLogId = exception instanceof AiGatewayException gateway ? gateway.getAiCallLogId() : null;
             List<WorkflowAgentModelCall> attemptAgentCalls = workflowAgentRuns.modelCallsForExecutionAttempt(
                 context.task().id, context.claim().attemptId(), context.task().tenantId);
-            List<WorkflowAgentModelCall> executionAgentCalls = allCalls(context, List.of(), attemptAgentCalls);
+            var optimizationFailure = exception instanceof StoryboardPromptOptimizeService.InvalidResult invalid ? invalid : null;
+            if (optimizationFailure != null && optimizationFailure.invocation != null) markAttempt(context, optimizationFailure.invocation);
+            List<WorkflowAgentModelCall> executionAgentCalls = allCalls(context,
+                optimizationFailure != null && optimizationFailure.invocation != null ? List.of(optimizationFailure.invocation) : List.of(), attemptAgentCalls);
             WorkflowAgentModelCall lastAttemptAgentCall = attemptAgentCalls.isEmpty()
                 ? null : attemptAgentCalls.get(attemptAgentCalls.size() - 1);
             WorkflowAgentModelCall settlementAgentCall = lastAttemptAgentCall != null
@@ -161,7 +166,7 @@ public class ScriptAiOperationExecutionHandler extends AiExecutionHandler {
             markExecutionDiagnostics(context, executionCallCount);
             settleTerminalFailure(context, settlementAgentCall, callLogId,
                 executionCallCount, retryPolicy(exception).maxAttempts(), executionAgentCalls,
-                exception instanceof CharacterSimilarityTimeoutException);
+                exception instanceof CharacterSimilarityTimeoutException || (optimizationFailure != null && optimizationFailure.transportUnknown));
             return null;
             });
             throw exception;
@@ -186,7 +191,7 @@ public class ScriptAiOperationExecutionHandler extends AiExecutionHandler {
 
     private <T> T withCurrentAttempt(ScriptAiOperationEntity operation, AiExecutionContext context,
                                     java.util.function.Supplier<T> work) {
-        if(transactions==null || !Set.of("SCOPED_ASSET_REEXTRACTION","ASSET_NORMALIZATION","PROP_SIMPLIFICATION").contains(operation.operationType)) return work.get();
+        if(transactions==null || !Set.of("SCOPED_ASSET_REEXTRACTION","ASSET_NORMALIZATION","PROP_SIMPLIFICATION",StoryboardPromptOptimizeService.OPERATION).contains(operation.operationType)) return work.get();
         return new org.springframework.transaction.support.TransactionTemplate(transactions).execute(status -> {
             AiExecutionTaskEntity current=executionService.requireTaskForUpdate(context.task().id);
             if(!"RUNNING".equals(current.status)
@@ -228,6 +233,9 @@ public class ScriptAiOperationExecutionHandler extends AiExecutionHandler {
         AiExecutionContext context
     ) {
         try {
+            if (StoryboardPromptOptimizeService.OPERATION.equals(operation.operationType)) {
+                return promptOptimization.execute(operation, context);
+            }
             if (operation.resultId != null) {
                 return new ScriptAiOperationExecutionResult(operation.resultType, operation.resultId, List.of());
             }

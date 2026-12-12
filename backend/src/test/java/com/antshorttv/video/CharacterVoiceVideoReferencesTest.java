@@ -41,7 +41,7 @@ class CharacterVoiceVideoReferencesTest {
     }
 
     @Test
-    void preservesExplicitAudioNumberingWhenSubsetPriorityPlacesCharacterVoicesFirst() throws Exception {
+    void preservesExplicitAudioNumberingAcrossSubsetSelectionAndVoiceAugmentation() throws Exception {
         when(voices.choicesForVideo(1L, 2L, 20L)).thenReturn(List.of(choice(10, 100, 50)));
         media(50);
         var explicit = new VideoTaskReferenceResolver.ResolvedReference(new StoryboardPromptCompiler.Reference(
@@ -51,7 +51,7 @@ class CharacterVoiceVideoReferencesTest {
         var selection = new VideoReferenceSubsetSelector().select(result.references(), new ObjectMapper().readTree("""
             {"audio":{"maxCount":3,"maxTotalDurationSeconds":15}}
             """));
-        assertThat(selection.kept().get(0).reference().sourceType()).isEqualTo("PROJECT_AUDIO_ASSET");
+        assertThat(selection.kept().get(0).reference().sourceType()).isEqualTo("AUDIO_MATERIAL");
         var ordered = result.selectedReferences(selection.kept());
         assertThat(ordered).extracting(ref -> ref.reference().compiledLabel()).containsExactly("音频1", "音频2");
         assertThat(ordered.get(0).providerUrl()).endsWith("background.wav");
@@ -59,14 +59,31 @@ class CharacterVoiceVideoReferencesTest {
     }
 
     @Test
+    void reusesExistingAudioAttachmentForTheSameStoredVoice() {
+        when(voices.choicesForVideo(1L, 2L, 20L)).thenReturn(List.of(choice(10, 100, 50)));
+        media(50);
+        var existing = new VideoTaskReferenceResolver.ResolvedReference(new StoryboardPromptCompiler.Reference(
+            "AUDIO", 1, "音频1", "reference_audio", "PROJECT_AUDIO_ASSET", 50L, null, null, null, "已选声音", 0),
+            "已选声音", "materials/1/3/50.wav", "https://provider.example/audio.wav", "wav", 1000L,
+            null, null, new BigDecimal("3"), null);
+        var result = service.append(1L, 2L, 20L, List.of(existing));
+        assertThat(result.references()).containsExactly(existing);
+        assertThat(result.assignments()).singleElement().satisfies(assignment -> assertThat(assignment.audioLabel()).isEqualTo("音频1"));
+        assertThat(result.prompt("对白", result.references())).contains("使用音频1作为音色参考");
+    }
+
+    @Test
     void rejectsSilentVoiceOmissionAndDoesNotAccessUnconfiguredAudio() throws Exception {
         when(voices.choicesForVideo(1L, 2L, 20L)).thenReturn(List.of(choice(10, 100, 50), choice(11, 101, 51)));
         media(50); media(51);
         var result = service.append(1L, 2L, 20L, List.of());
-        var selection = new VideoReferenceSubsetSelector().select(result.references(), new ObjectMapper().readTree("""
+        var constraints = new ObjectMapper().readTree("""
             {"audio":{"maxCount":1,"maxTotalDurationSeconds":15}}
-            """));
-        assertThatThrownBy(() -> result.selectedReferences(selection.kept())).isInstanceOf(BusinessException.class).hasMessageContaining("音频数量或总时长限制");
+            """);
+        assertThatThrownBy(() -> new VideoReferenceSubsetSelector().select(result.references(), constraints))
+            .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> result.selectedReferences(List.of(result.references().get(0))))
+            .isInstanceOf(BusinessException.class).hasMessageContaining("音频数量或总时长限制");
         when(voices.choicesForVideo(1L, 2L, 20L)).thenReturn(List.of());
         clearInvocations(audio, urls);
         assertThat(service.append(1L, 2L, 20L, List.of()).assignments()).isEmpty();

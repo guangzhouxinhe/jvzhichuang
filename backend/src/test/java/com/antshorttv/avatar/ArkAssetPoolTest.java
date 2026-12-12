@@ -47,6 +47,22 @@ class ArkAssetPoolTest {
         verify(client,never()).deleteAsset(anyString(),anyString());
         verify(client,atLeastOnce()).listAssets("second-project");
     }
+    @Test void lastTaskReleasesOnlyTheTemporaryVideoEvenBelowCapacity() throws Exception {
+        String tail="tail-video:1:1:123";
+        managed(tail);managed("image-keep");assets.add(asset(tail));assets.add(asset("image-keep"));
+        var snapshot=json.readTree("{\"references\":[{\"reference\":{\"bindingRole\":\"CONTINUATION\"},\"providerAssetId\":\""+tail+"\"}]}");
+        for(long id:new long[]{98765,98766}) {
+            jdbc.update("insert into ai_video_task(id,tenant_id,project_id,storyboard_id,provider_code,model,prompt,duration_seconds,aspect_ratio,status,created_by,created_at,updated_at) values(?,1,1,1,'VOLCENGINE_ARK','seedance','test',5,'9:16','GENERATING',1,now(),now())",id);
+            pool.pinVideo(id,snapshot);
+        }
+        jdbc.update("update ai_video_task set status='SUCCEEDED' where id=98765");
+        pool.maintain();verify(client,never()).deleteAsset(anyString(),anyString());
+        jdbc.update("update ai_video_task set status='FAILED',external_status='QUERY_UNKNOWN' where id=98766");
+        pool.maintain();verify(client,never()).deleteAsset(anyString(),anyString());
+        jdbc.update("update ai_video_task set external_status='FAILED' where id=98766");
+        pool.maintain();pool.maintain();
+        verify(client).deleteAsset("default",tail);verify(client,never()).deleteAsset("default","image-keep");
+    }
     @Test void reclaimsOnlyOwnedAssetsAtHighWaterAndInvalidatesMatchingBindings() throws Exception {
         when(client.listAssets("second-project")).thenReturn(List.of());
         for(int i=0;i<45;i++)assets.add(asset("asset-"+i));

@@ -35,19 +35,29 @@ public class DownloadCenterService {
         this.jdbc=jdbc;this.tenants=tenants;this.sources=sources;this.archives=archives;this.storage=storage;this.json=json;this.clock=clock;
     }
     public DownloadTask create(Long tenant,DownloadTask.Request request) {
-        var context=tenants.requireActiveMember(tenant);
+        tenants.requireActiveMember(tenant);
         if(request==null||request.name()==null||request.name().isBlank()||request.name().length()>160)throw invalid("请填写不超过 160 字的任务名称。");
-        var normalized=sources.normalize(tenant,request.sources());var files=sources.resolve(tenant,normalized);
-        String id=UUID.randomUUID().toString();String name=request.name().strip();
-        var saved=new DownloadTask.Request(name,normalized);
-        boolean single=files.size()==1;
-        String bundle=sources.bundleName(tenant,normalized,name);
+        var requested=request.sources();
+        var draft=requested!=null && requested.size()==1 && requested.get(0)!=null
+            && JianyingDraft.KIND.equals(requested.get(0).kind()) ? sources.jianying(tenant,requested.get(0)) : null;
+        var normalized=draft==null?sources.normalize(tenant,requested):requested;
+        return enqueue(tenant,new SavedRequest(request.name().strip(),normalized,draft));
+    }
+    private DownloadTask enqueue(Long tenant,SavedRequest saved) {
+        var context=tenants.requireActiveMember(tenant);
+        var files=resolve(tenant,saved);
+        String id=UUID.randomUUID().toString();String name=saved.name();
+        boolean single=saved.draft()==null && files.size()==1;
+        String bundle=saved.draft()==null?sources.bundleName(tenant,saved.sources(),name):name;
         if(bundle==null || bundle.isBlank())bundle=name;
         String stamp=java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss").withZone(ZoneId.of("Asia/Shanghai")).format(clock.instant());
-        String fileName=DownloadArchiveService.uniqueName(single?files.get(0).name():DownloadFileNames.stem(bundle)+"_"+stamp+"_"+id.substring(0,8)+".zip",new HashSet<>());
+        String fileName=saved.draft()!=null?saved.draft().fileName():DownloadArchiveService.uniqueName(single?files.get(0).name():DownloadFileNames.stem(bundle)+"_"+stamp+"_"+id.substring(0,8)+".zip",new HashSet<>());
         jdbc.update("insert into download_task(id,tenant_id,user_id,name,source_type,request_json,status,file_count,created_at,output_format,file_name,content_type) values(?,?,?,?,?,?,'QUEUED',?,?,?,?,?)",
-            id,tenant,context.userId(),name,normalized.get(0).kind(),encode(saved),files.size(),now(),single?"FILE":"ZIP",fileName,single?files.get(0).contentType():"application/zip");
+            id,tenant,context.userId(),name,saved.sources().get(0).kind(),encode(saved),files.size(),now(),single?"FILE":"ZIP",fileName,single?files.get(0).contentType():"application/zip");
         return detail(tenant,id);
+    }
+    private List<DownloadSourceResolver.File> resolve(Long tenant,SavedRequest request) {
+        return request.draft()==null?sources.resolve(tenant,request.sources()):sources.jianyingFiles(tenant,request.draft());
     }
     public DownloadTask.Page list(Long tenant,String status,String keyword,int page,int pageSize) {
         var context=tenants.requireActiveMember(tenant);
@@ -65,7 +75,7 @@ public class DownloadCenterService {
     public DownloadTask retry(Long tenant,String id) {
         var row=owned(tenant,id);
         if(!Set.of("FAILED","EXPIRED").contains(row.task().status()))throw invalid("仅失败或过期任务可以重新生成。");
-        return create(tenant,row.request());
+        return row.request().draft()==null?create(tenant,new DownloadTask.Request(row.request().name(),row.request().sources())):enqueue(tenant,row.request());
     }
     public record Delivery(String fileName,String contentType,String outputFormat,long fileSize,Instant expiresAt,
         String url,String cacheKey,String eTag,String sourceUrl) {}
@@ -105,7 +115,7 @@ public class DownloadCenterService {
     private Row authorizedDownload(Long tenant,String id) {
         var row=owned(tenant,id);
         if(!row.task().status().equals("READY"))throw invalid("文件尚未准备完成或已过期，请重新生成。");
-        sources.resolve(tenant,row.request().sources());
+        resolve(tenant,row.request());
         // Re-check after authorization; expiry must not depend on the cleanup scheduler.
         if(!row.task().expiresAt().isAfter(clock.instant()))throw invalid("文件已过期，请重新生成。");
         return row;
@@ -128,8 +138,9 @@ public class DownloadCenterService {
         SecurityContextHolder.setContext(context);
         try {
             tenants.requireActiveMember(row.tenant());heartbeat(id);
-            var files=sources.resolve(row.tenant(),row.request().sources());
-            long size=archives.generate(key(row),files,()->heartbeat(id));
+            var files=resolve(row.tenant(),row.request());
+            long size=row.request().draft()==null?archives.generate(key(row),files,()->heartbeat(id))
+                :archives.generateJianying(key(row),row.request().draft().root(),files,json,()->heartbeat(id));
             Instant completed=clock.instant();
             int saved=jdbc.update("update download_task set status='READY',file_size=?,completed_at=?,expires_at=?,lease_until=null where id=? and status='RUNNING' and lease_until>?",
                 size,timestamp(completed),timestamp(completed.plus(Duration.ofHours(24))),id,timestamp(completed));
@@ -165,7 +176,7 @@ public class DownloadCenterService {
     }
     private Row load(String id){return jdbc.queryForObject("select * from download_task where id=?",(rs,index)->row(rs),id);}
     private Row row(ResultSet row)throws SQLException {
-        try{return new Row(row.getLong("tenant_id"),row.getLong("user_id"),present(row),json.readValue(row.getString("request_json"),DownloadTask.Request.class));}
+        try{return new Row(row.getLong("tenant_id"),row.getLong("user_id"),present(row),json.readValue(row.getString("request_json"),SavedRequest.class));}
         catch(com.fasterxml.jackson.core.JsonProcessingException ex){throw new IllegalStateException("Invalid saved download task",ex);}
     }
     private DownloadTask present(ResultSet row)throws SQLException {
@@ -178,7 +189,9 @@ public class DownloadCenterService {
     }
     private static Instant instant(ResultSet row,String column)throws SQLException{var value=row.getTimestamp(column);return value==null?null:value.toInstant();}
     private String encode(Object value){try{return json.writeValueAsString(value);}catch(Exception ex){throw new IllegalStateException(ex);}}
-    private record Row(Long tenant,Long user,DownloadTask task,DownloadTask.Request request) {}
+    private record SavedRequest(String name,List<DownloadTask.Source> sources,
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL) JianyingDraft.Snapshot draft) {}
+    private record Row(Long tenant,Long user,DownloadTask task,SavedRequest request) {}
     private String key(Row row){return "download-archives/"+row.tenant()+"/"+row.user()+"/"+row.task().id()+("FILE".equals(row.task().outputFormat())?".file":".zip");}
     private Timestamp now(){return timestamp(clock.instant());}
     private static Timestamp timestamp(Instant value){return Timestamp.from(value);}

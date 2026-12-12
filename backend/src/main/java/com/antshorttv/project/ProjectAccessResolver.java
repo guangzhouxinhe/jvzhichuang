@@ -52,7 +52,7 @@ public class ProjectAccessResolver {
         }
 
         Set<String> tenantPermissions = permissionService.permissionCodes(tenant);
-        ProjectAccessContext access = requireView(tenant, project, tenantPermissions, permissionService.canAccessAllProjects(tenant));
+        ProjectAccessContext access = requireView(tenant, project, tenantPermissions, permissionService.canAccessTeamProjects(tenant));
         if (request != null) request.setAttribute(cacheKey, access);
         return access;
     }
@@ -95,7 +95,7 @@ public class ProjectAccessResolver {
     public List<ProjectEntity> accessibleProjects(Long tenantId) {
         TenantContext tenant = tenantContextResolver.requireActiveMember(tenantId);
         if (!MenuAuthorization.canReadProject(permissionService.permissionCodes(tenant))) throw denied();
-        if (permissionService.canAccessAllProjects(tenant)) {
+        if (permissionService.canAccessTeamProjects(tenant)) {
             return projectMapper.selectByTenantId(tenantId);
         }
         return projectMapper.selectAccessibleByMember(tenantId, tenant.userId());
@@ -105,7 +105,7 @@ public class ProjectAccessResolver {
         TenantContext tenant = tenantContextResolver.requireActiveMember(tenantId);
         Set<String> permissions = permissionService.permissionCodes(tenant);
         if (!MenuAuthorization.canReadProject(permissions)) throw denied();
-        boolean wide = permissionService.canAccessAllProjects(tenant);
+        boolean wide = permissionService.canAccessTeamProjects(tenant);
         List<ProjectEntity> projects = wide
             ? projectMapper.selectByTenantId(tenantId)
             : projectMapper.selectAccessibleByMember(tenantId, tenant.userId());
@@ -117,7 +117,7 @@ public class ProjectAccessResolver {
         TenantContext tenant = tenantContextResolver.requireActiveMember(tenantId);
         Set<String> permissions = permissionService.permissionCodes(tenant);
         if (!MenuAuthorization.canReadProject(permissions)) throw denied();
-        boolean wide = permissionService.canAccessAllProjects(tenant);
+        boolean wide = permissionService.canAccessTeamProjects(tenant);
         PageBounds bounds = PageBounds.of(current, pageSize);
         String search = keyword == null || keyword.isBlank() ? null : keyword.trim();
         List<String> statusNames = statuses == null ? List.of() : statuses.stream().map(ProjectStatus::name).distinct().toList();

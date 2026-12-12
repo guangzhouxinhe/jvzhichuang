@@ -1,15 +1,12 @@
 package com.antshorttv.rbac;
 
 import com.antshorttv.member.MemberType;
+import com.antshorttv.member.MemberStatus;
+import com.antshorttv.member.TenantMemberMapper;
 import com.antshorttv.project.ProjectEntity;
 import com.antshorttv.project.ProjectMapper;
-import com.antshorttv.project.ProjectMemberEntity;
-import com.antshorttv.project.ProjectMemberMapper;
 import com.antshorttv.project.ProjectRolePermissionEntity;
 import com.antshorttv.project.ProjectRolePermissionMapper;
-import com.antshorttv.project.ProjectRoleEntity;
-import com.antshorttv.project.ProjectRoleMapper;
-import com.antshorttv.project.ProjectRoleStatus;
 import com.antshorttv.security.TenantContext;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -23,13 +20,12 @@ import org.springframework.stereotype.Service;
 public class RbacPermissionService {
 
     private final RoleMapper roleMapper;
+    private final TenantMemberMapper tenantMemberMapper;
     private final PermissionMapper permissionMapper;
     private final RolePermissionMapper rolePermissionMapper;
     private final MemberRoleMapper memberRoleMapper;
     private final ProjectMapper projectMapper;
-    private final ProjectMemberMapper projectMemberMapper;
     private final ProjectRolePermissionMapper projectRolePermissionMapper;
-    private final ProjectRoleMapper projectRoleMapper;
 
     public RbacPermissionService(
         RoleMapper roleMapper,
@@ -37,18 +33,16 @@ public class RbacPermissionService {
         RolePermissionMapper rolePermissionMapper,
         MemberRoleMapper memberRoleMapper,
         ProjectMapper projectMapper,
-        ProjectMemberMapper projectMemberMapper,
         ProjectRolePermissionMapper projectRolePermissionMapper,
-        ProjectRoleMapper projectRoleMapper
+        TenantMemberMapper tenantMemberMapper
     ) {
         this.roleMapper = roleMapper;
+        this.tenantMemberMapper = tenantMemberMapper;
         this.permissionMapper = permissionMapper;
         this.rolePermissionMapper = rolePermissionMapper;
         this.memberRoleMapper = memberRoleMapper;
         this.projectMapper = projectMapper;
-        this.projectMemberMapper = projectMemberMapper;
         this.projectRolePermissionMapper = projectRolePermissionMapper;
-        this.projectRoleMapper = projectRoleMapper;
     }
 
     public boolean hasPermission(TenantContext context, String permissionCode) {
@@ -71,25 +65,15 @@ public class RbacPermissionService {
         if (project == null) {
             return Set.of();
         }
-        if (canAccessAllProjects(context)) return permissionCodes(context);
-        ProjectMemberEntity member = projectMemberMapper.selectActiveByProjectIdAndUserId(
-            context.tenantId(),
-            projectId,
-            context.userId()
-        );
-        if (member == null || member.roleId == null) {
-            return Set.of();
-        }
-        ProjectRoleEntity role = projectRoleMapper.selectByTenantProjectAndId(
-            context.tenantId(),
-            projectId,
-            member.roleId
-        );
-        if (role == null || !ProjectRoleStatus.ACTIVE.name().equals(role.status)) {
-            return Set.of();
-        }
-        return projectRolePermissionCodes(context.tenantId(), projectId, member.roleId).contains("MENU:PROJECTS")
-            ? permissionCodes(context) : Set.of();
+        if (!canAccessTeamProjects(context)) return Set.of();
+        return permissionCodes(context);
+    }
+
+    // Team projects are shared; independent personal drafts retain their existing scope.
+    public boolean canAccessTeamProjects(TenantContext context) {
+        if (context == null) return false;
+        var member = tenantMemberMapper.selectByTenantIdAndUserId(context.tenantId(), context.userId());
+        return member != null && MemberStatus.ACTIVE.name().equals(member.getStatus());
     }
 
     // The caller must validate active project membership and role before using this lookup.

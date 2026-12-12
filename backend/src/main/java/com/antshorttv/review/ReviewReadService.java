@@ -38,13 +38,8 @@ public class ReviewReadService {
            and (rp.main_project_id is null or exists (
              select 1 from project p where p.id=rp.main_project_id and p.tenant_id=rp.tenant_id and p.deleted_at is null))
            and (? = true or (rp.main_project_id is null and rp.created_by=?) or exists (
-             select 1 from project_member pm
-             join project_role pr on pr.id=pm.role_id and pr.project_id=pm.project_id
-               and pr.tenant_id=pm.tenant_id and pr.status='ACTIVE'
-             join project_role_permission prp on prp.role_id=pr.id and prp.project_id=pr.project_id and prp.tenant_id=pr.tenant_id
-             join permission perm on perm.id=prp.permission_id and perm.code='MENU:PROJECTS'
-             where pm.tenant_id=rp.tenant_id and pm.project_id=rp.main_project_id
-               and pm.user_id=? and pm.status='ACTIVE'))
+             select 1 from project p
+             where p.tenant_id=rp.tenant_id and p.id=rp.main_project_id and p.deleted_at is null))
         """;
 
     public HistoryPage history(Long tenantId, int requestedPage, int requestedSize) {
@@ -52,13 +47,13 @@ public class ReviewReadService {
         int page = Math.max(1, requestedPage);
         int size = Math.max(1, Math.min(100, requestedSize));
         boolean wide = permissions.canAccessAllProjects(context);
-        Object[] args = {tenantId, wide, context.userId(), context.userId()};
+        Object[] args = {tenantId, wide, context.userId()};
         Long total = jdbc.queryForObject("select count(*) " + VISIBLE, Long.class, args);
         List<Summary> items = jdbc.query("""
             select t.id, t.project_id, rp.name, t.script_version_id, t.status, t.selected_dimensions_json,
                    t.created_at, t.completed_at
             """ + VISIBLE + " order by t.created_at desc, t.id desc limit ? offset ?",
-            (rs, row) -> summary(rs), tenantId, wide, context.userId(), context.userId(), size, (long) (page - 1) * size);
+            (rs, row) -> summary(rs), tenantId, wide, context.userId(), size, (long) (page - 1) * size);
         return new HistoryPage(items, page, size, total == null ? 0 : total);
     }
 

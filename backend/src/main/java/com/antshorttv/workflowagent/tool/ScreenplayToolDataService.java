@@ -40,6 +40,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ScreenplayToolDataService {
+    public static final String STORYBOARD_SOURCE_ONLY = "storyboardSourceOnly";
     @org.springframework.beans.factory.annotation.Autowired private com.antshorttv.script.PropProductionService propProduction;
     private static final int ADJACENT_EXCERPT_CODE_POINTS = 600;
     private static final Pattern SCENE_HEADING = Pattern.compile(
@@ -423,6 +424,23 @@ public class ScreenplayToolDataService {
                 ? episodeSourceSegmenter.segment(content)
                 : episodeSourceSegmenter.segment(content,
                     speakerContext((ArrayNode) catalogs.episodeAssets(context, content).path("characters")));
+        String planningContent = content;
+        int episodeNo = ((Number) row.get("episode_no")).intValue();
+        if (Boolean.TRUE.equals(context.runState().get(STORYBOARD_SOURCE_ONLY, Boolean.class))) {
+            var classifier = context.runState().get(FirstEpisodeStoryboardSource.CLASSIFIER,
+                FirstEpisodeStoryboardSource.Classifier.class);
+            List<EpisodeSourceSegmenter.EpisodeSourceSegment> story;
+            if (episodeNo == 1 && classifier != null) {
+                List<?> protectedRanges = context.runState().require("protectedSourceRanges", List.class);
+                story = FirstEpisodeStoryboardSource.select(sourceSegments, protectedRanges, classifier);
+            } else {
+                story = EpisodeSourceSegmenter.storyboardSegments(sourceSegments);
+            }
+            if (story.size() < sourceSegments.size()) {
+                planningContent = content.substring(story.get(0).startOffset());
+                sourceSegments = story;
+            }
+        }
         if (sourceSegments.size() > 10_000) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR,
                 "当前剧集原文片段过多，无法交给 Agent 处理。");
@@ -431,10 +449,13 @@ public class ScreenplayToolDataService {
         ObjectNode result = json.createObjectNode();
         String assetScope = context.runState().get("assetScope", String.class);
         result.put("assetScope", assetScope == null ? "ALL" : assetScope);
+        result.put("propIdentityRules", "手机、包、钥匙等常见个人道具有明确原文归属时，name 使用角色全名加归属，如张三的手机，并填写可用的 ownerCharacterLocalKey；归属不明不得猜测。"
+            + "明确换成另一件实物时分为张三的新手机、张三的旧手机两个资产；同一手机损坏、修好等状态仍属于张三的手机，用形态名张三坏掉的手机表达，不重复创建道具身份。"
+            + "同一实体跨集复用已有资产和相同提示词的默认形态，不创建同名重复项；不同人的物品不能因提示词相同而合并。");
         put(result, "episodeKey", row.get("stable_key"));
-        result.put("episodeNo", ((Number) row.get("episode_no")).intValue());
+        result.put("episodeNo", episodeNo);
         put(result, "title", row.get("title"));
-        result.put("content", content);
+        result.put("content", planningContent);
         result.put("contentFingerprint", fingerprint);
         ArrayNode segmentValues = result.putArray("sourceSegments");
         ArrayNode classificationWarnings = result.putArray("classificationWarnings");

@@ -38,7 +38,7 @@ class FreeCreationExecutionHandlerTest {
     final AiPointReservationMapper reservations=mock(AiPointReservationMapper.class);
     final AiPointSettlementService settlements=mock(AiPointSettlementService.class);
     final FreeCreationExecutionHandler handler=new FreeCreationExecutionHandler(creations,service,mock(FreeCreationMediaService.class),
-        invocation,mock(AiVideoProviderAdapter.class),mock(SeedanceArkVideoProviderAdapter.class),mock(AiVideoTaskService.class),
+        invocation,mock(AiVideoProviderAdapter.class),mock(SeedanceArkVideoProviderAdapter.class),mock(SandAiVideoProviderAdapter.class),mock(AiVideoTaskService.class),
         mock(ObjectStorageService.class),executions,mock(AiExecutionTaskMapper.class),mock(AiExecutionClaimService.class),
         reservations,settlements,mock(AiUsageAccountingService.class),new ObjectMapper(),mock(JdbcTemplate.class),mock(PlatformTransactionManager.class));
 

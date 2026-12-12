@@ -95,6 +95,7 @@ public abstract class OfflineMediaTestSupport {
         when(transfers.upload(any(PutObjectRequest.class))).thenAnswer(call -> {
             upload(call.getArgument(0));
             Upload transfer = mock(Upload.class);
+            when(transfer.isDone()).thenReturn(true);
             when(transfer.waitForUploadResult()).thenReturn(new UploadResult());
             return transfer;
         });

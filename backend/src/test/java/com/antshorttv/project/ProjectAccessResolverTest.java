@@ -47,7 +47,7 @@ class ProjectAccessResolverTest {
         ProjectEntity project = project();
         when(tenantContextResolver.requireActiveMember(11L)).thenReturn(tenant);
         when(projectMapper.selectMetadataByTenantIdAndId(11L, 23L)).thenReturn(project);
-        when(permissionService.canAccessAllProjects(tenant)).thenReturn(true);
+        when(permissionService.canAccessTeamProjects(tenant)).thenReturn(true);
         when(permissionService.permissionCodes(tenant)).thenReturn(Set.of("MENU:PROJECTS"));
 
         ProjectAccessContext access = resolver.requireView(11L, 23L);
@@ -66,7 +66,7 @@ class ProjectAccessResolverTest {
         TenantContext tenant = tenantContext();
         when(tenantContextResolver.requireActiveMember(11L)).thenReturn(tenant);
         when(projectMapper.selectMetadataByTenantIdAndId(11L, 23L)).thenReturn(project());
-        when(permissionService.canAccessAllProjects(tenant)).thenReturn(true);
+        when(permissionService.canAccessTeamProjects(tenant)).thenReturn(true);
         when(permissionService.permissionCodes(tenant)).thenReturn(Set.of("MENU:PROJECTS"));
 
         ProjectCapabilities capabilities = resolver.requireView(11L, 23L).capabilities();
@@ -148,14 +148,14 @@ class ProjectAccessResolverTest {
     void listsAllProjectsForTenantWideViewerAndMembershipProjectsForOrdinaryMember() {
         TenantContext tenant = tenantContext();
         when(tenantContextResolver.requireActiveMember(11L)).thenReturn(tenant);
-        when(permissionService.canAccessAllProjects(tenant)).thenReturn(true);
+        when(permissionService.canAccessTeamProjects(tenant)).thenReturn(true);
         when(permissionService.permissionCodes(tenant)).thenReturn(Set.of("MENU:PROJECTS"));
         when(projectMapper.selectByTenantId(11L)).thenReturn(List.of(project()));
 
         assertThat(resolver.accessibleProjects(11L)).hasSize(1);
         verify(projectMapper).selectByTenantId(11L);
 
-        when(permissionService.canAccessAllProjects(tenant)).thenReturn(false);
+        when(permissionService.canAccessTeamProjects(tenant)).thenReturn(false);
         when(permissionService.permissionCodes(tenant)).thenReturn(Set.of("MENU:PROJECTS"));
         when(projectMapper.selectAccessibleByMember(11L, 7L)).thenReturn(List.of(project()));
 
@@ -170,7 +170,7 @@ class ProjectAccessResolverTest {
         ProjectEntity second = project();
         second.id = 24L;
         when(tenantContextResolver.requireActiveMember(11L)).thenReturn(tenant);
-        when(permissionService.canAccessAllProjects(tenant)).thenReturn(true);
+        when(permissionService.canAccessTeamProjects(tenant)).thenReturn(true);
         when(permissionService.permissionCodes(tenant)).thenReturn(Set.of("MENU:PROJECTS"));
         when(projectMapper.selectByTenantId(11L)).thenReturn(List.of(first, second));
 
@@ -181,7 +181,7 @@ class ProjectAccessResolverTest {
         verify(tenantContextResolver).requireActiveMember(11L);
         verify(permissionService).permissionCodes(tenant);
         verify(projectMapper).selectByTenantId(11L);
-        verify(permissionService).canAccessAllProjects(tenant);
+        verify(permissionService).canAccessTeamProjects(tenant);
         verifyNoMoreInteractions(tenantContextResolver, permissionService, projectMapper);
         verifyNoInteractions(memberMapper, roleMapper);
     }
@@ -192,7 +192,7 @@ class ProjectAccessResolverTest {
         TenantContext tenant = tenantContext();
         when(tenantContextResolver.requireActiveMember(11L)).thenReturn(tenant);
         when(projectMapper.selectMetadataByTenantIdAndId(11L, 23L)).thenReturn(project());
-        when(permissionService.canAccessAllProjects(tenant)).thenReturn(true);
+        when(permissionService.canAccessTeamProjects(tenant)).thenReturn(true);
         when(permissionService.permissionCodes(tenant)).thenReturn(Set.of("MENU:PROJECTS"));
 
         ProjectAccessContext first = resolver.requireView(11L, 23L);
@@ -209,7 +209,7 @@ class ProjectAccessResolverTest {
         TenantContext tenant = tenantContext();
         when(tenantContextResolver.requireActiveMember(11L)).thenReturn(tenant);
         when(projectMapper.selectMetadataByTenantIdAndId(11L, 23L)).thenReturn(project());
-        when(permissionService.canAccessAllProjects(tenant)).thenReturn(true);
+        when(permissionService.canAccessTeamProjects(tenant)).thenReturn(true);
         when(permissionService.permissionCodes(tenant)).thenReturn(Set.of("MENU:PROJECTS"));
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest("GET", "/api/projects/23")));
         resolver.requireView(11L, 23L);
@@ -225,7 +225,7 @@ class ProjectAccessResolverTest {
         TenantContext otherUser = new TenantContext(8L, 11L, 14L, "MEMBER");
         when(tenantContextResolver.requireActiveMember(11L)).thenReturn(owner, otherUser);
         when(projectMapper.selectMetadataByTenantIdAndId(11L, 23L)).thenReturn(project());
-        when(permissionService.canAccessAllProjects(owner)).thenReturn(true);
+        when(permissionService.canAccessTeamProjects(owner)).thenReturn(true);
         when(permissionService.permissionCodes(owner)).thenReturn(Set.of("MENU:PROJECTS"));
         when(permissionService.permissionCodes(otherUser)).thenReturn(Set.of());
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest("GET", "/api/projects/23")));
@@ -239,7 +239,7 @@ class ProjectAccessResolverTest {
         TenantContext tenant = tenantContext();
         when(tenantContextResolver.requireActiveMember(11L)).thenReturn(tenant);
         when(projectMapper.selectMetadataByTenantIdAndId(11L, 23L)).thenReturn(project());
-        when(permissionService.canAccessAllProjects(tenant)).thenReturn(true);
+        when(permissionService.canAccessTeamProjects(tenant)).thenReturn(true);
         when(permissionService.permissionCodes(tenant)).thenReturn(Set.of("MENU:PROJECTS"));
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest("GET", "/api/projects/23")));
         resolver.requireView(11L, 23L);
@@ -254,7 +254,7 @@ class ProjectAccessResolverTest {
         when(tenantContextResolver.requireActiveMember(11L)).thenReturn(tenant);
         when(tenantContextResolver.requireActiveMember(12L)).thenReturn(new TenantContext(7L, 12L, 14L, "MEMBER"));
         when(projectMapper.selectMetadataByTenantIdAndId(11L, 23L)).thenReturn(project());
-        when(permissionService.canAccessAllProjects(tenant)).thenReturn(true);
+        when(permissionService.canAccessTeamProjects(tenant)).thenReturn(true);
         when(permissionService.permissionCodes(tenant)).thenReturn(Set.of("MENU:PROJECTS"));
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest("GET", "/api/projects/23")));
         resolver.requireView(11L, 23L);
@@ -269,7 +269,7 @@ class ProjectAccessResolverTest {
         when(tenantContextResolver.requireActiveMember(11L)).thenReturn(tenant)
             .thenThrow(new BusinessException(ErrorCode.MEMBER_REMOVED, "成员已移除"));
         when(projectMapper.selectMetadataByTenantIdAndId(11L, 23L)).thenReturn(project());
-        when(permissionService.canAccessAllProjects(tenant)).thenReturn(true);
+        when(permissionService.canAccessTeamProjects(tenant)).thenReturn(true);
         when(permissionService.permissionCodes(tenant)).thenReturn(Set.of("MENU:PROJECTS"));
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest("GET", "/api/projects/23")));
         resolver.requireView(11L, 23L);
@@ -283,7 +283,7 @@ class ProjectAccessResolverTest {
         TenantContext tenant = tenantContext();
         when(tenantContextResolver.requireActiveMember(11L)).thenReturn(tenant);
         when(projectMapper.selectMetadataByTenantIdAndId(11L, 23L)).thenReturn(project());
-        when(permissionService.canAccessAllProjects(tenant)).thenReturn(true);
+        when(permissionService.canAccessTeamProjects(tenant)).thenReturn(true);
         when(permissionService.permissionCodes(tenant)).thenReturn(Set.of("MENU:PROJECTS"), Set.of());
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest("PUT", "/api/projects/23")));
         resolver.requireView(11L, 23L);

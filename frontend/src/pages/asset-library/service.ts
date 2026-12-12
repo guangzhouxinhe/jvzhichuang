@@ -25,7 +25,7 @@ export type AssetLibraryResponse = {
 };
 export const queryProjectAssetLibrary = (
   projectId: number,
-  params: MediaPageParams & { mediaType: 'IMAGE' | 'VIDEO' | 'AUDIO'; category?: string; episodeNo?: number; keyword?: string },
+  params: MediaPageParams & { mediaType: 'IMAGE' | 'VIDEO' | 'AUDIO'; category?: string; episodeNo?: number; shotNo?: number; sourceVideoResultId?: number; keyword?: string },
   signal?: AbortSignal,
 ) => request<ApiResponse<AssetLibraryResponse>>(`/api/projects/${projectId}/asset-library`, { params, signal });
 

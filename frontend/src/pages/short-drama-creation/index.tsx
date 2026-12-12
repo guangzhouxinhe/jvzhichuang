@@ -699,7 +699,7 @@ const ShortDramaCreationPage = () => {
           aria-label="剧本内容"
           autoSize={false}
           className={styles.scriptTextarea}
-          maxLength={50000}
+          maxLength={200000}
           onChange={(event) => {
             setScriptDraft(event.target.value);
             updateForm({ initialScriptContent: event.target.value });
@@ -709,7 +709,7 @@ const ShortDramaCreationPage = () => {
         />
         <div className={styles.writingMeta}>
           <span>{scriptSourceLabel || '支持剧本 / 小说内容'}</span>
-          <span>{scriptDraft.length.toLocaleString()} / 50,000 字</span>
+          <span>{scriptDraft.length.toLocaleString()} / 200,000 字</span>
         </div>
         <div className={styles.composerDock}>
           <Popover

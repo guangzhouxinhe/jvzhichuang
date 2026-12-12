@@ -4,6 +4,7 @@ import {
   queryStoryboardWorkspace,
   type StoryboardShot,
   type StoryboardWorkspacePage,
+  type StoryboardMediaSummary,
 } from './service';
 
 export const STORYBOARD_PAGE_SIZE = 20;
@@ -21,6 +22,30 @@ export function readStoryboardTarget(search: string) {
     current: positiveInteger(params.get('current')) || 1,
     storyboardId: positiveInteger(params.get('storyboardId')),
   };
+}
+
+export type VideoWorkbenchSelection = {
+  episodeNo: number;
+  storyboardId?: number;
+  localTime?: number;
+  mediaKey?: string;
+  zoom?: number;
+};
+
+export function readVideoWorkbenchSelection(value: string | null): VideoWorkbenchSelection | undefined {
+  try {
+    const parsed = JSON.parse(value || 'null');
+    if (!parsed || !Number.isSafeInteger(parsed.episodeNo) || parsed.episodeNo <= 0) return undefined;
+    return {
+      episodeNo: parsed.episodeNo,
+      storyboardId: Number.isSafeInteger(parsed.storyboardId) && parsed.storyboardId > 0 ? parsed.storyboardId : undefined,
+      localTime: Number.isFinite(parsed.localTime) && parsed.localTime >= 0 ? parsed.localTime : undefined,
+      mediaKey: typeof parsed.mediaKey === 'string' ? parsed.mediaKey : undefined,
+      zoom: Number.isFinite(parsed.zoom) && parsed.zoom >= 1 && parsed.zoom <= 8 ? parsed.zoom : undefined,
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 export const storyboardEditPath = (
@@ -64,13 +89,36 @@ export async function loadVideoEpisode(
   return { ...data, storyboards: shots };
 }
 
+export function normalizeVideoHistory(
+  pages: StoryboardMediaSummary['videoHistory'] = [],
+): AiVideoResult[] {
+  return pages.flatMap((page) => page.data.map((result) => ({
+    ...result,
+    storyboardId: result.storyboardId || page.storyboardId,
+  })));
+}
+
 export function getShotState(shot: StoryboardShot, tasks: AiVideoTask[], history: AiVideoResult[] = []) {
   const results = [...history, ...tasks.filter((task) => task.storyboardId === shot.id).flatMap((task) => task.results || [])]
     .filter((result) => result.storyboardId === shot.id && result.status === 'ACTIVE' && result.videoUrl)
     .sort((a, b) => b.id - a.id);
-  const result = results.find((item) => item.id === shot.currentVideoResultId)
+  const boundResult = results.find((item) => item.id === shot.currentVideoResultId);
+  const result = boundResult
     || results.find((item) => item.isSelected) || results[0];
+  const videoCover = shot.currentShotVideoUrl ? undefined
+    : (shot.currentVideoUrl ? boundResult : result)?.coverUrl;
+  const coverSources = [...new Set(
+    [videoCover, shot.firstFrameThumbnailUrl, shot.firstFrameUrl]
+      .filter((url): url is string => Boolean(url?.trim())),
+  )];
   const src = shot.currentShotVideoUrl || shot.currentVideoUrl || result?.videoUrl || undefined;
+  const mediaKey = shot.currentShotVideoUrl
+    ? `shot-compose:${shot.id}:${shot.currentShotResultId || 'bound'}`
+    : shot.currentVideoUrl
+      ? `storyboard:${shot.id}:${shot.currentVideoResultId || 'bound'}`
+      : result
+        ? `result:${result.id}`
+        : undefined;
   const task = tasks
     .filter((item) => item.storyboardId === shot.id)
     .sort((a, b) => b.id - a.id)[0];
@@ -89,12 +137,23 @@ export function getShotState(shot: StoryboardShot, tasks: AiVideoTask[], history
   };
   return {
     src,
-    cover: result?.coverUrl || shot.firstFrameThumbnailUrl || shot.firstFrameUrl || undefined,
+    cover: coverSources[0],
+    coverSources,
     kind,
     label: kind === 'generating' && task?.executionPhase === 'AVATAR_PREPARING' ? '智能虚拟化中' : labels[kind],
     error: task?.errorMessage,
     sourceLabel: shot.currentShotVideoUrl ? '单镜头合成结果' : '分镜原始视频',
+    mediaKey,
   };
+}
+
+export function reconcileSelectedStoryboardId(
+  previousId: number | undefined,
+  storyboards: StoryboardShot[],
+) {
+  return storyboards.some((shot) => shot.id === previousId)
+    ? previousId
+    : storyboards[0]?.id;
 }
 
 export const formatVideoTime = (seconds: number) => {

@@ -8,10 +8,11 @@ type Props = {
   label: string;
   maxLength: number;
   disabled?: boolean;
+  iconOnly?: boolean;
   onSave: (name: string) => Promise<void>;
 };
 
-export default function AssetNameEditor({ name, label, maxLength, disabled, onSave }: Props) {
+export default function AssetNameEditor({ name, label, maxLength, disabled, iconOnly, onSave }: Props) {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState(name);
   const [error, setError] = useState('');
@@ -43,11 +44,11 @@ export default function AssetNameEditor({ name, label, maxLength, disabled, onSa
 
   return (
     <span className={styles.editableName}>
-      <span className={styles.nameText} title={name}>{name}</span>
+      {!iconOnly && <span className={styles.nameText} title={name}>{name}</span>}
       {!disabled && <Button
         type="text"
         size="small"
-        className={styles.renameButton}
+        className={iconOnly ? undefined : styles.renameButton}
         aria-label={`${title}：${name}`}
         title={title}
         icon={<EditOutlined />}

@@ -14,6 +14,8 @@ public class WorkflowAgentScopeGuard {
         "read_review_context", "read_review_content"
     );
     private static final Set<String> PROJECT_TOOLS = Set.of(
+        "search_voice_references",
+        "search_project_video_frames",
         "save_prop_simplification",
         "read_asset_normalization_inventory", "read_asset_normalization_episodes", "save_asset_normalization",
         "search_script_assets", "read_asset_details",
