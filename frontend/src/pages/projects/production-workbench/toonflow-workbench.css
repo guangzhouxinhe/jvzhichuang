@@ -1,0 +1,9 @@
+.toonflow-workbench{position:fixed;inset:0;z-index:999;background:#171717;color:#e5eaf3;isolation:isolate}
+.toonflow-workbench-mount{position:absolute;inset:0}
+.toonflow-vue-root{width:100%;height:100%}
+.toonflow-vue-root .episode-canvas{position:absolute;inset:0}
+.toonflow-workbench-status{position:absolute;z-index:30;top:64px;left:50%;transform:translateX(-50%);background:#292929;color:#fff;padding:10px 14px;border:1px solid #555;border-radius:8px;max-width:90vw}
+.toonflow-workbench-prompt{position:absolute;z-index:32;right:16px;top:72px;width:min(520px,calc(100% - 32px));max-height:calc(100% - 96px);overflow:auto;background:#fff;color:#222;padding:16px;border:1px solid #ddd;border-radius:8px;box-shadow:0 5px 18px #0004}
+.toonflow-workbench-prompt header{margin-bottom:10px;font-weight:600}
+.toonflow-workbench-prompt footer{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+.toonflow-workbench-status button,.toonflow-workbench-prompt button:not([class]){cursor:pointer;border:1px solid #777;border-radius:5px;padding:4px 8px}

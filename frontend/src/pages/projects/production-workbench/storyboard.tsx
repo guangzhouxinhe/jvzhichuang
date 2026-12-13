@@ -3,6 +3,8 @@ import {
   type VisualPollTarget,
 } from './asset-visual-polling';
 import StoryboardCard from './StoryboardCard';
+import StoryboardToonflow, { type ToonflowTarget } from './StoryboardToonflow';
+import StoryboardPromptReferencePicker from './StoryboardPromptReferencePicker';
 import { StoryboardCardProvider } from './storyboard-card-context';
 import {
   getStoryboardPrompt,
@@ -175,6 +177,7 @@ const ProductionWorkbenchStoryboard = () => {
   const navigationTarget = readStoryboardTarget(location.search);
   const params = useParams<{ id: string }>();
   const projectId = Number(params.id);
+  const [toonflow, setToonflow] = useState<{ projectId: number; target: ToonflowTarget; returnTo?: ToonflowTarget }>();
   const [frameCapture, setFrameCapture] = useState<{
     resultId: number;
     storyboardNo: number;
@@ -2503,6 +2506,10 @@ const ProductionWorkbenchStoryboard = () => {
         loadVariants: loadAssetVariants,
       }}
       actions={{
+        openDirector: (shot) => {
+          stopActiveVideo();
+          setToonflow({ projectId, target: { kind: 'scene', id: shot.id, shot } });
+        },
         add: addStoryboardAfter,
         copy: copyStoryboard,
         remove: removeStoryboard,
@@ -2841,6 +2848,11 @@ const ProductionWorkbenchStoryboard = () => {
                   {episodeTitle || `第${activeEpisode}集`}
                 </Typography.Title>
               </Flex>
+              <Flex align="center" gap={8} wrap>
+              <Button disabled={(!currentEpisodeId && !visibleStoryboards.length) || project?.capabilities?.canEdit !== true} onClick={() => {
+                stopActiveVideo();
+                setToonflow({ projectId, target: { kind: 'canvas', id: currentEpisodeId ?? activeEpisode, legacy: !currentEpisodeId } });
+              }}>本集画布</Button>
               <PointEstimateButton
                 compact
                 operations={
@@ -2865,6 +2877,7 @@ const ProductionWorkbenchStoryboard = () => {
               >
                 重生本集分镜提示词
               </PointEstimateButton>
+              </Flex>
             </Flex>
             <div className="storyboard-episode-summary-row">
               <p className="storyboard-episode-summary">{episodeSummary}</p>
@@ -3156,6 +3169,27 @@ const ProductionWorkbenchStoryboard = () => {
           />
         </div>
       </div>
+      {toonflow?.projectId === projectId && (
+        <StoryboardToonflow key={`${projectId}:${toonflow.target.kind}:${toonflow.target.id}`}
+          target={toonflow.target} projectId={projectId} projectName={project?.name} episodeNo={activeEpisode}
+          episodeTitle={episodeTitle} aspectRatio={project?.aspectRatio || undefined} editor={editor} promptFor={promptFor}
+          videoModel={selectedVideoModel?.name} voiceLimit={selectedVideoModel?.constraints?.audio?.maxCount}
+          settingsFor={settingsFor}
+          promptOptions={(shot) => ({ characters, referenceThumbnails,
+            renderReferencePicker: (onSelect, onVoice) => <StoryboardPromptReferencePicker
+              projectId={projectId} storyboardId={shot.id} storyboardNo={shot.storyboardNo || shot.shotNo}
+              promptNodes={draftStore.get(shot.id)?.promptDocument?.nodes} assetReferences={shot.assetReferences}
+              characters={characters} scenes={scenes} props={props} references={referenceOptions}
+              thumbnails={referenceThumbnails} onSelect={onSelect} onVoice={onVoice} onLoadVariants={loadAssetVariants} />,
+          })}
+          uploaded={(reference) => setUploadedImageReferences((previous) => [...previous, reference])}
+          onDirector={(shot) => setToonflow({ projectId, target: { kind: 'scene', id: shot.id, shot }, returnTo: toonflow.target })}
+          onBack={(id, position) => {
+            if (toonflow.returnTo) { setToonflow({ projectId, target: toonflow.returnTo }); return; }
+            setToonflow(undefined);
+            if (id != null && position != null && position >= 0) void navigateToStoryboard(id, position);
+          }} />
+      )}
     </StoryboardCardProvider>
   );
 };

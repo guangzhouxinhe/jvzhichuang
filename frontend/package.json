@@ -4,6 +4,10 @@
   "private": true,
   "description": "Frontend for the Ant Short TV production platform",
   "scripts": {
+    "build:toonflow": "npm --prefix previews/toonflow ci && npm --prefix previews/toonflow run build:workbench",
+    "prebuild": "npm run build:toonflow",
+    "prestart": "npm run build:toonflow",
+    "predev": "npm run build:toonflow",
     "analyze": "cross-env ANALYZE=1 max build",
     "build": "max build",
     "deploy": "cross-env CI=true max build && gh-pages -d dist",

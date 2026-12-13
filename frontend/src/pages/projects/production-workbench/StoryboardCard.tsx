@@ -360,6 +360,7 @@ const StoryboardCardView = ({
     add,
     copy,
     remove,
+    openDirector,
     capture: onCaptureVideo,
     extractAudio: onExtractAudio,
     erase: onEraseVideo,
@@ -1042,11 +1043,11 @@ const StoryboardCardView = ({
                   return current.saveFields({ videoPrompt: plainTextFromDocument(document), promptDocument: document });
               },
             })}>AI 优化提示词</Button>
-            <span className="storyboard-director-label">
+            <button type="button" className="storyboard-director-label" disabled={!canCaptureVideo} onClick={openDirector}>
               <ThunderboltOutlined />
               <span>3D导演台</span>
               <small>Beta</small>
-            </span>
+            </button>
             </div>
           </div>
           {videoTask?.referenceDiagnostics?.omitted?.length ? (
