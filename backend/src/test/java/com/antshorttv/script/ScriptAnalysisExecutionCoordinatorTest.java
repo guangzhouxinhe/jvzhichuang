@@ -1,14 +1,18 @@
 package com.antshorttv.script;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 import com.antshorttv.ai.ProjectAiConfigService;
+import com.antshorttv.common.BusinessException;
+import com.antshorttv.common.ErrorCode;
 import com.antshorttv.execution.AiExecutionResponse;
 import com.antshorttv.execution.AiExecutionResponseMapper;
 import com.antshorttv.execution.AiExecutionService;
@@ -18,6 +22,28 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class ScriptAnalysisExecutionCoordinatorTest {
+    @Test
+    void doesNotQueueAnAnalysisRetryWhileSettlementNeedsReview() {
+        AiExecutionService executionService = mock(AiExecutionService.class);
+        ScriptAnalysisExecutionCoordinator coordinator = new ScriptAnalysisExecutionCoordinator(
+            mock(ScriptAnalysisTaskMapper.class), mock(ScriptVersionMapper.class),
+            mock(ProjectAiConfigService.class), executionService, mock(AiExecutionResponseMapper.class));
+        ScriptAnalysisTaskEntity task = new ScriptAnalysisTaskEntity();
+        task.setExecutionId(51L);
+        AiExecutionTaskEntity failed = new AiExecutionTaskEntity();
+        failed.id = 51L;
+        failed.status = "FAILED";
+        failed.pointSettlementStatus = "SETTLEMENT_REVIEW_REQUIRED";
+        when(executionService.requireTaskForUpdate(51L)).thenReturn(failed);
+
+        assertThatThrownBy(() -> coordinator.retry(task))
+            .isInstanceOfSatisfying(BusinessException.class, error -> {
+                assertThat(error.getErrorCode()).isEqualTo(ErrorCode.AI_EXECUTION_STATUS_INVALID);
+                assertThat(error).hasMessageContaining("积分结算待核对");
+            });
+        verify(executionService, never()).retry(51L);
+    }
+
     @Test
     void reservesWithTheTaskSnapshotWhenRetryingACanceledAnalysis() {
         ScriptAnalysisTaskMapper taskMapper = mock(ScriptAnalysisTaskMapper.class);

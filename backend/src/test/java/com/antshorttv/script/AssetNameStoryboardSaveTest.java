@@ -62,6 +62,19 @@ class AssetNameStoryboardSaveTest {
     private JsonNode stored(long shot) throws Exception {
         return json.readTree(jdbc.queryForObject("select prompt_document_json from storyboard where id=?",String.class,shot));
     }
+    @Test void staleEditVersionCannotOverwriteAnotherEditor() throws Exception {
+        var fixture = seed("CHARACTER");
+        String original = jdbc.queryForObject("select * from storyboard where id=?",
+            (row, index) -> StoryboardEditVersion.read(row), fixture.shot());
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader("X-Storyboard-Edit-Version", original);
+        String updated = workflow.updateStoryboard(TENANT, PROJECT, fixture.shot(), request(fixture.document()), request);
+        assertThat(updated).isNotEqualTo(original);
+        assertThatThrownBy(() -> workflow.updateStoryboard(TENANT, PROJECT, fixture.shot(), request(fixture.document()), request))
+            .isInstanceOfSatisfying(com.antshorttv.common.BusinessException.class,
+                error -> assertThat(error.getErrorCode()).isEqualTo(com.antshorttv.common.ErrorCode.SCRIPT_VERSION_CONFLICT));
+        assertThat(stored(fixture.shot()).path("manuallyEdited").asBoolean()).isTrue();
+    }
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     void manualSaveMarksPromptDocumentForReparseProtection(boolean create) throws Exception {

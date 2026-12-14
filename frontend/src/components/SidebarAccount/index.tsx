@@ -10,11 +10,12 @@ import MessageCenterEntry from './MessageCenterEntry';
 import DownloadCenterEntry from './DownloadCenterEntry';
 
 type SidebarAccountProps = {
+  hideUtilities?: boolean;
   currentUser?: LayoutCurrentUser;
   currentTenantId?: number;
 };
 
-const SidebarAccount = ({ currentUser, currentTenantId }: SidebarAccountProps) => {
+const SidebarAccount = ({ currentUser, currentTenantId, hideUtilities }: SidebarAccountProps) => {
   const { payments } = useExternalCapabilities();
   const [pointAccount, setPointAccount] = useState<{ tenantId: number; balance: number }>();
 
@@ -52,8 +53,8 @@ const SidebarAccount = ({ currentUser, currentTenantId }: SidebarAccountProps) =
 
   return (
     <div className="ant-short-sidebar-account">
-      <DownloadCenterEntry />
-      <MessageCenterEntry key={currentUser.userid} />
+      {!hideUtilities && <DownloadCenterEntry />}
+      {!hideUtilities && <MessageCenterEntry key={currentUser.userid} />}
       {currentTenantId && <button
         aria-label={`团队积分 ${formattedBalance}${payments ? '，前往充值中心' : ''}`}
         disabled={!payments}

@@ -7,6 +7,10 @@
   },
   "overrides": [
     {
+      "includes": ["previews/toonflow/vendor/**"],
+      "linter": { "enabled": false }
+    },
+    {
       "includes": ["**/*.module.css"],
       "linter": {
         "rules": {

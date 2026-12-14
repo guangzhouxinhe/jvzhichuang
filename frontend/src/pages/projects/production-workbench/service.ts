@@ -170,6 +170,7 @@ export type PropAsset = {
 };
 
 export type StoryboardShot = {
+  editVersion?: string;
   videoGenerationSettings?: VideoGenerationSettings | null;
   id: number;
   shotNo: number;
@@ -1111,13 +1112,15 @@ export const updateStoryboard = async (
   projectId: number,
   storyboardId: number,
   values: SaveStoryboardValues,
+  editVersion?: string,
 ) =>
-  request<ApiResponse<void>>(
+  request<ApiResponse<string | null>>(
     `/api/projects/${projectId}/storyboards/${storyboardId}`,
     {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(editVersion ? { 'X-Storyboard-Edit-Version': editVersion } : {}) },
       data: values,
+      ...(editVersion ? { skipErrorHandler: true } : {}),
     },
   );
 

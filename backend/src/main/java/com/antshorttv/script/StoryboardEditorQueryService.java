@@ -93,7 +93,7 @@ class StoryboardEditorQueryService {
             rs.getObject("generated_by_run_id", Long.class), rs.getString("image_prompt"), rs.getString("video_prompt"),
             files.publicUrl(rs.getString("first_frame_url")), rs.getObject("current_video_result_id", Long.class),
             files.publicUrl(rs.getString("current_video_url")), rs.getObject("current_shot_result_id", Long.class),
-            files.publicUrl(rs.getString("current_shot_video_url")), List.of(), readJson(rs.getString("video_generation_settings_json"))),
+            files.publicUrl(rs.getString("current_shot_video_url")), List.of(), readJson(rs.getString("video_generation_settings_json")), StoryboardEditVersion.read(rs)),
             tenantId, projectId, scriptId, episodeId, selected, safeSize, ((long) safeCurrent - 1) * safeSize);
         Map<Long, List<StoryboardAssetReferenceResponse>> byShot = references.listResponsesForStoryboards(
             tenantId, projectId, page.stream().map(StoryboardResponse::id).toList());

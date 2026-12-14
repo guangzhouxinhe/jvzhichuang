@@ -1537,7 +1537,7 @@ public class ScriptWorkflowService {
     }
 
     @Transactional
-    public Void updateStoryboard(Long tenantId, Long projectId, Long storyboardId, SaveStoryboardRequest request, HttpServletRequest servletRequest) {
+    public String updateStoryboard(Long tenantId, Long projectId, Long storyboardId, SaveStoryboardRequest request, HttpServletRequest servletRequest) {
         TenantContext context = tenantContextResolver.requireActiveMember(tenantId);
         requireProjectAccess(context, projectId);
         requirePermission(context, "STORYBOARD:EDIT", projectId);
@@ -1561,6 +1561,10 @@ public class ScriptWorkflowService {
             """, Long.class, tenantId, projectId, originalEpisodeId, script == null ? null : script.getId(),
             request.episodeNo() == null ? (originalEpisodeNo == null ? 1 : originalEpisodeNo) : request.episodeNo());
         StoryboardUpdateState existing = lockStoryboardForUpdate(tenantId, projectId, storyboardId);
+        String expected = servletRequest == null ? null : servletRequest.getHeader("X-Storyboard-Edit-Version");
+        if (expected != null && !expected.equals(existing.editVersion())) {
+            throw new BusinessException(ErrorCode.SCRIPT_VERSION_CONFLICT, "分镜已在其他页面更新，当前修改未提交。请先保留修改，再刷新核对。");
+        }
         if (!java.util.Objects.equals(originalEpisodeId, existing.episodeId())
             || !java.util.Objects.equals(originalEpisodeNo, existing.episodeNo())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "分镜所属剧集已变更，请刷新后重试。");
@@ -1607,7 +1611,7 @@ public class ScriptWorkflowService {
         if (request.promptDocument() != null && request.promptDocument().path("version").asInt() == 3) {
             synchronizeStoryboardTools(tenantId, projectId, storyboardId);
         }
-        return null;
+        return lockStoryboardForUpdate(tenantId, projectId, storyboardId).editVersion();
     }
 
     private JsonNode normalizeDialogueSpeakers(Long tenantId, Long projectId, JsonNode document) {
@@ -1663,7 +1667,7 @@ public class ScriptWorkflowService {
 
     private StoryboardUpdateState lockStoryboardForUpdate(Long tenantId, Long projectId, Long storyboardId) {
         List<StoryboardUpdateState> rows = jdbcTemplate.query("""
-            select episode_id, episode_no, shot_no, storyboard_no, scene_no, shot_type, characters, actions,
+            select episode_id, episode_no, shot_no, storyboard_no, scene_no, shot_type, characters, actions, visual_description, prompt_document_json,
                    dialogue, scene, props, mood, duration_seconds, image_prompt, video_prompt, status
               from storyboard
              where tenant_id = ? and project_id = ? and id = ? and deleted_at is null
@@ -1675,7 +1679,7 @@ public class ScriptWorkflowService {
                 rs.getString("dialogue"), rs.getString("scene"), rs.getString("props"),
                 rs.getString("mood"), rs.getObject("duration_seconds", Integer.class),
                 rs.getString("image_prompt"), rs.getString("video_prompt"), rs.getString("status"),
-                rs.getObject("episode_id", Long.class)),
+                rs.getObject("episode_id", Long.class), StoryboardEditVersion.read(rs)),
             tenantId, projectId, storyboardId);
         if (rows.isEmpty()) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "分镜不存在。");
@@ -2044,7 +2048,7 @@ public class ScriptWorkflowService {
                 rs.getObject("current_video_result_id", Long.class),
                 materialFileAccessService.publicUrl(rs.getString("current_video_url")),
                 rs.getObject("current_shot_result_id", Long.class),
-                materialFileAccessService.publicUrl(rs.getString("current_shot_video_url")), List.of(), readJson(rs.getString("video_generation_settings_json"))),
+                materialFileAccessService.publicUrl(rs.getString("current_shot_video_url")), List.of(), readJson(rs.getString("video_generation_settings_json")), StoryboardEditVersion.read(rs)),
             tenantId, projectId, episodeNo, limit, offset);
         Map<Long, List<StoryboardAssetReferenceResponse>> references =
             storyboardAssetReferenceRepository.listResponsesForStoryboards(
@@ -2262,7 +2266,8 @@ public class ScriptWorkflowService {
         String imagePrompt,
         String videoPrompt,
         String status,
-        Long episodeId
+        Long episodeId,
+        String editVersion
     ) {
     }
 

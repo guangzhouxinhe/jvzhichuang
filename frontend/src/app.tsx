@@ -29,6 +29,7 @@ import defaultSettings from '../config/defaultSettings';
 import { errorConfig } from './requestErrorConfig';
 
 const loginPath = '/user/login';
+const FlowFrame = React.lazy(() => import('@/pages/short-drama-creation/FlowFrame'));
 const authenticationPaths = [loginPath, '/user/register', '/user/register-result'];
 const isAuthenticationPath = (pathname: string) =>
   authenticationPaths.some(
@@ -242,6 +243,25 @@ export const layout: RunTimeLayoutConfig = ({
     // 自定义 403 页面
     // unAccessible: <div>unAccessible</div>,
     ...initialState?.settings,
+    ...(/^\/short-drama-creation\/?$/.test(history.location.pathname) &&
+      initialState?.selectedTenant && {
+        menuRender: false as const,
+        headerRender: false as const,
+        footerRender: false as const,
+        bgLayoutImgList: [],
+        contentStyle: { padding: 0, margin: 0 },
+        childrenRender: (children: React.ReactNode) => (
+          <React.Suspense fallback={null}>
+            <FlowFrame
+              key={`${initialState.currentUser?.userid}:${initialState.currentTenantId}`}
+              state={initialState}
+              onChange={refreshTenantContext}
+            >
+              {children}
+            </FlowFrame>
+          </React.Suspense>
+        ),
+      }),
   };
 };
 

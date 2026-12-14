@@ -1,16 +1,13 @@
-import AssetExtractionSkillSelect, { defaultAssetExtractionSkill } from '@/components/AssetExtractionSkillSelect';
+import AssetExtractionSkillSelect, {
+  defaultAssetExtractionSkill,
+} from '@/components/AssetExtractionSkillSelect';
 import {
   CameraOutlined,
   CloseOutlined,
   CopyOutlined,
-  DownOutlined,
-  FileTextOutlined,
-  GlobalOutlined,
-  InfoCircleOutlined,
   PictureOutlined,
   SettingOutlined,
   UploadOutlined,
-  VideoCameraOutlined,
 } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
 import { history, useModel } from '@umijs/max';
@@ -19,7 +16,6 @@ import {
   Button,
   Empty,
   Flex,
-  Input,
   Modal,
   Popover,
   Radio,
@@ -68,12 +64,16 @@ import {
   startProjectCoverUpload,
 } from './service';
 import usePlatformStyleGallery from './usePlatformStyleGallery';
+import ExampleGallery from './ExampleGallery';
+import { type Example, examples } from './examples';
+import FlowIcon from './FlowIcon';
+import useStoryDraft from './useStoryDraft';
 
 type DramaRegion = 'domestic' | 'overseas';
 
 const inspirationTabs = [
-  { key: 'domestic', label: '国内剧', icon: <VideoCameraOutlined /> },
-  { key: 'overseas', label: '海外剧', icon: <GlobalOutlined /> },
+  { key: 'domestic', label: '国内剧' },
+  { key: 'overseas', label: '海外剧' },
 ] as const;
 const inspirationPageSize = 8;
 
@@ -109,7 +109,16 @@ const ShortDramaCreationPage = () => {
   const { message } = App.useApp();
   const { initialState } = useModel('@@initialState');
   const isAdmin = initialState?.currentUser?.access === 'admin';
-  const tenantId = getCurrentTenantId();
+  const tenantId = initialState?.currentTenantId ?? getCurrentTenantId();
+  const userId = initialState?.currentUser?.userid;
+  const draft = useStoryDraft(
+    userId && tenantId ? `story-draft:${tenantId}:${userId}` : undefined,
+  );
+  const [example, setExample] = useState<Example>();
+  const [expanded, setExpanded] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const scriptField = useRef<HTMLTextAreaElement>(null);
+  const importFile = useRef<((file: File) => void) | null>(null);
   const [styleOpen, setStyleOpen] = useState(false);
   const [openPanel, setOpenPanel] = useState<'creation' | 'more'>();
   const creationTriggerRef = useRef<HTMLButtonElement>(null);
@@ -128,7 +137,7 @@ const ShortDramaCreationPage = () => {
     return () => document.removeEventListener('keydown', closeOnEscape);
   }, [openPanel]);
   const [activeTab, setActiveTab] = useState<DramaRegion>('domestic');
-  const [scriptDraft, setScriptDraft] = useState('');
+  const scriptDraft = draft.text;
   const [scriptSourceLabel, setScriptSourceLabel] = useState<string>();
   const [coverFileName, setCoverFileName] = useState<string>();
   const [coverPreviewUrl, setCoverPreviewUrl] = useState<string>();
@@ -167,6 +176,8 @@ const ShortDramaCreationPage = () => {
   const lastPaginationScrollVersionRef = useRef(-1);
   const detailRequestRef = useRef(0);
   const [projectForm, setProjectForm] = useState<Partial<ProjectFormValues>>({
+    name: draft.name,
+    scriptName: draft.name,
     coverSource: 'FIRST_FRAME',
     aspectRatio: '16:9',
     videoResolution: '720p',
@@ -322,6 +333,23 @@ const ShortDramaCreationPage = () => {
   const updateForm = (next: Partial<ProjectFormValues>) => {
     setProjectForm((current) => ({ ...current, ...next }));
   };
+  const rename = (name: string) => {
+    draft.setName(name);
+    updateForm({ name, scriptName: name });
+  };
+  useEffect(() => {
+    if (!expanded || example || styleOpen || openPanel) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (
+        event.key === 'Escape' &&
+        !event.defaultPrevented &&
+        !document.querySelector('.ant-modal-wrap:not([style*="display: none"])')
+      )
+        setExpanded(false);
+    };
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [expanded, example, styleOpen, openPanel]);
 
   const openInspirationDetail = async (item: InspirationCreation) => {
     const request = ++detailRequestRef.current;
@@ -445,6 +473,7 @@ const ShortDramaCreationPage = () => {
         initialScriptContent: scriptDraft.trim() || undefined,
       };
       const response = await createProject(payload);
+      draft.clear();
       let coverBound = true;
       if (projectForm.coverSource === 'UPLOAD' && coverUploadSessionToken) {
         try {
@@ -600,9 +629,17 @@ const ShortDramaCreationPage = () => {
       </div>
       <AssetExtractionSkillSelect
         value={projectForm.assetExtractionSkillCode}
-        onChange={(assetExtractionSkillCode) => updateForm({ assetExtractionSkillCode })}
+        onChange={(assetExtractionSkillCode) =>
+          updateForm({ assetExtractionSkillCode })
+        }
       />
-      <AssetExtractionSkillSelect storyboard value={projectForm.storyboardSkillVersion} onChange={(storyboardSkillVersion) => updateForm({ storyboardSkillVersion })} />
+      <AssetExtractionSkillSelect
+        storyboard
+        value={projectForm.storyboardSkillVersion}
+        onChange={(storyboardSkillVersion) =>
+          updateForm({ storyboardSkillVersion })
+        }
+      />
       <div className={styles.popoverRow}>
         <span>生成音频</span>
         <Switch
@@ -654,145 +691,203 @@ const ShortDramaCreationPage = () => {
       </div>
     </section>
   );
+  const fullLabel = expanded ? '收起编辑区' : '展开编辑区';
   const composer = (
-    <div className={styles.creationShell}>
-      <header className={styles.intro}>
-        <div>
-          <div className={styles.eyebrow}>A NEW STORY STARTS HERE</div>
-          <Typography.Title className={styles.heroTitle} level={1}>
-            今天想创作<span>什么样的故事?</span>
-          </Typography.Title>
-          <p>写下故事，选好画风。你的下一部短剧，从这里开始。</p>
-        </div>
-        <span className={styles.creationBadge}>
-          <VideoCameraOutlined /> AI 短剧创作
-        </span>
+    <div className="workspace">
+      <header className="intro">
+        <h1>
+          今天想创作<em>什么样的故事？</em>
+        </h1>
       </header>
-      <section className={styles.scriptPanel} aria-label="剧本输入与创作配置">
-        <div className={styles.composerHeading}>
-          <FileTextOutlined />
-          <Input
+      <section
+        className={`editor ${expanded ? 'expanded' : ''} ${dragging ? 'dragging' : ''}`}
+        aria-label="剧本输入与创作配置"
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes('Files')) {
+            event.preventDefault();
+            setDragging(true);
+          }
+        }}
+        onDragLeave={(event) => {
+          if (
+            !(
+              event.relatedTarget instanceof Node &&
+              event.currentTarget.contains(event.relatedTarget)
+            )
+          )
+            setDragging(false);
+        }}
+        onDrop={(event) => {
+          setDragging(false);
+          const file = event.dataTransfer.files[0];
+          if (file) {
+            event.preventDefault();
+            importFile.current?.(file);
+          }
+        }}
+      >
+        <div className="panel-head">
+          <FlowIcon name="file" />
+          <input
+            className="story-name"
             aria-label="剧本名称"
-            variant="borderless"
             maxLength={200}
-            placeholder="为故事起个名字"
-            value={projectForm.scriptName || ''}
-            onChange={(event) =>
-              updateForm({
-                name: event.target.value,
-                scriptName: event.target.value,
-              })
-            }
+            placeholder="给故事起个名字"
+            value={draft.name}
+            onChange={(event) => rename(event.target.value)}
           />
-          <ScriptContentImport
-            className={styles.uploadButton}
-            currentContent={scriptDraft}
-            buttonLabel="导入剧本"
-            onImport={(content, sourceLabel) => {
-              setScriptDraft(content);
-              setScriptSourceLabel(sourceLabel);
-              updateForm({ initialScriptContent: content });
-            }}
-          />
+          <div className="head-tools">
+            <button
+              type="button"
+              className="example"
+              onClick={() => setExample(examples[0])}
+            >
+              <FlowIcon name="example" />
+              示例剧本
+            </button>
+            <ScriptContentImport
+              className="outline"
+              icon={<FlowIcon name="upload" />}
+              fileHandler={importFile}
+              currentContent={scriptDraft}
+              buttonLabel="导入剧本"
+              onImport={(content, sourceLabel) => {
+                draft.setText(content);
+                setScriptSourceLabel(sourceLabel);
+                if (!draft.name.trim() && sourceLabel.startsWith('已导入：'))
+                  rename(
+                    sourceLabel
+                      .slice(4)
+                      .replace(/\.[^.]+$/, '')
+                      .slice(0, 200),
+                  );
+              }}
+            />
+          </div>
         </div>
-        <Input.TextArea
+        <textarea
           aria-label="剧本内容"
-          autoSize={false}
-          className={styles.scriptTextarea}
+          className="story-script"
           maxLength={200000}
+          ref={scriptField}
+          spellCheck={false}
           onChange={(event) => {
-            setScriptDraft(event.target.value);
-            updateForm({ initialScriptContent: event.target.value });
+            draft.setText(event.target.value);
+            setScriptSourceLabel(undefined);
           }}
-          placeholder="复制粘贴剧本，或导入文件（支持 txt、md、docx）"
+          placeholder="在这里输入或粘贴剧本、小说，也可以拖入文件…"
           value={scriptDraft}
         />
-        <div className={styles.writingMeta}>
-          <span>{scriptSourceLabel || '支持剧本 / 小说内容'}</span>
-          <span>{scriptDraft.length.toLocaleString()} / 200,000 字</span>
-        </div>
-        <div className={styles.composerDock}>
-          <Popover
-            trigger="click"
-            placement="bottomLeft"
-            arrow={false}
-            open={openPanel === 'creation'}
-            onOpenChange={(open) => setOpenPanel(open ? 'creation' : undefined)}
-            content={creationSettings}
-          >
-            <Button
-              ref={creationTriggerRef}
-              className={styles.dockControl}
-              aria-label="创作设定"
-              aria-haspopup="dialog"
-              aria-expanded={openPanel === 'creation'}
-            >
-              <GlobalOutlined />
-              <span>
-                {activeTab === 'domestic' ? '国内剧' : '海外剧'} ·{' '}
-                {projectForm.fileFormat === 'NOVEL' ? '小说' : '剧本'} ·{' '}
-                {projectForm.scriptType === 'COMMENTARY_COMIC'
-                  ? '解说漫'
-                  : '精品剧'}
-              </span>
-              <DownOutlined />
-            </Button>
-          </Popover>
-          <Button
-            className={styles.styleTrigger}
-            aria-label="选择画风"
+        <div className="status">
+          <span>
+            {scriptSourceLabel || draft.status || '支持 TXT、MD、DOCX 文件'}
+          </span>
+          <span className="count">
+            {scriptDraft.length.toLocaleString('en-US')} / 200,000 字
+          </span>
+          <button
+            type="button"
+            className="square small full"
+            title={fullLabel}
+            aria-label={fullLabel}
             onClick={() => {
-              setOpenPanel(undefined);
-              setStyleOpen(true);
+              setExpanded(!expanded);
+              scriptField.current?.focus({ preventScroll: true });
             }}
           >
-            {projectForm.visualStyleVersion !== 'V2' &&
-            selectedStyle?.imageUrl ? (
-              <LazyMediaImage
-                native
-                src={selectedStyle.imageUrl}
-                alt=""
-                height={28}
-                width={40}
-              />
-            ) : (
-              <PictureOutlined />
-            )}
-            <span>{projectForm.visualStyle || '选择画风'}</span>
-            <DownOutlined />
-          </Button>
-          <Select
-            className={styles.ratioControl}
-            aria-label="画面比例"
-            variant="borderless"
-            value={projectForm.aspectRatio}
-            options={aspectRatioOptions}
-            onChange={(value) => updateForm({ aspectRatio: value })}
-          />
-          <Popover
-            trigger="click"
-            placement="bottomRight"
-            arrow={false}
-            open={openPanel === 'more'}
-            onOpenChange={(open) => setOpenPanel(open ? 'more' : undefined)}
-            content={moreSettings}
-          >
-            <Button
-              ref={moreTriggerRef}
-              className={styles.dockControl}
-              aria-label="更多设置"
-              aria-haspopup="dialog"
-              aria-expanded={openPanel === 'more'}
+            <FlowIcon name={expanded ? 'shrink' : 'expand'} />
+          </button>
+        </div>
+        <div className="actions">
+          <div className="tools">
+            <Popover
+              trigger="click"
+              placement="bottomLeft"
+              arrow={false}
+              open={openPanel === 'creation'}
+              onOpenChange={(open) =>
+                setOpenPanel(open ? 'creation' : undefined)
+              }
+              content={creationSettings}
             >
-              <SettingOutlined />
-              <span>更多设置</span>
-              <DownOutlined />
-            </Button>
-          </Popover>
-          <div className={styles.createAction}>
+              <button
+                ref={creationTriggerRef}
+                className="tool"
+                type="button"
+                aria-label="创作设定"
+                aria-haspopup="dialog"
+                aria-expanded={openPanel === 'creation'}
+              >
+                <FlowIcon name="world" />
+                <span>
+                  {activeTab === 'domestic' ? '国内剧' : '海外剧'} ·{' '}
+                  {projectForm.fileFormat === 'NOVEL' ? '小说 · ' : ''}
+                  {projectForm.scriptType === 'COMMENTARY_COMIC'
+                    ? '解说漫'
+                    : '精品剧'}
+                </span>
+                <FlowIcon name="down" />
+              </button>
+            </Popover>
+            <button
+              className="tool style-trigger"
+              type="button"
+              aria-label="选择画风"
+              onClick={() => {
+                setOpenPanel(undefined);
+                setStyleOpen(true);
+              }}
+            >
+              {projectForm.visualStyleVersion !== 'V2' &&
+              selectedStyle?.imageUrl ? (
+                <LazyMediaImage
+                  native
+                  src={selectedStyle.imageUrl}
+                  alt=""
+                  height={24}
+                  width={31}
+                />
+              ) : (
+                <PictureOutlined />
+              )}
+              <span>{projectForm.visualStyle || '选择画风'}</span>
+              <FlowIcon name="down" />
+            </button>
+            <Select
+              className="tool ratio"
+              prefix={<FlowIcon name="ratio" />}
+              suffixIcon={<FlowIcon name="down" />}
+              aria-label="画面比例"
+              variant="borderless"
+              value={projectForm.aspectRatio}
+              options={aspectRatioOptions}
+              onChange={(value) => updateForm({ aspectRatio: value })}
+            />
+            <Popover
+              trigger="click"
+              placement="bottomRight"
+              arrow={false}
+              open={openPanel === 'more'}
+              onOpenChange={(open) => setOpenPanel(open ? 'more' : undefined)}
+              content={moreSettings}
+            >
+              <button
+                ref={moreTriggerRef}
+                className="tool"
+                type="button"
+                aria-label="更多设置"
+                aria-haspopup="dialog"
+                aria-expanded={openPanel === 'more'}
+              >
+                <FlowIcon name="settings" />
+                <span>更多设置</span>
+              </button>
+            </Popover>
+          </div>
+          <div className="create-action">
             <PointEstimateButton
               tenantId={tenantId}
-              displayMode="points"
+              compact
               operations={
                 scriptDraft.trim()
                   ? [
@@ -806,7 +901,7 @@ const ShortDramaCreationPage = () => {
                     ]
                   : []
               }
-              className={styles.startButton}
+              className="primary"
               loading={submitting}
               onClick={submitProject}
               type="primary"
@@ -814,67 +909,69 @@ const ShortDramaCreationPage = () => {
                 projectForm.visualStyleVersion === 'V2' &&
                 !projectForm.visualStyleCode
               }
-              icon={
-                <svg
-                  aria-hidden="true"
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.7"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="m12 3 2.7 6.3L21 12l-6.3 2.7L12 21l-2.7-6.3L3 12l6.3-2.7zM20 2v4m-2-2h4" />
-                </svg>
-              }
+              icon={<FlowIcon name="spark" />}
             >
               开始创作
             </PointEstimateButton>
           </div>
         </div>
+        <div className="dropHint">松开鼠标，导入剧本</div>
       </section>
-      <div className={styles.uploadHint}>
-        <InfoCircleOutlined /> 请确认你拥有所导入剧本的合法版权
-      </div>
-      <section className={styles.inspirationSection}>
-        <Flex align="center" justify="space-between">
-          <Typography.Text className={styles.sectionTitle}>
-            灵感广场
-          </Typography.Text>
-          {isAdmin && (
-            <Tooltip title="管理灵感广场">
-              <Button
-                aria-label="管理灵感广场"
-                icon={<SettingOutlined />}
-                type="text"
-                onClick={() => setManagementOpen(true)}
+      <p className="note">
+        <FlowIcon name="shield" />
+        请确保你拥有所导入剧本的合法版权
+      </p>
+      <ExampleGallery
+        selected={example}
+        select={setExample}
+        hasDraft={!!(draft.name.trim() || scriptDraft.trim())}
+        apply={(item) => {
+          rename(item.name);
+          draft.setText(item.text);
+          setScriptSourceLabel(undefined);
+          const style = styleGallery.find((s) => s.name === item.style);
+          if (style) applyStyleSelection(style);
+          scriptField.current?.focus();
+          if (scriptField.current) scriptField.current.scrollTop = 0;
+        }}
+      />
+      {(isAdmin || inspirationGallery.length > 0 || inspirationLoading) && (
+        <section className={styles.inspirationSection}>
+          <Flex align="center" justify="space-between">
+            <h2 className={styles.sectionTitle}>平台灵感</h2>
+            {isAdmin && (
+              <Tooltip title="管理灵感广场">
+                <Button
+                  aria-label="管理灵感广场"
+                  icon={<SettingOutlined />}
+                  type="text"
+                  onClick={() => setManagementOpen(true)}
+                />
+              </Tooltip>
+            )}
+          </Flex>
+          <Spin spinning={inspirationLoading && !inspirationGallery.length}>
+            {inspirationGallery.length ? (
+              <InspirationGallery
+                items={inspirationGallery}
+                onSelect={(item) => {
+                  void openInspirationDetail(item);
+                }}
               />
-            </Tooltip>
-          )}
-        </Flex>
-        <Spin spinning={inspirationLoading && !inspirationGallery.length}>
-          {inspirationGallery.length ? (
-            <InspirationGallery
-              items={inspirationGallery}
-              onSelect={(item) => {
-                void openInspirationDetail(item);
-              }}
-            />
-          ) : (
-            <Empty description="暂无灵感内容" />
-          )}
-          {inspirationHasMore && (
-            <div
-              className={styles.inspirationLoadMore}
-              ref={inspirationBottomRef}
-            >
-              {inspirationLoading ? '加载中...' : ''}
-            </div>
-          )}
-        </Spin>
-      </section>
+            ) : (
+              <Empty description="暂无灵感内容" />
+            )}
+            {inspirationHasMore && (
+              <div
+                className={styles.inspirationLoadMore}
+                ref={inspirationBottomRef}
+              >
+                {inspirationLoading ? '加载中...' : ''}
+              </div>
+            )}
+          </Spin>
+        </section>
+      )}
     </div>
   );
   const styleModal = (
@@ -963,7 +1060,7 @@ const ShortDramaCreationPage = () => {
   );
 
   return (
-    <PageContainer className={styles.pageContainer} title={false}>
+    <>
       {composer}
       {styleModal}
       {isAdmin && (
@@ -1082,7 +1179,7 @@ const ShortDramaCreationPage = () => {
           </Spin>
         )}
       </Modal>
-    </PageContainer>
+    </>
   );
 };
 

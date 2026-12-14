@@ -360,6 +360,7 @@ const StoryboardCardView = ({
     add,
     copy,
     remove,
+    openDirector,
     capture: onCaptureVideo,
     extractAudio: onExtractAudio,
     erase: onEraseVideo,
@@ -808,6 +809,17 @@ const StoryboardCardView = ({
             onBlur={() => saveScript()}
             autoSize={{ minRows: 4, maxRows: 5 }}
           />
+          <label className="storyboard-script-duration">镜头时长（秒）{' '}
+            <input key={`${item.id}:${item.durationSeconds}`} type="number" min={1} max={600} step={1}
+              defaultValue={item.durationSeconds ?? ''}
+              onChange={() => updateDraft({})}
+              onBlur={({ currentTarget }) => {
+                const durationSeconds = currentTarget.valueAsNumber;
+                if (currentTarget.validity.valid && Number.isInteger(durationSeconds) && durationSeconds !== item.durationSeconds) {
+                  void saveFields({ durationSeconds });
+                }
+              }} />
+          </label>
 
           {item.assetReferences !== undefined ? (
             <StoryboardVoiceGenerator
@@ -1042,11 +1054,11 @@ const StoryboardCardView = ({
                   return current.saveFields({ videoPrompt: plainTextFromDocument(document), promptDocument: document });
               },
             })}>AI 优化提示词</Button>
-            <span className="storyboard-director-label">
+            <button type="button" className="storyboard-director-label" disabled={!canCaptureVideo} onClick={openDirector}>
               <ThunderboltOutlined />
               <span>3D导演台</span>
               <small>Beta</small>
-            </span>
+            </button>
             </div>
           </div>
           {videoTask?.referenceDiagnostics?.omitted?.length ? (
@@ -1121,7 +1133,9 @@ const StoryboardCardView = ({
                 onClick={() => void copyPrompt()}
               />
             </Flex>
-            {saveStatus === 'error' ? (
+            {saveStatus === 'conflict' ? (
+              <span role="alert">分镜已在其他页面更新，请先保留修改，再刷新核对。</span>
+            ) : saveStatus === 'error' ? (
               <Button
                 type="link"
                 danger

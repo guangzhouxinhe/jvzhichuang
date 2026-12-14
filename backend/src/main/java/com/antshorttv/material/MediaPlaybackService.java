@@ -58,6 +58,33 @@ public class MediaPlaybackService {
         return issue(projectId, resourceId, kind, kind.permission);
     }
 
+    public DeliveryGrant promptMaterial(Long projectId, Long materialId, boolean video) {
+        var rows = jdbc.query("""
+            select m.tenant_id,m.storage_path from material m
+            join project p on p.id=m.project_id and p.tenant_id=m.tenant_id and p.deleted_at is null
+            where m.id=? and m.project_id=? and m.material_type=? and m.deleted_at is null and m.status='ACTIVE'
+            """, (row, index) -> new PlaybackResource(row.getLong(1), projectId, row.getString(2), null, null),
+            materialId, projectId, video ? "VIDEO" : "AUDIO");
+        if (rows.isEmpty()) throw unavailableMaterial();
+        var material = rows.get(0);
+        Long userId = permissions.require(material.tenantId(), projectId,
+            video ? "AI_VIDEO_TASK:VIEW" : "AI_VOICE_TASK:VIEW").userId();
+        String key;
+        try {
+            String path = material.objectKey();
+            key = keys.objectKey(path != null && path.startsWith("/") ? path.substring(1) : path);
+        } catch (IllegalArgumentException exception) {
+            throw unavailableMaterial();
+        }
+        if (!key.startsWith("materials/" + material.tenantId() + "/" + projectId + "/")) throw unavailableMaterial();
+        return grants.issue(new DeliveryGrantRequest(material.tenantId(), projectId, userId,
+            "MATERIAL", materialId, "material-" + materialId, video ? "VIDEO" : "AUDIO", key, video));
+    }
+
+    private BusinessException unavailableMaterial() {
+        return new BusinessException(ErrorCode.NOT_FOUND, "参考素材不可播放。");
+    }
+
     public DeliveryGrant download(Long projectId, Long resultId) {
         return issue(projectId, resultId, ResourceKind.AI_VIDEO_RESULT, "AI_VIDEO_RESULT:DOWNLOAD");
     }

@@ -12,7 +12,7 @@ import {
   Typography,
 } from 'antd';
 import type { MenuProps } from 'antd';
-import { useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useImperativeHandle, useRef, useState } from 'react';
 import {
   parseScriptFile,
   queryReviewProject,
@@ -24,6 +24,8 @@ import {
 } from './service';
 
 type ScriptContentImportProps = {
+  fileHandler?: RefObject<((file: File) => void) | null>;
+  icon?: ReactNode;
   buttonLabel?: string;
   className?: string;
   disabled?: boolean;
@@ -41,9 +43,12 @@ const supportedExtensions = new Set(['txt', 'md', 'docx']);
 
 const extensionOf = (fileName: string) => fileName.split('.').pop()?.toLowerCase() || '';
 
-const ScriptContentImport = ({ buttonLabel, className, disabled = false, localOnly = false, currentContent, onImport }: ScriptContentImportProps) => {
+const ScriptContentImport = ({ buttonLabel, className, disabled = false, localOnly = false, currentContent, onImport, fileHandler, icon }: ScriptContentImportProps) => {
   const { message, modal } = App.useApp();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const sequence = useRef(0);
+  const latestContent = useRef(currentContent);
+  latestContent.current = currentContent;
   const [reviewOpen, setReviewOpen] = useState(false);
   const [projects, setProjects] = useState<Array<ReviewProjectSummary & Partial<ReviewProjectMetrics>>>([]);
   const [projectsLoading, setProjectsLoading] = useState(false);
@@ -58,7 +63,11 @@ const ScriptContentImport = ({ buttonLabel, className, disabled = false, localOn
       message.error('剧本文件中没有可用文字');
       return;
     }
-    if (!currentContent.trim()) {
+    if (fileHandler && normalized.length > 200000) {
+      message.error('正文超过 200,000 字，请拆分后导入');
+      return;
+    }
+    if (!latestContent.current.trim()) {
       onImport(normalized, label);
       onApplied?.();
       return;
@@ -76,7 +85,8 @@ const ScriptContentImport = ({ buttonLabel, className, disabled = false, localOn
   };
 
   const handleFile = async (file?: File) => {
-    if (!file) return;
+    if (!file || disabled) return;
+    const request = ++sequence.current;
     const extension = extensionOf(file.name);
     if (!supportedExtensions.has(extension)) {
       message.error('仅支持 txt、md、docx 文件');
@@ -86,13 +96,14 @@ const ScriptContentImport = ({ buttonLabel, className, disabled = false, localOn
       const content = extension === 'docx'
         ? (await parseScriptFile(file)).data?.content || ''
         : await file.text();
-      applyCandidate(content, `已导入：${file.name}`);
+      if (request === sequence.current) applyCandidate(content, `已导入：${file.name}`);
     } catch {
       message.error('剧本文件读取失败');
     } finally {
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
+  useImperativeHandle(fileHandler, () => handleFile);
 
   const loadReviewProjects = async () => {
     setProjectsLoading(true);
@@ -163,7 +174,7 @@ const ScriptContentImport = ({ buttonLabel, className, disabled = false, localOn
           onClick={localOnly ? () => fileInputRef.current?.click() : undefined}
           aria-label={buttonLabel || '导入剧本内容'}
           className={className}
-          icon={buttonLabel ? <FolderOpenOutlined /> : <PlusOutlined />}
+          icon={icon ?? (buttonLabel ? <FolderOpenOutlined /> : <PlusOutlined />)}
           shape={buttonLabel ? 'default' : 'circle'}
           type={buttonLabel ? 'default' : 'text'}
         >

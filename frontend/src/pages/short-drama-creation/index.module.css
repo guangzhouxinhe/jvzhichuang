@@ -1,218 +1,8 @@
-.pageContainer :global(.ant-pro-page-container-children-container) {
-  padding: 0;
-}
-.pageContainer {
-  margin: 0;
-}
-.creationShell {
-  min-height: calc(100vh - 56px);
-  padding: 48px clamp(24px, 4vw, 72px) 64px;
-  background: var(--app-color-bg-layout);
-}
-.intro {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  max-width: 1320px;
-  margin: 0 auto 28px;
-  gap: 24px;
-}
-.eyebrow {
-  margin-bottom: 14px;
-  color: var(--app-color-text-secondary);
-  font-size: 11px;
-  letter-spacing: 2px;
-  font-weight: 600;
-}
-.intro .heroTitle {
-  margin: 0 0 12px;
-  color: var(--app-color-text);
-  font-size: clamp(24px, 2.5vw, 34px);
-  font-weight: 650;
-  letter-spacing: -1px;
-}
-.heroTitle span {
-  margin-left: 8px;
-  color: var(--app-color-primary);
-}
-.intro p {
-  margin: 0;
-  color: var(--app-color-text-secondary);
-  font-size: 14px;
-  line-height: 1.8;
-}
-.creationBadge {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  gap: 8px;
-  padding: 9px 14px;
-  border: 1px solid var(--app-color-border);
-  border-radius: 24px;
-  color: var(--app-color-primary);
-  background: var(--app-color-bg-container);
-  font-size: 12px;
-}
-.scriptPanel {
-  width: min(100%, 1320px);
-  margin: 0 auto;
-  border: 1px solid var(--app-color-border);
-  border-radius: 20px;
-  background: var(--app-color-bg-container);
-  box-shadow: 0 10px 36px
-    color-mix(in srgb, var(--app-color-text) 5%, transparent);
-  transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
-}
-.scriptPanel:focus-within {
-  border-color: color-mix(
-    in srgb,
-    var(--app-color-primary) 45%,
-    var(--app-color-border)
-  );
-  box-shadow: 0 10px 36px
-    color-mix(in srgb, var(--app-color-primary) 7%, transparent);
-}
-.composerHeading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 24px;
-  padding: 16px 0;
-  border-bottom: 1px solid var(--app-color-border-secondary);
-  color: var(--app-color-text-secondary);
-}
-.composerHeading > :where(.ant-input) {
-  flex: 1;
-  min-width: 0;
-  padding-inline: 4px;
-  color: var(--app-color-text);
-  font-size: 16px;
-  font-weight: 600;
-}
-.uploadButton {
-  flex-shrink: 0;
-  height: 36px;
-  color: var(--app-color-text-secondary);
-  font-size: 13px;
-}
-.scriptPanel .scriptTextarea {
-  height: 228px;
-  padding: 24px 28px 12px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  resize: vertical;
-  color: var(--app-color-text);
-  font-size: 15px;
-  line-height: 1.9;
-  box-shadow: none;
-  min-height: 160px;
-  max-height: 480px;
-}
-.scriptTextarea::placeholder {
-  color: var(--app-color-text-tertiary);
-}
-.writingMeta {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 0 28px 18px;
-  color: var(--app-color-text-secondary);
-  font-size: 12px;
-}
-.writingMeta > span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.writingMeta > span:last-child {
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-}
-.composerDock {
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  gap: 8px;
-  margin: 0 16px;
-  padding: 14px 4px;
-  border-top: 1px solid var(--app-color-border-secondary);
-}
-.dockControl,
-.styleTrigger {
-  display: inline-flex;
-  align-items: center;
-  height: 42px;
-  gap: 8px;
-  padding: 0 12px;
-  border-color: transparent;
-  border-radius: 10px;
-  background: var(--app-color-fill-secondary);
-  color: var(--app-color-text);
-  font-size: 13px;
-  box-shadow: none;
-}
-.dockControl {
-  flex-shrink: 0;
-}
-.dockControl :where(.anticon-down),
-.styleTrigger :where(.anticon-down) {
-  color: var(--app-color-text-secondary);
-  font-size: 10px;
-}
-.styleTrigger {
-  min-width: 140px;
-  max-width: 240px;
-}
-.styleTrigger > span:not(:where(.anticon)) {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.styleTrigger img {
-  border-radius: 5px;
-  object-fit: cover;
-}
-.ratioControl {
-  flex: 0 0 88px;
-  min-width: 88px;
-  height: 42px;
-  border-radius: 10px;
-  background: var(--app-color-fill-secondary);
-}
-.createAction {
-  display: flex;
-  align-items: center;
-  margin-left: auto;
-  padding-left: 8px;
-  flex-shrink: 0;
-}
-.startButton {
-  min-width: 100px;
-  height: 42px;
-  border: 0;
-  border-radius: 10px;
-  padding: 0 22px;
-  background: var(--app-color-primary);
-  font-size: 16px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  box-shadow: 0 4px 12px
-    color-mix(in srgb, var(--app-color-primary) 18%, transparent);
-}
-.uploadHint {
-  display: flex;
-  justify-content: center;
-  gap: 7px;
-  align-items: center;
-  margin: 14px auto 0;
-  color: var(--app-color-text-secondary);
-  font-size: 12px;
-}
 .settingsPopover {
+  max-height: calc(45dvh - 52px);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #395468 transparent;
   width: min(320px, calc(100vw - 56px));
   padding: 8px;
 }
@@ -300,6 +90,7 @@
   font-weight: 600;
 }
 .inspirationGrid {
+  background: var(--app-color-bg-layout);
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
@@ -621,69 +412,11 @@
 }
 
 @media (max-width: 1200px) {
-  .composerDock {
-    gap: 4px;
-    margin-inline: 12px;
-  }
-  .dockControl,
-  .styleTrigger {
-    gap: 6px;
-    padding-inline: 8px;
-    font-size: 12px;
-  }
-  .styleTrigger {
-    min-width: 100px;
-    max-width: 180px;
-  }
-  .startButton {
-    min-width: 80px;
-    padding-inline: 16px;
-  }
   .inspirationGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (max-width: 960px) {
-  .creationShell {
-    padding: 32px 24px 48px;
-  }
-  .creationBadge {
-    display: none;
-  }
-  .composerDock {
-    flex-wrap: wrap;
-  }
-  .createAction {
-    margin-left: auto;
-  }
-}
 @media (max-width: 600px) {
-  .creationShell {
-    padding: 28px 16px 40px;
-  }
-  .intro .heroTitle {
-    line-height: 1.5;
-    letter-spacing: 0;
-  }
-  .heroTitle span {
-    display: block;
-    margin-left: 0;
-  }
-  .composerHeading {
-    margin-inline: 16px;
-    padding-block: 12px;
-  }
-  .scriptPanel .scriptTextarea {
-    padding-inline: 16px;
-    font-size: 16px;
-  }
-  .writingMeta {
-    padding-inline: 16px;
-    gap: 8px;
-  }
-  .styleTrigger {
-    max-width: 165px;
-  }
   .inspirationGrid {
     grid-template-columns: 1fr;
   }
@@ -708,7 +441,6 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .scriptPanel,
   .inspirationCard,
   .inspirationCard img,
   .inspirationOverlay {

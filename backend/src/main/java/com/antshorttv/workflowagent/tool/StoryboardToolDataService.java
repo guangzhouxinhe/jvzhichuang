@@ -5,6 +5,7 @@ import com.antshorttv.common.ErrorCode;
 import com.antshorttv.project.StoryboardSkillVersion;
 import com.antshorttv.script.StoryboardAssetReferenceEntity;
 import com.antshorttv.script.StoryboardAssetReferenceRepository;
+import com.antshorttv.workflowagent.skill.StoryboardPromptLayout;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -359,6 +360,7 @@ public class StoryboardToolDataService {
         StoryboardSkillVersion skillVersion
     ) {
         List<ValidatedStoryboard> values = new ArrayList<>();
+        var layout = context.runState().get(StoryboardPromptLayout.RUN_STATE_KEY, StoryboardPromptLayout.class);
         Map<String, IndexedSegment> byId = new LinkedHashMap<>();
         List<IndexedSegment> required = new ArrayList<>();
         List<IndexedSegment> sounds = new ArrayList<>();
@@ -452,7 +454,7 @@ public class StoryboardToolDataService {
                 if (!locked.isEmpty()) materials = mergeLockedMaterials(materials, locked);
             }
             ArrayNode frames = resolveVideoFrames(context, board);
-            RenderedPrompt prompt = render(visualStyle, validatedBoard, total, materials, frames);
+            RenderedPrompt prompt = render(visualStyle, validatedBoard, materials, frames, layout);
             values.add(new ValidatedStoryboard(storyboardNo, total, validatedBoard, prompt,
                 materials.pending() ? "ASSET_PENDING" : "BOUND", materials));
         }
@@ -684,16 +686,22 @@ public class StoryboardToolDataService {
         return frames;
     }
 
-    private RenderedPrompt render(String visualStyle, JsonNode board, BigDecimal total, MaterialSet materialSet, ArrayNode frames) {
+    private RenderedPrompt render(String visualStyle, JsonNode board, MaterialSet materialSet, ArrayNode frames,
+                                  StoryboardPromptLayout layout) {
         ObjectNode document = json.createObjectNode();
         document.put("version", 3);
         ArrayNode nodes = document.putArray("nodes");
         StringBuilder text = new StringBuilder();
-        text.append("画风: ").append(visualStyle).append('\n');
-        text.append(FIXED_MEDIA_CONSTRAINT).append("\n\n### 素材引用\n\n");
-        appendReferences(text, materialSet.materials, AssetKind.CHARACTER, "【人物】\n");
-        appendReferences(text, materialSet.materials, AssetKind.SCENE, "【场景】\n");
-        appendReferences(text, materialSet.materials, AssetKind.PROP, "【道具】\n");
+        boolean compact = layout != null;
+        if (compact) {
+            text.append("素材绑定：\n");
+        } else {
+            text.append("画风: ").append(visualStyle).append('\n');
+            text.append(FIXED_MEDIA_CONSTRAINT).append("\n\n### 素材引用\n\n");
+        }
+        appendReferences(text, materialSet.materials, AssetKind.CHARACTER, compact ? "" : "【人物】\n");
+        appendReferences(text, materialSet.materials, AssetKind.SCENE, compact ? "" : "【场景】\n");
+        appendReferences(text, materialSet.materials, AssetKind.PROP, compact ? "" : "【道具】\n");
         int nodeOffset = 0;
         if (!frames.isEmpty()) {
             text.append("【视频帧】\n");
@@ -710,20 +718,26 @@ public class StoryboardToolDataService {
             .forEach(m -> text.append(m.name).append(' '));
         text.append("\n\n时间： ").append(optionalText(board, "time"));
         text.append("\n灯光： ").append(optionalText(board, "lighting"));
-        text.append("\n分镜具体动作描述：\n");
+        if (compact) text.append("\n画风：").append(visualStyle).append("\n");
+        else text.append("\n分镜具体动作描述：\n");
         for (JsonNode shot : board.path("shots")) {
-            text.append("镜头").append(shot.path("shotNo").asInt()).append(' ');
+            text.append("镜头").append(shot.path("shotNo").asInt()).append(compact ? "（" : " ");
             addMentionNodes(nodes, text.substring(nodeOffset), materialSet.materials);
             nodes.addObject().put("type", "duration").put("shotId", shot.path("shotId").asText())
                 .put("seconds", shot.path("durationSeconds").decimalValue());
             text.append(formatDuration(shot.path("durationSeconds").decimalValue())).append('s');
             nodeOffset = text.length();
+            if (compact) text.append('）');
+            String action = requiredText(shot, "action");
             text.append('\n')
                 .append("[站位] ").append(requiredText(shot, "positioning")).append("\n")
-                .append("[动作] ").append(requiredText(shot, "action"));
+                .append("[动作] ").append(action);
             for (String field : List.of("performance", "emotion", "camera")) {
                 String value = optionalText(shot, field);
-                if (!value.isBlank()) text.append("\n[").append(switch (field) {
+                if (value.isBlank()) continue;
+                if (compact) {
+                    if (!action.contains(value)) text.append(' ').append(value);
+                } else text.append("\n[").append(switch (field) {
                     case "performance" -> "表演";
                     case "emotion" -> "情绪";
                     default -> "运镜";
@@ -733,7 +747,7 @@ public class StoryboardToolDataService {
                 String sound = segment.path("text").asText();
                 String kind = segment.path("kind").asText();
                 if (!sound.isBlank()) {
-                    text.append("\n[声音] ");
+                    text.append(compact ? "\n" : "\n[声音] ");
                     addMentionNodes(nodes, text.substring(nodeOffset), materialSet.materials);
                     ObjectNode dialogueNode = nodes.addObject().put("type", "dialogue").put("shotId", shot.path("shotId").asText())
                         .put("sourceSegmentId", segment.path("sourceSegmentId").asText())
@@ -742,17 +756,24 @@ public class StoryboardToolDataService {
                         if (segment.has(field)) dialogueNode.set(field, segment.get(field));
                     }
                     text.append(switch (kind) {
-                        case "DIALOGUE" -> "对白：";
-                        case "NARRATION" -> "旁白 VO：";
-                        default -> "内心 OS：";
+                        case "DIALOGUE" -> compact ? "[对白] " : "对白：";
+                        case "NARRATION" -> compact ? "[旁白 VO] " : "旁白 VO：";
+                        default -> compact ? "[内心 OS] " : "内心 OS：";
                     }).append(sound);
                     nodeOffset = text.length();
                 }
             }
             text.append("\n\n");
         }
-        text.append("### 约束词\n【保持一致】\n").append(FIXED_CONSISTENCY_CONSTRAINT);
-        addMentionNodes(nodes, text.substring(nodeOffset), materialSet.materials);
+        if (compact) {
+            addMentionNodes(nodes, text.substring(nodeOffset), materialSet.materials);
+            String constraints = "贯穿约束词：\n" + layout.constraints();
+            text.append(constraints);
+            addText(nodes, constraints);
+        } else {
+            text.append("### 约束词\n【保持一致】\n").append(FIXED_CONSISTENCY_CONSTRAINT);
+            addMentionNodes(nodes, text.substring(nodeOffset), materialSet.materials);
+        }
         return new RenderedPrompt(text.toString(), document);
     }
 

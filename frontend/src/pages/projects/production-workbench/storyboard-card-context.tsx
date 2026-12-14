@@ -42,6 +42,7 @@ type ProviderProps = {
     generateMissing?: (storyboard: StoryboardShot) => Promise<void>;
   };
   actions: {
+    openDirector?: (shot: StoryboardShot) => void;
     add: (shot: StoryboardShot, position: 'BEFORE' | 'AFTER') => Promise<void>; copy: (shot: StoryboardShot, position: 'BEFORE' | 'AFTER') => Promise<void>; remove: (shot: StoryboardShot) => Promise<boolean>;
     capture: (resultId: number, storyboardNo: number) => void;
     extractAudio?: (resultId: number, storyboardNo: number) => void;
@@ -198,6 +199,7 @@ export function useStoryboardMedia(id: number) {
 export function useStoryboardCardActions(id: number) {
   const scope = useScope();
   return useMemo(() => ({
+    openDirector: () => scope.current.actions.openDirector?.(shotFor(scope, id)),
     add: (position: 'BEFORE' | 'AFTER') => scope.current.actions.add(shotFor(scope, id), position),
     copy: (position: 'BEFORE' | 'AFTER') => scope.current.actions.copy(shotFor(scope, id), position),
     remove: () => scope.current.actions.remove(shotFor(scope, id)),

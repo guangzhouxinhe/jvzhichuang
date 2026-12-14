@@ -1,0 +1,68 @@
+export const brand = '/story-flow/brand.png';
+export const examples = [
+  {
+    name: '逆光来信',
+    genre: '都市情感',
+    image: '/story-flow/poster-26.webp',
+    style: '真人 · 电影质感',
+    likes: 328,
+    text: '傍晚，旧邮局。\n林夏走进即将停业的邮局，柜台上压着一封十年前的信。\n林夏：寄件人写的是我？\n老邮差抬眼看了看她，把一枚旧钥匙推过来。\n老邮差：他说，等你一个人来的时候再给你。',
+  },
+  {
+    name: '长街灯未眠',
+    genre: '古装传奇',
+    image: '/story-flow/poster-18.webp',
+    style: '古风 · 水墨',
+    likes: 267,
+    text: '暮色，长街。\n最后一盏灯亮起时，卖灯的姑娘收起了摊子。\n一名旅人拦住她，递来一张残破的地图。\n旅人：沿着这条街，能走到二十年前吗？\n姑娘停住脚步，望向城门。',
+  },
+  {
+    name: '第七次黎明',
+    genre: '科幻奇幻',
+    image: '/story-flow/poster-28.webp',
+    style: '科幻 · 未来感',
+    likes: 512,
+    text: '地球轨道，清晨。\n舷窗外出现第一缕日光。飞船已经第七次经过同一座城市。\n指挥舱传来一个孩子的声音。\n孩子：妈妈，你刚刚是不是又从我头顶飞过去了？\n沈遥伸手去拿耳机，屏幕上显示地面信号已经中断了七年。',
+  },
+  {
+    name: '夏日的尽头',
+    genre: '治愈日常',
+    image: '/story-flow/poster-39.webp',
+    style: '真人 · 日式胶片',
+    likes: 196,
+    text: '夏日午后，海边小镇。\n阿宁从渡轮下来，把那张泛黄的照片对准街角。\n十五年过去，杂货铺的风铃还在原来的位置。\n店主：你终于回来取照片了。\n她怔在门口，身后传来一阵汽笛声。',
+  },
+  {
+    name: '雾隐山河',
+    genre: '古装传奇',
+    image: '/story-flow/poster-43.webp',
+    style: '古风 · 水墨',
+    likes: 172,
+    text: '清晨，山林。\n雾中传出清脆的铃声。一匹空鞍的马从林中走出。\n守关人解下马鞍上的信筒，里面只有一片新鲜的枫叶。',
+  },
+  {
+    name: '零点之后',
+    genre: '都市情感',
+    image: '/story-flow/poster-19.webp',
+    style: '真人 · 电影质感',
+    likes: 295,
+    text: '深夜，街口。\n雨刚停，周言站在已经关门的花店前。\n电话响了。\n小满：回头。\n他转身，看见那个说要离开这座城市的人，正抱着花站在街对面。',
+  },
+  {
+    name: '凌晨四点的海',
+    genre: '治愈日常',
+    image: '/story-flow/poster-23.webp',
+    style: '真人 · 日式胶片',
+    likes: 248,
+    text: '海岸，凌晨。\n渔船陆续靠岸，阿青从保温箱里捧出一碗热汤。\n爷爷把船绳系紧。\n爷爷：第一天开店，怎么选在这个钟点？\n阿青：想让你当第一个客人啊。',
+  },
+  {
+    name: '星轨之外',
+    genre: '科幻奇幻',
+    image: '/story-flow/poster-2.webp',
+    style: '3D 高清写实',
+    likes: 372,
+    text: '天文台，夜。\n星光划过雪峰。小北从望远镜里看到一座熟悉的房子。\n他调转镜头，镜片的另一端，一个和他长得一模一样的男孩挥了挥手。',
+  },
+];
+export type Example = (typeof examples)[number];

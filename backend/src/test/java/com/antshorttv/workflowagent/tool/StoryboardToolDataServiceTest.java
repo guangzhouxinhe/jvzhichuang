@@ -1,5 +1,7 @@
 package com.antshorttv.workflowagent.tool;
 
+import com.antshorttv.workflowagent.run.WorkflowAgentSkillSnapshot;
+import com.antshorttv.workflowagent.skill.StoryboardPromptLayout;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -765,6 +767,66 @@ class StoryboardToolDataServiceTest {
             select count(*) from storyboard
              where episode_id = ? and deleted_at is null and first_frame_url is null
             """, Integer.class, episodeId)).isEqualTo(1);
+    }
+
+    @Test
+    void rendersSelectedTeamSkillLayoutWithoutLosingStructuredReferences() throws Exception {
+        String skill = """
+            ## 镜头提示词模板
+
+            ```text
+            素材绑定：
+            @图片1 为角色
+
+            ### 画面描写
+            分镜场景设定在：[平台场景绑定]
+
+            镜头X（X秒）
+            [站位] 起幅方位
+            [动作] 固定镜头
+            [对白] 原文
+
+            贯穿约束词：
+            禁止字幕、文字叠加、水印及背景音乐。
+            保留原文对白。
+            ```
+            """;
+        assertThat(StoryboardPromptLayout.resolve(java.util.List.of(
+            new WorkflowAgentSkillSnapshot("system", "system", "1", skill)))).isNull();
+        var layout = StoryboardPromptLayout.resolve(java.util.List.of(
+            new WorkflowAgentSkillSnapshot("branch", "branch", "1", skill, "TENANT", tenantId)));
+        assertThat(layout).isNotNull();
+        ToolExecutionContext execution = context();
+        execution.runState().put(StoryboardPromptLayout.RUN_STATE_KEY, layout);
+        JsonNode payload = validPayload();
+        Long assetId = insertCharacter("Serena", "serena");
+        Long variantId = insertVariant("CHARACTER", assetId);
+        ((ArrayNode) payload.path("storyboards").get(0).path("usedAssetKeys").path("characters"))
+            .add("c_" + assetId);
+        ((ObjectNode) payload.path("storyboards").get(0).path("shots").get(0))
+            .put("performance", "下颌收紧。").put("emotion", "目光迟疑。").put("camera", "保持固定。");
+
+        service.saveEpisodeStoryboards(execution, payload);
+        var row = jdbc.queryForMap("""
+            select video_prompt,prompt_document_json from storyboard
+             where episode_id=? and deleted_at is null
+            """, episodeId);
+        assertThat(row.get("video_prompt").toString())
+            .startsWith("素材绑定：")
+            .contains("### 画面描写", "镜头4（3.8s）", "[站位]", "[动作]",
+                "下颌收紧。 目光迟疑。 保持固定。", "[对白] Serena: No...")
+            .doesNotContain("[表演]", "[情绪]", "[运镜]", "[声音]")
+            .endsWith("贯穿约束词：\n禁止字幕、文字叠加、水印及背景音乐。\n保留原文对白。");
+        var nodes = json.readTree(row.get("prompt_document_json").toString()).path("nodes");
+        assertThat(nodes).anySatisfy(node -> {
+            assertThat(node.path("type").asText()).isEqualTo("dialogue");
+            assertThat(node.path("sourceSegmentId").asText()).isEqualTo("S0002");
+            assertThat(node.path("text").asText()).isEqualTo("Serena: No...");
+        }).anySatisfy(node -> assertThat(node.path("type").asText()).isEqualTo("duration"))
+          .anySatisfy(node -> {
+              assertThat(node.path("type").asText()).isEqualTo("mention");
+              assertThat(node.path("variantId").asLong()).isEqualTo(variantId);
+          });
     }
 
     @Test

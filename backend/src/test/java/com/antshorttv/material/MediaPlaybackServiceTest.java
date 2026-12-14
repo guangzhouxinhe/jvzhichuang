@@ -32,6 +32,25 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class MediaPlaybackServiceTest {
     @Test
+    void playsPromptMaterialByMaterialIdAndChecksScopeAndMediaType() {
+        var f = new Fixture(MediaPlaybackService.ResourceKind.AI_VIDEO_RESULT);
+        f.jdbc.execute("create table project (id bigint,tenant_id bigint,deleted_at timestamp)");
+        f.jdbc.execute("create table material (id bigint,tenant_id bigint,project_id bigint,material_type varchar(16),storage_path varchar(1000),status varchar(16),deleted_at timestamp)");
+        f.jdbc.update("insert into project values (22,11,null)");
+        f.jdbc.update("insert into material values (725,11,22,'AUDIO','materials/11/22/audio/v1/original.mp3','ACTIVE',null)");
+        when(f.permissions.require(11L, 22L, "AI_VOICE_TASK:VIEW")).thenReturn(new TenantContext(33L, 11L, 44L, "MEMBER"));
+        assertThatThrownBy(() -> f.service.promptMaterial(23L, 725L, false)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> f.service.promptMaterial(22L, 725L, true)).isInstanceOf(BusinessException.class);
+        verifyNoInteractions(f.grants);
+        when(f.grants.issue(any())).thenReturn(new DeliveryGrant("https://cdn.example/reference.mp3", f.now));
+        assertThat(f.service.promptMaterial(22L, 725L, false).url()).isEqualTo("https://cdn.example/reference.mp3");
+        var issued = ArgumentCaptor.forClass(DeliveryGrantRequest.class);
+        verify(f.grants).issue(issued.capture());
+        assertThat(issued.getValue().resourceId()).isEqualTo(725L);
+        assertThat(issued.getValue().video()).isFalse();
+    }
+
+    @Test
     void derivesTenantAndAuthorizesEachResourceBeforeIssuingVideoGrant() {
         for (var kind : MediaPlaybackService.ResourceKind.values()) {
             Fixture f = new Fixture(kind);

@@ -24,6 +24,16 @@ public class MediaPlaybackController {
         return redirect(projectId, resultId, MediaPlaybackService.ResourceKind.AI_VIDEO_RESULT);
     }
 
+    @GetMapping("/video-materials/{materialId}/playback")
+    public ResponseEntity<Void> referenceVideo(@PathVariable Long projectId, @PathVariable Long materialId) {
+        return playback(service.promptMaterial(projectId, materialId, true).url());
+    }
+
+    @GetMapping("/audio-materials/{materialId}/playback")
+    public ResponseEntity<Void> referenceAudio(@PathVariable Long projectId, @PathVariable Long materialId) {
+        return playback(service.promptMaterial(projectId, materialId, false).url());
+    }
+
     @GetMapping("/shot-compose-results/{resultId}/playback")
     public ResponseEntity<Void> shot(@PathVariable Long projectId, @PathVariable Long resultId) {
         return redirect(projectId, resultId, MediaPlaybackService.ResourceKind.SHOT_COMPOSE_RESULT);
@@ -45,8 +55,11 @@ public class MediaPlaybackController {
     }
 
     private ResponseEntity<Void> redirect(Long projectId, Long resourceId, MediaPlaybackService.ResourceKind kind) {
-        var grant = service.issue(projectId, resourceId, kind);
+        return playback(service.issue(projectId, resourceId, kind).url());
+    }
+
+    private ResponseEntity<Void> playback(String url) {
         return ResponseEntity.status(HttpStatus.FOUND).header(HttpHeaders.CACHE_CONTROL, "no-store")
-            .location(URI.create(grant.url())).build();
+            .location(URI.create(url)).build();
     }
 }

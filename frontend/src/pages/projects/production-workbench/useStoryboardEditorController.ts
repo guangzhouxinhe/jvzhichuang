@@ -12,7 +12,12 @@ type Callbacks = {
   refresh: () => Promise<boolean>;
   message: { success: (text: string) => unknown; error: (text: string) => unknown };
 };
-export type StoryboardSaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
+export type StoryboardSaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict';
+const conflictMessage = '分镜已在其他页面更新，当前修改未提交。请先保留修改，再刷新核对。';
+function isEditConflict(error: unknown) {
+  const failure = error as { info?: { errorCode?: string }; response?: { data?: { errorCode?: string } } } | undefined;
+  return (failure?.info?.errorCode ?? failure?.response?.data?.errorCode) === 'SCRIPT_VERSION_CONFLICT';
+}
 type Queue = { version: number; tail: Promise<unknown>; values?: SaveStoryboardValues };
 type ReferenceQueue = { tail: Promise<void>; latestVersion: number; pendingCount: number;
   confirmedReferences: StoryboardAssetReference[]; confirmedFields: StoryboardReferenceDisplayFields };
@@ -24,6 +29,8 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
   const referenceSaveStates = { current: new Map<number, ReferenceQueue>() };
   const statuses = new Map<number, StoryboardSaveStatus>();
   const revisions = new Map<number, number>();
+  const editVersions = new Map<number, string>();
+  const dirtyVersions = new Set<number>();
   const listeners = new Map<number, Set<() => void>>();
   let active = true;
   const publish = (id: number, status: StoryboardSaveStatus) => {
@@ -32,6 +39,10 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
     if (active) listeners.get(id)?.forEach((notify) => { notify(); });
   };
   const loadDrafts = (shots: StoryboardShot[]) => {
+    shots = shots.filter((shot) => !dirtyVersions.has(shot.id) || !shot.editVersion || shot.editVersion === editVersions.get(shot.id));
+    for (const shot of shots) {
+      if (shot.editVersion && !dirtyVersions.has(shot.id)) editVersions.set(shot.id, shot.editVersion);
+    }
     const previousSources = sources.current;
     const incoming = Object.fromEntries(shots.map((shot) => [shot.id, {
       scriptText: getStoryboardScriptText(shot), videoPrompt: getStoryboardPrompt(shot), promptDocument: shot.promptDocument,
@@ -46,6 +57,7 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
     })) }));
   };
   const updateDraft = (id: number, values: Partial<StoryboardDraft[number]>) => {
+    dirtyVersions.add(id);
     revisions.set(id, (revisions.get(id) || 0) + 1);
     drafts.set((previous) => ({ ...previous, [id]: {
       scriptText: previous[id]?.scriptText || '', videoPrompt: previous[id]?.videoPrompt || '',
@@ -53,24 +65,37 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
     } }));
     publish(id, 'dirty');
   };
+  const markSnapshotEdited = (shot: StoryboardShot) => {
+    if (!dirtyVersions.has(shot.id) && shot.editVersion) editVersions.set(shot.id, shot.editVersion);
+    updateDraft(shot.id, {});
+  };
   const persist = (id: number, values: SaveStoryboardValues) => {
+    dirtyVersions.add(id);
     const queue = queues.get(id) || { version: 0, tail: Promise.resolve() };
     queues.set(id, queue);
     const version = ++queue.version;
     const revision = revisions.get(id);
     queue.values = values;
     publish(id, 'saving');
-    const next = queue.tail.catch(() => undefined).then(() => updateStoryboard(projectId, id, values));
+    const next = queue.tail.catch(() => undefined).then(async () => {
+      const editVersion = editVersions.get(id);
+      const result = await (editVersion ? updateStoryboard(projectId, id, values, editVersion) : updateStoryboard(projectId, id, values));
+      if (typeof result?.data === 'string') editVersions.set(id, result.data);
+      return result;
+    });
     queue.tail = next;
     void next.then(() => {
-      if (queue.version === version) publish(id, revisions.get(id) === revision ? 'saved' : 'dirty');
-    }, () => {
-      if (queue.version === version) publish(id, 'error');
+      if (queue.version === version && revisions.get(id) === revision) {
+        dirtyVersions.delete(id);
+        publish(id, 'saved');
+      } else if (queue.version === version) publish(id, 'dirty');
+    }, (error) => {
+      if (queue.version === version) publish(id, isEditConflict(error) ? 'conflict' : 'error');
     });
     return next;
   };
-  const saveFields = async (storyboard: StoryboardShot, values: Partial<SaveStoryboardValues>) => {
-    const shot = (active && callbacks.readShot(storyboard.id)) || storyboard;
+  const saveFields = async (storyboard: StoryboardShot, values: Partial<SaveStoryboardValues>, useSnapshot = false) => {
+    const shot = (!useSnapshot && active && callbacks.readShot(storyboard.id)) || storyboard;
     const previous = drafts.get(shot.id);
     const next = { ...shot, ...values };
     const source = sources.current[shot.id];
@@ -88,12 +113,14 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
       scriptText: scriptWasSubmitted ? savedDraft.scriptText : getStoryboardScriptText(next),
     };
     drafts.set((all) => ({ ...all, [shot.id]: savedDraft }));
-    if (active) callbacks.patchShot(shot.id, { ...next, videoPrompt: savedDraft.videoPrompt, promptDocument: savedDraft.promptDocument });
+    const patch = { ...next, videoPrompt: savedDraft.videoPrompt, promptDocument: savedDraft.promptDocument };
+    if (active && !useSnapshot) callbacks.patchShot(shot.id, patch);
     const saving = persist(shot.id, getStoryboardSavePayload(next, {
       videoPrompt: savedDraft.videoPrompt, promptDocument: savedDraft.promptDocument,
     }));
     try {
       await saving;
+      if (active && useSnapshot) callbacks.patchShot(shot.id, patch);
       sources.current[shot.id] = confirmedDraft;
       if (queues.get(shot.id)?.tail === saving) {
         const currentDraft = drafts.get(shot.id);
@@ -101,12 +128,13 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
           || currentDraft.videoPrompt !== confirmedDraft.videoPrompt
           || JSON.stringify(currentDraft.promptDocument ?? null) !== JSON.stringify(confirmedDraft.promptDocument ?? null);
         publish(shot.id, dirty ? 'dirty' : 'saved');
+        if (dirty) dirtyVersions.add(shot.id);
         if (active && !dirty && currentDraft === savedDraft) callbacks.message.success('分镜已保存');
       }
       return true;
-    } catch {
+    } catch (error) {
       // The user's draft remains editable. An older failed request never rolls it back.
-      if (active && queues.get(shot.id)?.tail === saving) callbacks.message.error('分镜保存失败');
+      if (active && queues.get(shot.id)?.tail === saving) callbacks.message.error(isEditConflict(error) ? conflictMessage : '分镜保存失败');
       return false;
     }
   };
@@ -166,7 +194,8 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
     await currentSaveState.tail;
   };
   return {
-    drafts, sources, loadDrafts, updateDraft, persist, saveFields, saveScript, replaceReferences,
+    drafts, sources, loadDrafts, updateDraft, markSnapshotEdited, persist, saveFields, saveScript, replaceReferences,
+    editVersionFor: (id: number) => editVersions.get(id),
     getStatus: (id: number): StoryboardSaveStatus => statuses.get(id) || 'idle',
     subscribeStatus: (id: number, notify: () => void) => {
       const subscriptions = listeners.get(id) || new Set<() => void>();

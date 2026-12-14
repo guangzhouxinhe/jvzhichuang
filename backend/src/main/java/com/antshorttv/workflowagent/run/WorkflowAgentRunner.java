@@ -1,5 +1,6 @@
 package com.antshorttv.workflowagent.run;
 
+import com.antshorttv.workflowagent.skill.StoryboardPromptLayout;
 import com.antshorttv.script.ScriptSourceSegmentIndex;
 import com.antshorttv.script.AssetIdentityAmbiguityException;
 
@@ -231,7 +232,10 @@ public class WorkflowAgentRunner {
         if (!agent.toolCodes().containsAll(toolCodes))
             throw new BusinessException(ErrorCode.WORKFLOW_AGENT_TOOL_UNAUTHORIZED,"归一 Agent 未授权保存工具。");
         List<WorkflowToolDefinition> allowedTools = toolCodes.stream().map(tools::require).toList();
+        var storyboardLayout = "short-drama-storyboard".equals(agent.code())
+            ? StoryboardPromptLayout.resolve(skillSnapshots) : null;
         String prompt = composePrompt(agent, skillSnapshots);
+        if (storyboardLayout != null) prompt += storyboardLayout.agentInstruction();
         if (singlePassNormalization) prompt += "\n当前执行方式覆盖上述读取流程：完整资产清单和全剧原文已由服务端一次预置，"
             + "仅允许一次模型调用。不要再读取工具，不要输出文字计划或分批保存。"
             + "直接调用一次 save_asset_normalization，groups 必须覆盖全部资产（独立身份用单例），"
@@ -264,7 +268,7 @@ public class WorkflowAgentRunner {
             return runLoop(runId, agent, effectiveModelId, input, prompt, allowedTools, deadline, effectiveMaxSteps,
                 singlePassNormalization ? new WorkflowAgentRunContract(List.of("save_asset_normalization"),"save_asset_normalization")
                     : WorkflowAgentRunContract.forAgent(agent.code(),
-                    input.reviewScope() == null ? null : input.reviewScope().phase()));
+                    input.reviewScope() == null ? null : input.reviewScope().phase()), storyboardLayout);
         } catch (BusinessException exception) {
             runs.fail(runId, exception.getErrorCode().name(), exception.getMessage());
             throw exception;
@@ -314,7 +318,8 @@ public class WorkflowAgentRunner {
         List<WorkflowToolDefinition> allowedTools,
         Instant deadline,
         int maxSteps,
-        WorkflowAgentRunContract contract
+        WorkflowAgentRunContract contract,
+        StoryboardPromptLayout storyboardLayout
     ) {
         WorkflowToolRunState runState = new WorkflowToolRunState();
         boolean splitting = EpisodeSplittingRunPolicy.AGENT_CODE.equals(agent.code());
@@ -328,6 +333,9 @@ public class WorkflowAgentRunner {
         }
         input.promptCacheOptions().forEach(runState::put);
         input.trustedToolState().forEach(runState::put);
+        if (storyboardLayout != null) {
+            runState.put(StoryboardPromptLayout.RUN_STATE_KEY, storyboardLayout);
+        }
         List<AiChatMessage> messages = new ArrayList<>();
         if (input.stableContext() != null && !input.stableContext().isBlank()) {
             messages.add(AiChatMessage.system(input.stableContext()));

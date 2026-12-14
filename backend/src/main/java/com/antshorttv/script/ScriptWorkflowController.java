@@ -475,7 +475,7 @@ public class ScriptWorkflowController {
 
     @PutMapping("/storyboards/{storyboardId}")
     @RequireProjectPermission("SCRIPT:EDIT")
-    public ApiResponse<Void> updateStoryboard(
+    public ApiResponse<String> updateStoryboard(
         @PathVariable Long projectId,
         @PathVariable Long storyboardId,
         @Valid @RequestBody SaveStoryboardRequest body,

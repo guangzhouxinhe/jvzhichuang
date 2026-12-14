@@ -56,6 +56,25 @@ class AiPointEstimateServiceTest {
     }
 
     @Test
+    void rejectsAnalysisRetryEstimateWhileSettlementNeedsReview() {
+        when(jdbc.queryForList(contains("SCRIPT_INITIAL_ANALYSIS"), eq(7L), eq(3L)))
+            .thenReturn(List.of(Map.of("execution_id", 51L)));
+        AiExecutionTaskEntity failed = new AiExecutionTaskEntity();
+        failed.id = 51L;
+        failed.status = "FAILED";
+        failed.pointSettlementStatus = "SETTLEMENT_REVIEW_REQUIRED";
+        when(executions.requireTask(51L)).thenReturn(failed);
+
+        assertThatThrownBy(() -> service.estimate(7L, List.of(new AiPointEstimateService.Operation(
+            "/api/projects/3/script-analysis/current/retry/CHARACTER_SCENE_RECOGNITION", null))))
+            .isInstanceOfSatisfying(BusinessException.class, error -> {
+                assertThat(error.getErrorCode()).isEqualTo(ErrorCode.AI_EXECUTION_STATUS_INVALID);
+                assertThat(error).hasMessageContaining("积分结算待核对");
+            });
+        verifyNoInteractions(calculator);
+    }
+
+    @Test
     void allLinesForTheSameWorkbenchProjectShareItsRemainingCap() {
         when(workbench.estimateRemaining(7L, 3L)).thenReturn(new BigDecimal("350"));
         when(images.pointEstimateRequest(eq(7L), eq(3L), any())).thenReturn(plan("分析", "300").workbench(3L));

@@ -338,7 +338,7 @@ describe('ShortDramaCreationPage', () => {
     );
 
     expect(
-      screen.getByRole('heading', { name: '今天想创作 什么样的故事?' }),
+      screen.getByRole('heading', { name: '今天想创作 什么样的故事？' }),
     ).toBeInTheDocument();
     expect(screen.getByText('灵感广场')).toBeInTheDocument();
     expect(
@@ -900,7 +900,7 @@ describe('ShortDramaCreationPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '模拟导入' }));
     const editor = screen.getByPlaceholderText(
-      '复制粘贴剧本，或导入文件（支持 txt、md、docx）',
+      '在这里输入或粘贴剧本、小说，也可以拖入文件…',
     );
     expect(editor).toHaveValue('引用的版本内容');
     fireEvent.change(editor, { target: { value: '引用后继续编辑' } });

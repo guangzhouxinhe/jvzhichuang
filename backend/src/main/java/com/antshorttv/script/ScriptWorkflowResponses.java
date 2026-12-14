@@ -141,7 +141,8 @@ record StoryboardResponse(
     Long currentShotResultId,
     String currentShotVideoUrl,
     List<StoryboardAssetReferenceResponse> assetReferences,
-    com.fasterxml.jackson.databind.JsonNode videoGenerationSettings
+    com.fasterxml.jackson.databind.JsonNode videoGenerationSettings,
+    String editVersion
 ) {
     static StoryboardResponse from(StoryboardEntity entity) {
         return new StoryboardResponse(
@@ -170,7 +171,7 @@ record StoryboardResponse(
             entity.currentVideoUrl,
             entity.currentShotResultId,
             entity.currentShotVideoUrl,
-            List.of(), parseJson(entity.videoGenerationSettingsJson)
+            List.of(), parseJson(entity.videoGenerationSettingsJson), null
         );
     }
 
@@ -185,7 +186,7 @@ record StoryboardResponse(
             characters, scene, props, dialogue, durationSeconds, shotPlan, promptDocument,
             materialBindingStatus, sourceFingerprint, generatedByRunId, imagePrompt, videoPrompt,
             firstFrameUrl, currentVideoResultId, currentVideoUrl, currentShotResultId, currentShotVideoUrl,
-            references == null ? List.of() : references, videoGenerationSettings);
+            references == null ? List.of() : references, videoGenerationSettings, editVersion);
     }
 
     StoryboardResponse forBrowser() {
@@ -195,7 +196,7 @@ record StoryboardResponse(
             materialBindingStatus, sourceFingerprint, generatedByRunId, imagePrompt, videoPrompt,
             firstFrameUrl, currentVideoResultId,
             playbackUrl("ai-video-results", currentVideoResultId, currentVideoUrl), currentShotResultId,
-            playbackUrl("shot-compose-results", currentShotResultId, currentShotVideoUrl), assetReferences, videoGenerationSettings);
+            playbackUrl("shot-compose-results", currentShotResultId, currentShotVideoUrl), assetReferences, videoGenerationSettings, editVersion);
     }
 
     private String playbackUrl(String resourceType, Long resultId, String storedUrl) {
