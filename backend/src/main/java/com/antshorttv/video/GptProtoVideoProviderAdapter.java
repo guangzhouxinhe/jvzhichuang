@@ -30,6 +30,7 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
     public static final String CODE = "GPTPROTO";
     public static final String FAST = "dreamina-seedance-2-0-fast-260128";
     public static final String MINI = "dreamina-seedance-2-0-mini-260615";
+    public static final String SEEDANCE_25 = "dreamina-seedance-2-5-260628";
     public static final String HAPPY = "happywan-prime";
     public static final Duration POLL_INTERVAL = Duration.ofSeconds(15);
     private static final Set<String> RATIOS = Set.of("16:9", "9:16", "4:3", "3:4", "1:1", "21:9", "adaptive");
@@ -65,11 +66,18 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
     }
 
     public void validate(String model, int seconds, String resolution, String ratio, boolean watermark) {
-        if (model == null || !Set.of(FAST, MINI, HAPPY).contains(model)
-            || (FAST.equals(model) ? seconds < 4 || seconds > 15 : seconds != 5)
+        boolean seedance25 = SEEDANCE_25.equals(model);
+        boolean durationSupported = model != null && switch (model) {
+            case FAST -> seconds >= 4 && seconds <= 15;
+            case SEEDANCE_25 -> seconds >= 4 && seconds <= 30;
+            case MINI, HAPPY -> seconds == 5;
+            default -> false;
+        };
+        if (!durationSupported
             || !(HAPPY.equals(model) ? "1080p".equalsIgnoreCase(resolution)
                 : resolution != null && Set.of("480p", "720p", "1080p").contains(resolution.toLowerCase(Locale.ROOT)))
-            || ratio == null || !RATIOS.contains(ratio) || (watermark && !HAPPY.equals(model))) {
+            || ratio == null || !RATIOS.contains(ratio) || (seedance25 && "adaptive".equals(ratio))
+            || (watermark && !HAPPY.equals(model))) {
             throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "所选 GPTProto 模型不支持此时长、分辨率、比例或水印设置。");
         }
     }
