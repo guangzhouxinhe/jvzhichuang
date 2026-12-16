@@ -279,10 +279,10 @@ public class FreeCreationService {
             if(!Set.of("1:1","3:4","4:3","9:16","16:9","21:9","adaptive").contains(params.path("aspectRatio").asText())) throw invalid("不支持的视频比例。");
             if(sandAi && "adaptive".equals(params.path("aspectRatio").asText())) throw invalid("该模型不支持自适应比例。");
             if(route.adapter() instanceof GptProtoVideoProviderAdapter gptProto) {
-                if(!refs.isEmpty()) throw invalid("当前 GPTProto 模型仅支持纯文生视频，请移除参考素材。");
                 gptProto.validate(route.model().getModelCode(),params.path("durationSeconds").asInt(),
                     params.path("resolution").asText(),params.path("aspectRatio").asText(),params.path("watermark").asBoolean());
-            } else if(sandAi || VolcengineProviderCodes.isArk(route.provider().getCode())) {
+            }
+            if(route.adapter() instanceof GptProtoVideoProviderAdapter || sandAi || VolcengineProviderCodes.isArk(route.provider().getCode())) {
                 if(params.path("durationSeconds").asInt()==-1 && !videoValidator.constraints(route.model()).path("duration").path("intelligent").asBoolean()) throw invalid("所选模型不支持智能时长。");
                 var plan = ReferenceAudioPlan.prepare(resolved(refs,false),videoValidator.constraints(route.model()).path("audio"));
                 audioChanges = plan.changes();
