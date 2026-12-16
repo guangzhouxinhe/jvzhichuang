@@ -17,8 +17,10 @@ import com.antshorttv.tenant.TenantSummaryResponse;
 import com.antshorttv.user.UserEntity;
 import com.antshorttv.user.UserMapper;
 import com.antshorttv.user.UserProfileResponse;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -58,9 +60,12 @@ public class AuthBootstrapService {
     public AuthBootstrapResponse bootstrap(String tenantHeader) {
         AuthenticatedUser principal = currentPrincipal.require();
         UserEntity user = userMapper.selectById(principal.userId());
-        List<TenantSummaryResponse> tenants = activeTenants(principal.userId());
+        List<String> platformRoles = platformAuthorizationService.roleCodes(principal.userId());
+        boolean platformReader = principal.impersonation() == null && platformRoles.contains("PLATFORM_ADMIN");
+        List<TenantSummaryResponse> memberships = activeTenants(principal.userId());
+        List<TenantSummaryResponse> tenants = platformReader ? withOtherTeams(memberships) : memberships;
 
-        TenantSelectionResult selection = selectTenant(tenantHeader, tenants);
+        TenantSelectionResult selection = selectTenant(tenantHeader, tenants, memberships, platformReader);
         SelectedTenantResponse selectedTenant = selection.context() == null
             ? null
             : selectedTenant(selection.context());
@@ -69,7 +74,7 @@ public class AuthBootstrapService {
             UserProfileResponse.from(user),
             new BootstrapSessionResponse(principal.sessionId(), principal.expiresAt(), principal.impersonation()),
             new PlatformAccessResponse(
-                platformAuthorizationService.roleCodes(principal.userId()),
+                platformRoles,
                 platformAuthorizationService.permissionCodes(principal.userId())),
             tenants,
             selectedTenant,
@@ -91,19 +96,41 @@ public class AuthBootstrapService {
         return responses;
     }
 
-    private TenantSelectionResult selectTenant(String tenantHeader, List<TenantSummaryResponse> tenants) {
+    private List<TenantSummaryResponse> withOtherTeams(List<TenantSummaryResponse> memberships) {
+        Set<Long> joined = memberships.stream().map(TenantSummaryResponse::id)
+            .collect(java.util.stream.Collectors.toSet());
+        var responses = new ArrayList<>(memberships);
+        tenantMapper.selectList(Wrappers.<TenantEntity>lambdaQuery()
+            .eq(TenantEntity::getStatus, TenantStatus.ACTIVE.name())
+            .isNull(TenantEntity::getDeletedAt)
+            .orderByAsc(TenantEntity::getName, TenantEntity::getId))
+            .stream().filter(tenant -> !joined.contains(tenant.getId()))
+            .map(tenant -> TenantSummaryResponse.from(tenant, null, null))
+            .forEach(responses::add);
+        return responses;
+    }
+
+    private TenantSelectionResult selectTenant(String tenantHeader, List<TenantSummaryResponse> tenants,
+        List<TenantSummaryResponse> memberships, boolean platformReader) {
         if (tenantHeader != null && !tenantHeader.isBlank()) {
-            return requestTenantContextResolver.resolveHeader(tenantHeader);
+            return requestTenantContextResolver.resolveHeader(tenantHeader, platformReader);
+        }
+        if (memberships.size() == 1) {
+            return requestTenantContextResolver.resolve(memberships.get(0).id(), false);
         }
         if (tenants.size() == 1) {
-            return requestTenantContextResolver.resolve(tenants.get(0).id());
+            return requestTenantContextResolver.resolve(tenants.get(0).id(), platformReader);
         }
         return TenantSelectionResult.unavailable("MISSING_SELECTION");
     }
 
     private SelectedTenantResponse selectedTenant(TenantContext context) {
-        rbacService.initializeTenant(context.tenantId());
         TenantEntity tenant = tenantMapper.selectById(context.tenantId());
+        if (context.isPlatformReader()) {
+            return new SelectedTenantResponse(TenantSummaryResponse.from(tenant, null, null), null,
+                Set.of(), rbacPermissionService.permissionCodes(context));
+        }
+        rbacService.initializeTenant(context.tenantId());
         TenantMemberEntity member = tenantMemberMapper.selectById(context.memberId());
         return new SelectedTenantResponse(
             TenantSummaryResponse.from(tenant, member.getMemberType(), member.getId()),

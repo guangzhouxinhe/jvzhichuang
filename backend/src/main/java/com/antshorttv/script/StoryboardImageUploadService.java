@@ -5,6 +5,7 @@ import com.antshorttv.aiimage.MaterialEntity;
 import com.antshorttv.aiimage.MaterialMapper;
 import com.antshorttv.common.BusinessException;
 import com.antshorttv.common.ErrorCode;
+import com.antshorttv.project.ProjectProductionAdmission;
 import com.antshorttv.storage.LocalImageUploadService;
 import java.time.LocalDateTime;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -29,6 +30,7 @@ public class StoryboardImageUploadService {
     @Transactional
     public UploadedReference upload(Long tenantId, Long projectId, Long storyboardId, Long userId,
         String sessionToken, String name) {
+        ProjectProductionAdmission.lockWritable(jdbc, tenantId, projectId);
         // Serialize retries for this shot and reject deleted or foreign targets before storing media.
         var targets = jdbc.queryForList("""
             select id from storyboard where id=? and tenant_id=? and project_id=? and deleted_at is null for update

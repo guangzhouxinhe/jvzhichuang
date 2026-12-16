@@ -113,7 +113,7 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
                     if (reservation != null) executions.updateSettlementSummary(settlements.release(reservation.id,
                         "free-creation:" + creation.id + ":v" + context.task().executionVersion + ":image-timeout-release"));
                 });
-                throw new IllegalStateException(com.antshorttv.ai.ImageGenerationTimeout.MESSAGE);
+                throw new IllegalStateException("当前上游图像服务波动较大，请稍后重试，积分将不予扣除。");
             }
             var async=asyncImages==null?null:asyncImages.state(context.task().id);
             creation.billingCallLogId=failure.getAiCallLogId();

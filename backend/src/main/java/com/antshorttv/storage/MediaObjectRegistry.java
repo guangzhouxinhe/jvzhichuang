@@ -8,10 +8,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class MediaObjectRegistry {
     private final MediaObjectStore store;
     private final ObjectStorageKeyFactory keys;
+    private final ObjectStorageProperties properties;
 
-    public MediaObjectRegistry(MediaObjectStore store, ObjectStorageKeyFactory keys) {
+    public MediaObjectRegistry(MediaObjectStore store, ObjectStorageKeyFactory keys, ObjectStorageProperties properties) {
         this.store = store;
         this.keys = keys;
+        this.properties = properties;
     }
 
     @Transactional
@@ -28,9 +30,11 @@ public class MediaObjectRegistry {
         String objectKey = keys.objectKey(object.key());
         requireText(object.contentType(), "MIME 类型");
         requireText(object.storageClass(), "存储类型");
+        object.requireConfiguration(properties);
+        String profile = object.location() == null ? properties.profileIdentity() : object.location().profileIdentity();
         return register(
             identity, "ORIGINAL", objectKey, object.contentType(), object.size(), object.eTag(),
-            checksum, object.storageClass(), width, height, "READY"
+            checksum, object.storageClass(), width, height, "READY", profile
         );
     }
 
@@ -48,9 +52,17 @@ public class MediaObjectRegistry {
             throw new IllegalArgumentException("派生媒体对象必须位于 derived 命名空间。");
         }
         String normalizedType = requireText(renditionType, "派生类型").toUpperCase();
+        String storageProfile = properties.profileIdentity();
+        MediaObjectEntity original = store.find(identity, "ORIGINAL");
+        if (original != null) {
+            if (!original.identity().equals(identity)) {
+                throw new IllegalStateException("派生媒体对象与原图归属不一致。");
+            }
+            requireMatchingProfile(original);
+        }
         return register(
             identity, normalizedType, normalizedKey, requireText(mimeType, "MIME 类型"), 0L,
-            null, null, requireText(storageClass, "存储类型"), null, null, "PENDING"
+            null, null, requireText(storageClass, "存储类型"), null, null, "PENDING", storageProfile
         );
     }
 
@@ -85,6 +97,12 @@ public class MediaObjectRegistry {
     public RegisteredImageOriginal original(MediaObjectIdentity identity) {
         if (identity == null) throw new IllegalArgumentException("媒体对象身份不能为空。");
         MediaObjectEntity entity = store.find(identity, "ORIGINAL");
+        if (entity != null) {
+            if (!entity.identity().equals(identity)) {
+                throw new IllegalStateException("原始媒体对象归属不一致。");
+            }
+            requireMatchingProfile(entity);
+        }
         return entity == null ? null : new RegisteredImageOriginal(
             entity.objectKey, entity.mimeType, entity.storageClass, entity.status
         );
@@ -107,10 +125,14 @@ public class MediaObjectRegistry {
         String storageClass,
         Integer width,
         Integer height,
-        String status
+        String status,
+        String storageProfile
     ) {
+        requireCurrentProfile(storageProfile);
         MediaObjectEntity existing = store.find(identity, renditionType);
+        requireCurrentProfile(storageProfile);
         if (existing != null) {
+            requireMatchingProfile(existing);
             if (!existing.identity().equals(identity) || !existing.objectKey.equals(objectKey)) {
                 throw new IllegalStateException("不可变媒体对象不能替换为其他对象键或归属。");
             }
@@ -138,6 +160,7 @@ public class MediaObjectRegistry {
         entity.etag = eTag;
         entity.checksum = checksum;
         entity.storageClass = storageClass;
+        entity.storageProfile = storageProfile;
         entity.width = width;
         entity.height = height;
         entity.status = status;
@@ -145,6 +168,19 @@ public class MediaObjectRegistry {
         entity.updatedAt = now;
         store.insert(entity);
         return response(entity);
+    }
+
+    private void requireCurrentProfile(String storageProfile) {
+        if (!storageProfile.equals(properties.profileIdentity())) {
+            throw new IllegalStateException("Media storage configuration changed before registration.");
+        }
+    }
+
+    void requireMatchingProfile(MediaObjectEntity entity) {
+        // Legacy NULL profiles stay unproven; deployment must attest them before switching buckets.
+        if (entity.storageProfile != null && !entity.storageProfile.equals(properties.profileIdentity())) {
+            throw new IllegalStateException("媒体对象存储配置已变化，禁止在新桶复用旧登记。");
+        }
     }
 
     private RegisteredMediaObject response(MediaObjectEntity entity) {

@@ -44,6 +44,7 @@ public class AiExecutionPools implements AutoCloseable {
             case TEXT -> settings.textWorkers();
             case IMAGE -> settings.imageWorkers();
             case IMAGE_PUBLICATION -> publicationWorkers;
+            case AUDIO_PREPARE -> 2;
             case VIDEO_SUBMIT -> settings.videoSubmitWorkers();
             case VIDEO_QUERY -> settings.videoQueryWorkers();
         };

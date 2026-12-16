@@ -31,6 +31,8 @@ public class DramaLibraryService {
     private WechatComponentService component;
     @org.springframework.beans.factory.annotation.Autowired
     private DramaMediaInspector inspector;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.project.ProjectMediaReferenceGuard mediaReferences;
 
     public DramaLibraryService(DramaMapper dramas, LibraryEpisodeMapper episodes, MiniappMapper miniapps,
         ReleaseMapper releases, ReleaseEpisodeMapper releaseEpisodes, DramaSourceMapper sources,
@@ -141,6 +143,7 @@ public class DramaLibraryService {
             if (version.storagePath == null || !version.storagePath.startsWith("materials/" + tenantId + "/" + body.projectId() + "/")) {
                 throw invalid("成片尚未迁移到本团队的私有对象存储，不能导入。");
             }
+            if (mediaReferences != null) mediaReferences.requireAvailable(version.storagePath);
             StoredObject object = storage.metadata(version.storagePath); requireVideo(object);
             episode.storagePath = object.key(); episode.fileSize = object.size(); episode.sourceType = "PROJECT_VERSION";
             episode.sourceProjectId = body.projectId(); episode.sourceVersionId = version.id;
@@ -200,6 +203,7 @@ public class DramaLibraryService {
     public Episode updateEpisode(Long tenantId, Long dramaId, Long episodeId, EpisodeUpdate body) {
         lockDrama(tenantId, dramaId);
         Episode episode = requireEpisode(tenantId, dramaId, episodeId);
+        if (mediaReferences != null) mediaReferences.requireAvailable(body.posterUrl());
         episode.title = body.title().trim();
         episodes.update(null, new UpdateWrapper<Episode>().eq("id", episode.id)
             .set("title", episode.title).set("poster_url", body.posterUrl()));
@@ -288,6 +292,7 @@ public class DramaLibraryService {
     }
 
     private void metadata(Drama drama, DramaRequest body) {
+        if (mediaReferences != null) mediaReferences.requireAvailable(body.coverUrl());
         drama.coverUrl = body.coverUrl(); drama.category = body.category() == null ? null : body.category().trim();
         drama.completionStatus = body.completionStatus() == null ? "ONGOING" : body.completionStatus(); drama.totalEpisodes = body.totalEpisodes();
     }
@@ -306,6 +311,15 @@ public class DramaLibraryService {
         List<Episode> selected = episodes.selectList(new QueryWrapper<Episode>().eq("tenant_id", tenantId)
             .eq("drama_id", dramaId).in("id", body.episodeIds()).isNull("deleted_at").orderByAsc("episode_no"));
         if (selected.size() != body.episodeIds().size()) throw missing();
+        if (mediaReferences != null) {
+            var paths = new ArrayList<String>();
+            paths.add(drama.coverUrl);
+            for (Episode episode : selected) {
+                paths.add(episode.storagePath);
+                paths.add(episode.posterUrl);
+            }
+            mediaReferences.requireAvailable(paths.toArray(String[]::new));
+        }
         for (Episode episode : selected) requireVideo(storage.metadata(episode.storagePath));
         unpublishRows(tenantId, appId, dramaId);
         Release release = new Release(); release.tenantId = tenantId; release.miniappId = appId;

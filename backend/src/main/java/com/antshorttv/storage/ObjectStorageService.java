@@ -22,7 +22,6 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
-import java.util.List;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -168,7 +167,7 @@ public class ObjectStorageService {
 
     private void uploadFile(String storagePath, Path file, String contentType, Duration timeout) {
         try {
-            uploadFileOnce(storagePath, file, contentType, timeout);
+            uploadFileOnce(storagePath, file, contentType, timeout, copyProfile());
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw storageFailure("对象存储上传被中断", exception);
@@ -177,6 +176,16 @@ public class ObjectStorageService {
             // Never overwrite it: accept a replay only after comparing every byte.
             if (isCopyConflict(exception)
                 && verifiedFileReplay(storagePath, file, contentType)) return;
+            throw storageFailure("对象存储上传失败", exception);
+        }
+    }
+
+    public void uploadDownloadFile(String storagePath, Path file, String contentType, String profileIdentity) {
+        var profile = requireDownloadProfile(profileIdentity);
+        try {
+            uploadFileOnce(storagePath, file, contentType, null, profile);
+        } catch (Exception exception) {
+            if (exception instanceof InterruptedException) Thread.currentThread().interrupt();
             throw storageFailure("对象存储上传失败", exception);
         }
     }
@@ -205,15 +214,15 @@ public class ObjectStorageService {
         }
     }
 
-    private void uploadFileOnce(String storagePath, Path file, String contentType, Duration timeout) throws Exception {
+    private void uploadFileOnce(String storagePath, Path file, String contentType, Duration timeout, CopyProfile profile) throws Exception {
         String key = keys.objectKey(storagePath);
         ObjectMetadata metadata = new ObjectMetadata();
         metadata.setContentLength(Files.size(file));
         metadata.setContentType(contentType == null || contentType.isBlank()
             ? "application/octet-stream" : contentType);
-        PutObjectRequest request = new PutObjectRequest(properties.getBucket(), key, file.toFile());
+        PutObjectRequest request = new PutObjectRequest(profile.location().bucket(), key, file.toFile());
         request.setMetadata(metadata);
-        request.setStorageClass(StorageClass.fromValue(properties.getStorageClass()));
+        request.setStorageClass(StorageClass.fromValue(profile.storageClass()));
         if (isImmutableOriginalKey(key)) request.putCustomRequestHeader("x-cos-forbid-overwrite", "true");
         metrics.record("MULTIPART_UPLOAD", "upload", Files.size(file), () -> {
             if (transfers == null) cos.putObject(request);
@@ -258,11 +267,27 @@ public class ObjectStorageService {
     }
 
     public StoredObject metadata(String storagePath) {
+        return metadata(storagePath, properties.getBucket());
+    }
+
+    StoredObject uploadMetadata(String storagePath, StoredObject.Location location) {
+        if (!location.equals(copyProfile().location())) {
+            throw new IllegalArgumentException("上传会话的存储位置已变更，请重新上传。");
+        }
+        var object = metadata(storagePath, location.bucket());
+        return new StoredObject(object.key(), object.size(), object.contentType(), object.eTag(), object.storageClass(), location);
+    }
+
+    public StoredObject downloadMetadata(String storagePath, String profileIdentity) {
+        return metadata(storagePath, requireDownloadProfile(profileIdentity).location().bucket());
+    }
+
+    private StoredObject metadata(String storagePath, String bucket) {
         try {
             String key = keys.objectKey(storagePath);
             ObjectMetadata metadata = metrics.record(
                 "HEAD_OBJECT", null, 0L,
-                () -> cos.getObjectMetadata(properties.getBucket(), key)
+                () -> cos.getObjectMetadata(bucket, key)
             );
             return new StoredObject(
                 key,
@@ -277,10 +302,32 @@ public class ObjectStorageService {
     }
 
     public Resource resource(String storagePath) {
+        return resource(storagePath, properties.getBucket());
+    }
+
+    public Resource downloadResource(String storagePath, String profileIdentity) {
+        return resource(storagePath, requireDownloadProfile(profileIdentity).location().bucket());
+    }
+
+    public Resource verifiedResource(StoredObject object) {
+        if (object.location() == null) throw new IllegalArgumentException("Verified object location is required.");
+        object.requireConfiguration(properties);
+        Resource resource = resource(object.key(), object.location().bucket());
+        try {
+            object.requireConfiguration(properties);
+            return resource;
+        } catch (RuntimeException failure) {
+            try (var stream = resource.getInputStream()) { }
+            catch (java.io.IOException closeFailure) { failure.addSuppressed(closeFailure); }
+            throw failure;
+        }
+    }
+
+    private Resource resource(String storagePath, String bucket) {
         try {
             COSObject object = metrics.record(
                 "GET_OBJECT", "download", 0L,
-                () -> cos.getObject(properties.getBucket(), keys.objectKey(storagePath))
+                () -> cos.getObject(bucket, keys.objectKey(storagePath))
             );
             return new InputStreamResource(object.getObjectContent());
         } catch (Exception exception) {
@@ -312,13 +359,21 @@ public class ObjectStorageService {
         }
     }
     public void delete(String storagePath) {
+        deleteFromBucket(storagePath, properties.getBucket());
+    }
+
+    public void deleteDownload(String storagePath, String profileIdentity) {
+        deleteFromBucket(storagePath, requireDownloadProfile(profileIdentity).location().bucket());
+    }
+
+    private void deleteFromBucket(String storagePath, String bucket) {
         if (storagePath == null || storagePath.isBlank()) {
             return;
         }
         try {
             metrics.record("DELETE_OBJECT", null, 0L, () -> {
                 try {
-                    cos.deleteObject(properties.getBucket(), keys.objectKey(storagePath));
+                    cos.deleteObject(bucket, keys.objectKey(storagePath));
                 } catch (CosServiceException exception) {
                     if (exception.getStatusCode() != 404) throw exception;
                 }
@@ -345,31 +400,60 @@ public class ObjectStorageService {
 
     /** COS performs the copy internally; original bytes never traverse the application host. */
     public StoredObject copyForDownload(String sourcePath,String targetPath) {
+        return copyForDownload(sourcePath,targetPath,storageProfileIdentity());
+    }
+
+    public StoredObject copyForDownload(String sourcePath,String targetPath,String profileIdentity) {
         String target=keys.objectKey(targetPath);
         if(!target.matches("download-archives/[0-9]+/[0-9]+/[0-9a-f-]{36}[.]file"))throw new IllegalArgumentException("下载快照路径不合法");
-        return copyVerifiedObject(metadata(sourcePath),target,"download_snapshot");
+        CopyProfile profile = requireDownloadProfile(profileIdentity);
+        return copyVerifiedObject(metadata(sourcePath, profile.location().bucket()), target, "download_snapshot", profile);
     }
 
     public String downloadUrl(String storagePath,String fileName,Instant expiresAt) {
+        return downloadUrl(storagePath,fileName,expiresAt,storageProfileIdentity());
+    }
+
+    public String downloadUrl(String storagePath,String fileName,Instant expiresAt,String profileIdentity) {
+        var location = requireDownloadProfile(profileIdentity).location();
         if(expiresAt==null || !expiresAt.isAfter(Instant.now()))throw new IllegalArgumentException("下载地址已过期");
         if (properties.isCosDelivery()) {
             var headers = new com.qcloud.cos.model.ResponseHeaderOverrides();
             headers.setContentDisposition(org.springframework.http.ContentDisposition.attachment()
                 .filename(fileName, java.nio.charset.StandardCharsets.UTF_8).build().toString());
             headers.setCacheControl("private, no-store");
-            return deliverySigner.signCos(keys.objectKey(storagePath), expiresAt, headers).url();
+            return deliverySigner.signCos(keys.objectKey(storagePath), expiresAt, headers, location).url();
         }
         try {
-            GeneratePresignedUrlRequest request=new GeneratePresignedUrlRequest(properties.getBucket(),keys.objectKey(storagePath),HttpMethodName.GET);
+            GeneratePresignedUrlRequest request=new GeneratePresignedUrlRequest(location.bucket(),keys.objectKey(storagePath),HttpMethodName.GET);
             request.setExpiration(Date.from(expiresAt));request.setSignPrefixMode(false);
             var overrides=new com.qcloud.cos.model.ResponseHeaderOverrides();
             overrides.setContentDisposition(org.springframework.http.ContentDisposition.attachment().filename(fileName,java.nio.charset.StandardCharsets.UTF_8).build().toString());
             overrides.setCacheControl("private, no-store");request.setResponseHeaders(overrides);
-            String host="%s.cos.%s.myqcloud.com".formatted(properties.getBucket(),properties.getRegion());
+            String host="%s.cos.%s.myqcloud.com".formatted(location.bucket(),location.region());
             request.putCustomRequestHeader("Host",host);
             java.net.URI signed=cos.generatePresignedUrl(request,true).toURI();
             return "https://"+host+signed.getRawPath()+"?"+signed.getRawQuery();
         }catch(Exception ex){throw storageFailure("下载地址生成失败",ex);}
+    }
+
+    public String downloadSourceUrl(String storagePath, String profileIdentity) {
+        var location = requireDownloadProfile(profileIdentity).location();
+        if (properties.isCosDelivery()) return deliverySigner.signCos(keys.objectKey(storagePath),
+            Instant.now().plusSeconds(properties.getCosAuthorizationSeconds()), null, location).url();
+        return publicUrl(storagePath);
+    }
+
+    public String storageProfileIdentity() {
+        return properties.profileIdentity();
+    }
+
+    private CopyProfile requireDownloadProfile(String expected) {
+        var profile = copyProfile();
+        if (!profile.location().profileIdentity().equals(expected)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "下载任务的存储位置无法确认或已变更，请新建下载任务。");
+        }
+        return profile;
     }
 
     public String modelAccessUrl(String storagePath, Duration validFor) {
@@ -438,16 +522,36 @@ public class ObjectStorageService {
     }
 
     private StoredObject copyVerifiedObject(StoredObject source, String targetKey, String operation) {
+        return copyVerifiedObject(source, targetKey, operation, copyProfile());
+    }
+
+    private CopyProfile copyProfile() {
+        return new CopyProfile(new StoredObject.Location(properties.getBucket(), properties.getRegion()),
+            properties.getStorageClass());
+    }
+
+    private record CopyProfile(StoredObject.Location location, String storageClass) { }
+
+    private void requireCopyProfile(CopyProfile profile) {
+        if (!profile.equals(copyProfile())) {
+            throw storageFailure("复制期间对象存储配置已变更", new IllegalStateException("Storage profile changed."));
+        }
+    }
+
+    private StoredObject copyVerifiedObject(StoredObject source, String targetKey, String operation, CopyProfile profile) {
+        String bucket = profile.location().bucket();
         CopyObjectRequest request = new CopyObjectRequest(
-            properties.getBucket(), keys.objectKey(source.key()), properties.getBucket(), targetKey
+            bucket, keys.objectKey(source.key()), bucket, targetKey
         );
-        request.setStorageClass(StorageClass.fromValue(properties.getStorageClass()));
+        request.setStorageClass(StorageClass.fromValue(profile.storageClass()));
         request.withMatchingETagConstraint(source.eTag());
         if (isImmutableOriginalKey(targetKey)) {
             request.putCustomRequestHeader("x-cos-forbid-overwrite", "true");
         }
         try {
             metrics.record("COPY_OBJECT", operation, source.size(), () -> {
+                requireCopyProfile(profile);
+                source.requireConfiguration(properties);
                 if (transfers == null) {
                     cos.copyObject(request);
                 } else {
@@ -455,13 +559,16 @@ public class ObjectStorageService {
                 }
                 return null;
             });
-            StoredObject promoted = metadata(targetKey);
+            requireCopyProfile(profile);
+            StoredObject promoted = metadata(targetKey, bucket);
+            requireCopyProfile(profile);
             if (promoted.size() != source.size()
                 || !same(promoted.contentType(), source.contentType())
-                || !same(promoted.storageClass(), properties.getStorageClass())) {
+                || !same(promoted.storageClass(), profile.storageClass())) {
                 throw new IllegalStateException("固化对象元数据校验失败。");
             }
-            return promoted;
+            return new StoredObject(promoted.key(), promoted.size(), promoted.contentType(), promoted.eTag(),
+                profile.storageClass(), profile.location());
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw storageFailure("上传对象固化被中断", exception);
@@ -469,7 +576,9 @@ public class ObjectStorageService {
             throw exception;
         } catch (Exception exception) {
             if (isImmutableOriginalKey(targetKey) && isCopyConflict(exception)) {
-                StoredObject existing = verifiedExistingCopy(source, targetKey);
+                requireCopyProfile(profile);
+                StoredObject existing = verifiedExistingCopy(source, targetKey, profile);
+                requireCopyProfile(profile);
                 if (existing != null) return existing;
             }
             throw storageFailure("上传对象固化失败", exception);
@@ -483,12 +592,13 @@ public class ObjectStorageService {
         return false;
     }
 
-    private StoredObject verifiedExistingCopy(StoredObject source, String targetKey) {
+    private StoredObject verifiedExistingCopy(StoredObject source, String targetKey, CopyProfile profile) {
+        String bucket = profile.location().bucket();
         try {
             ObjectMetadata currentSource = metrics.record("HEAD_OBJECT", "copy_replay", 0L,
-                () -> cos.getObjectMetadata(properties.getBucket(), source.key()));
+                () -> cos.getObjectMetadata(bucket, source.key()));
             ObjectMetadata target = metrics.record("HEAD_OBJECT", "copy_replay", 0L,
-                () -> cos.getObjectMetadata(properties.getBucket(), targetKey));
+                () -> cos.getObjectMetadata(bucket, targetKey));
             boolean sameContent = same(currentSource.getETag(), target.getETag())
                 || currentSource.getCrc64Ecma() != null && !currentSource.getCrc64Ecma().isBlank()
                     && currentSource.getCrc64Ecma().equals(target.getCrc64Ecma());
@@ -496,12 +606,12 @@ public class ObjectStorageService {
                 || source.size() != currentSource.getContentLength() || source.size() != target.getContentLength()
                 || !same(source.contentType(), currentSource.getContentType())
                 || !same(source.contentType(), target.getContentType())
-                || !same(properties.getStorageClass(), storageClass(target))
+                || !same(profile.storageClass(), storageClass(target))
                 || target.getETag() == null || target.getETag().isBlank()) {
                 return null;
             }
             return new StoredObject(targetKey, target.getContentLength(), target.getContentType(),
-                target.getETag(), storageClass(target));
+                target.getETag(), profile.storageClass(), profile.location());
         } catch (Exception unavailable) {
             return null;
         }

@@ -14,6 +14,10 @@ import org.springframework.web.bind.annotation.RestController;
 public class AiExecutionController {
     @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.freecreation.FreeCreationService freeCreations;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.ai.AsyncImageStorageRecoveryService storageRecovery;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.ai.VideoQueryRecoveryService videoQueryRecovery;
     private final AiExecutionService executionService;
     private final AiExecutionAccessService accessService;
     private final AiExecutionResponseMapper responseMapper;
@@ -55,6 +59,17 @@ public class AiExecutionController {
         var task=accessService.requireControl(tenantId, executionId);
         if ("FREE_CREATION".equals(task.businessType)) return freeControl(tenantId,task,"RETRY",idempotencyKey);
         return ApiResponse.success(responseMapper.toResponse(executionService.retry(executionId)));
+    }
+
+    @PostMapping("/{executionId}/resume-storage")
+    public ApiResponse<AiExecutionResponse> resumeStorage(@PathVariable Long tenantId,@PathVariable Long executionId) {
+        return ApiResponse.success(responseMapper.toResponse(storageRecovery.resume(tenantId,executionId)));
+    }
+
+    @PostMapping("/{executionId}/resume-video-query")
+    public ApiResponse<AiExecutionResponse> resumeVideoQuery(@PathVariable Long tenantId,@PathVariable Long executionId,
+        jakarta.servlet.http.HttpServletRequest request) {
+        return ApiResponse.success(responseMapper.toResponse(videoQueryRecovery.resume(tenantId,executionId,request)));
     }
 
     @PostMapping("/{executionId}/regenerate")

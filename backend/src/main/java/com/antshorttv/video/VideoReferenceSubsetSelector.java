@@ -28,9 +28,7 @@ public class VideoReferenceSubsetSelector {
         Set<String> identities = new HashSet<>();
         int images = 0;
         int videos = 0;
-        int audio = 0;
         BigDecimal videoDuration = BigDecimal.ZERO;
-        BigDecimal audioDuration = BigDecimal.ZERO;
         for (var value : ordered) {
             String identity = identity(value);
             if (!identities.add(identity)) {
@@ -54,16 +52,7 @@ public class VideoReferenceSubsetSelector {
                         omitted.add(omitted(value, "MODEL_DURATION_LIMIT"));
                     } else { videos++; videoDuration = videoDuration.add(duration); kept.add(value); }
                 }
-                case "AUDIO" -> {
-                    BigDecimal duration = value.durationSeconds() == null
-                        ? BigDecimal.ZERO : value.durationSeconds();
-                    BigDecimal max = rules.path("maxTotalDurationSeconds").isNumber()
-                        ? rules.path("maxTotalDurationSeconds").decimalValue() : null;
-                    if (audio >= maxCount) omitted.add(omitted(value, "MODEL_COUNT_LIMIT"));
-                    else if (max != null && audioDuration.add(duration).compareTo(max) > 0) {
-                        omitted.add(omitted(value, "MODEL_DURATION_LIMIT"));
-                    } else { audio++; audioDuration = audioDuration.add(duration); kept.add(value); }
-                }
+                case "AUDIO" -> kept.add(value);
                 default -> omitted.add(omitted(value, "UNSUPPORTED_MEDIA_TYPE"));
             }
         }

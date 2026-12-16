@@ -25,8 +25,10 @@ class VideoContinuationRunScheduler {
     public void tick() {
         if (!enabled) return;
         var ids = jdbc.queryForList("""
-            select id from video_continuation_run where active_slot=1
-                and status in ('PENDING','RUNNING','CANCELING') and id>%d order by id limit 32
+            select r.id from video_continuation_run r where r.active_slot=1 and r.id>%d
+                and (r.status in ('PENDING','RUNNING','CANCELING') or (r.status='PAUSED' and exists (
+                    select 1 from video_continuation_step s where s.run_id=r.id and s.status in ('SUBMITTED','SUBMIT_UNKNOWN')
+                ))) order by r.id limit 32
             """.formatted(cursor), Long.class);
         if (ids.isEmpty()) { cursor = 0; return; }
         for (long id : ids) {

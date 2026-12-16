@@ -1,5 +1,6 @@
 package com.antshorttv.storage;
 
+import com.antshorttv.project.ProjectProductionAdmission;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -9,6 +10,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +25,7 @@ public class MediaUploadSessionService {
     private final ObjectStorageKeyFactory keys;
     private final ObjectStorageService storage;
     private final ObjectStorageProperties properties;
+    private final JdbcTemplate jdbc;
     private final Clock clock;
 
     @Autowired
@@ -31,9 +34,10 @@ public class MediaUploadSessionService {
         CosUploadRequestAuthorizer authorizer,
         ObjectStorageKeyFactory keys,
         ObjectStorageService storage,
-        ObjectStorageProperties properties
+        ObjectStorageProperties properties,
+        JdbcTemplate jdbc
     ) {
-        this(store, authorizer, keys, storage, properties, Clock.systemUTC());
+        this(store, authorizer, keys, storage, properties, jdbc, Clock.systemUTC());
     }
 
     MediaUploadSessionService(
@@ -42,6 +46,7 @@ public class MediaUploadSessionService {
         ObjectStorageKeyFactory keys,
         ObjectStorageService storage,
         ObjectStorageProperties properties,
+        JdbcTemplate jdbc,
         Clock clock
     ) {
         this.store = store;
@@ -49,12 +54,16 @@ public class MediaUploadSessionService {
         this.keys = keys;
         this.storage = storage;
         this.properties = properties;
+        this.jdbc = jdbc;
         this.clock = clock;
     }
 
     @Transactional
     public MediaUploadSession create(CreateMediaUploadSession command) {
         validate(command);
+        if (command.projectId() != null) {
+            ProjectProductionAdmission.lockWritable(jdbc, command.tenantId(), command.projectId());
+        }
         Instant now = clock.instant();
         String token = UUID.randomUUID().toString();
         String fileName = "source." + extension(command.fileName());
@@ -67,6 +76,8 @@ public class MediaUploadSessionService {
         entity.userId = command.userId();
         entity.sessionToken = token;
         entity.objectKey = objectKey;
+        entity.storageBucket = properties.getBucket();
+        entity.storageRegion = properties.getRegion();
         entity.fileName = command.fileName();
         entity.contentType = command.contentType();
         entity.declaredSize = command.declaredSize();
@@ -88,7 +99,7 @@ public class MediaUploadSessionService {
         if (!"PENDING".equals(entity.status)) {
             throw new IllegalArgumentException("当前上传会话不可签名。");
         }
-        return authorizer.authorize(entity.objectKey, request);
+        return authorizer.authorize(entity.objectKey, request, requireLocation(entity));
     }
 
     @Transactional
@@ -101,7 +112,7 @@ public class MediaUploadSessionService {
             throw new IllegalArgumentException("当前上传会话不可完成。");
         }
         String stagingKey = entity.objectKey;
-        StoredObject staged = storage.metadata(stagingKey);
+        StoredObject staged = storage.uploadMetadata(stagingKey, requireLocation(entity));
         if (entity.declaredSize != null && entity.declaredSize != staged.size()) {
             throw new IllegalArgumentException("上传文件大小与会话声明不一致。");
         }
@@ -198,10 +209,11 @@ public class MediaUploadSessionService {
     }
 
     private MediaUploadSession response(MediaUploadSessionEntity entity) {
+        var location = requireLocation(entity);
         return new MediaUploadSession(
             entity.sessionToken,
-            properties.getBucket(),
-            properties.getRegion(),
+            location.bucket(),
+            location.region(),
             properties.getStorageClass(),
             entity.objectKey,
             entity.status,
@@ -210,6 +222,7 @@ public class MediaUploadSessionService {
     }
 
     private VerifiedMediaUpload verified(MediaUploadSessionEntity entity) {
+        requireLocation(entity);
         return new VerifiedMediaUpload(
             entity.sessionToken,
             entity.objectKey,
@@ -217,6 +230,14 @@ public class MediaUploadSessionService {
             entity.verifiedSize,
             entity.etag
         );
+    }
+
+    private StoredObject.Location requireLocation(MediaUploadSessionEntity entity) {
+        if (entity.storageBucket == null || entity.storageRegion == null
+            || !entity.storageBucket.equals(properties.getBucket()) || !entity.storageRegion.equals(properties.getRegion())) {
+            throw new IllegalArgumentException("上传会话的存储位置无法确认或已变更，请重新上传。");
+        }
+        return new StoredObject.Location(entity.storageBucket, entity.storageRegion);
     }
 
     private void validate(CreateMediaUploadSession command) {

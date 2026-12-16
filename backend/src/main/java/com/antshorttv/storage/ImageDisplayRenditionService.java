@@ -1,11 +1,21 @@
 package com.antshorttv.storage;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
 public class ImageDisplayRenditionService {
     private final MediaObjectRegistry registry;
     private final CloudInfiniteProcessingService processing;
+    private MeterRegistry meters;
+
+    @Autowired(required = false)
+    void configureMeters(MeterRegistry meters) {
+        this.meters = meters;
+    }
 
     public ImageDisplayRenditionService(
         MediaObjectRegistry registry,
@@ -22,15 +32,39 @@ public class ImageDisplayRenditionService {
         int height,
         String correlationData
     ) {
-        registry.registerOriginal(identity, original, null, width, height);
-        SubmittedMediaProcessingJob job = processing.submitImageDisplay(new SubmitImageDisplayJob(
+        return registerOriginalAndSubmit(identity, original, width, height, correlationData, Runnable::run);
+    }
+
+    public RegisteredImageDisplay registerOriginalAndSubmit(
+        MediaObjectIdentity identity, StoredObject original, int width, int height, String correlationData,
+        java.util.function.Consumer<Runnable> registration
+    ) {
+        measure("originalRegistration", () -> {
+            registration.accept(() -> registry.registerOriginal(identity, original, null, width, height));
+            return null;
+        });
+        SubmittedMediaProcessingJob job = measure("displaySubmission", () -> processing.submitImageDisplay(new SubmitImageDisplayJob(
             identity,
             original.key(),
             original.contentType(),
             original.storageClass(),
             correlationData
-        ));
+        )));
         return new RegisteredImageDisplay(original.key(), job.outputKey(), job.status());
+    }
+
+    private <T> T measure(String stage, Supplier<T> action) {
+        if (meters == null) return action.get();
+        Timer.Sample sample = Timer.start(meters);
+        boolean returned = false;
+        try {
+            T result = action.get();
+            returned = true;
+            return result;
+        } finally {
+            sample.stop(meters.timer("antv.media.image.stage.duration", "stage", stage,
+                "outcome", returned ? "returned" : "threw"));
+        }
     }
 
     public RegisteredMediaObject display(MediaObjectIdentity identity) {

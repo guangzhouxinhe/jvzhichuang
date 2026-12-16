@@ -10,6 +10,7 @@ public class AiVideoTaskEntity {
     @com.baomidou.mybatisplus.annotation.TableField(exist=false)
     public Integer progress;
     public Long executionId;
+    public Long videoSubmitAttemptId;
     public Long avatarRecoverySourceTaskId;
     @TableId(type = IdType.AUTO)
     public Long id;
@@ -38,6 +39,7 @@ public class AiVideoTaskEntity {
     public String cameraMovement;
     public Long randomSeed;
     public String externalTaskId;
+    public String providerRouteFingerprint;
     public String externalStatus;
     public String status;
     public String errorMessage;

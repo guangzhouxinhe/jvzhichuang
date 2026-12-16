@@ -2,6 +2,7 @@ package com.antshorttv.script;
 
 import com.antshorttv.common.BusinessException;
 import com.antshorttv.common.ErrorCode;
+import com.antshorttv.project.ProjectProductionAdmission;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -32,6 +33,7 @@ public class AssetVisualBindingService {
     public List<BindingResponse> bind(
         Long tenantId, Long projectId, Long variantId, Long userId, BindingCommand command
     ) {
+        ProjectProductionAdmission.lockWritable(jdbc, tenantId, projectId);
         AssetVisualVariantEntity variant = variantMapper.selectOne(new QueryWrapper<AssetVisualVariantEntity>()
             .eq("tenant_id", tenantId).eq("project_id", projectId).eq("id", variantId)
             .isNull("deleted_at").last("limit 1"));

@@ -42,4 +42,9 @@ public class MediaUrlSigner {
         if (cos == null) throw new IllegalStateException("COS 直连签名未启用。");
         return cos.sign(key, expiry, headers);
     }
+
+    DeliveryGrant signCos(String key, Instant expiry, ResponseHeaderOverrides headers, StoredObject.Location location) {
+        if (cos == null) throw new IllegalStateException("COS 直连签名未启用。");
+        return cos.sign(key, expiry, headers, location);
+    }
 }

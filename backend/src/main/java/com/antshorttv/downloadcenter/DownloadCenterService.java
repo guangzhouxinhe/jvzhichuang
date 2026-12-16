@@ -14,9 +14,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class DownloadCenterService {
+    @Autowired private com.antshorttv.project.ProjectMediaReferenceGuard mediaReferences;
     private static final Set<String> STATUSES=Set.of("QUEUED","RUNNING","READY","FAILED","EXPIRED");
     private static final String STATUS="case when status='READY' and expires_at<=? then 'EXPIRED' else status end";
     private final JdbcTemplate jdbc;
@@ -34,6 +36,7 @@ public class DownloadCenterService {
         DownloadArchiveService archives,ObjectStorageService storage,ObjectMapper json,Clock clock) {
         this.jdbc=jdbc;this.tenants=tenants;this.sources=sources;this.archives=archives;this.storage=storage;this.json=json;this.clock=clock;
     }
+    @Transactional
     public DownloadTask create(Long tenant,DownloadTask.Request request) {
         tenants.requireActiveMember(tenant);
         if(request==null||request.name()==null||request.name().isBlank()||request.name().length()>160)throw invalid("请填写不超过 160 字的任务名称。");
@@ -46,6 +49,7 @@ public class DownloadCenterService {
     private DownloadTask enqueue(Long tenant,SavedRequest saved) {
         var context=tenants.requireActiveMember(tenant);
         var files=resolve(tenant,saved);
+        if(mediaReferences!=null)mediaReferences.requireAvailable(files.stream().map(DownloadSourceResolver.File::objectKey).toArray(String[]::new));
         String id=UUID.randomUUID().toString();String name=saved.name();
         boolean single=saved.draft()==null && files.size()==1;
         String bundle=saved.draft()==null?sources.bundleName(tenant,saved.sources(),name):name;
@@ -72,6 +76,7 @@ public class DownloadCenterService {
         return new DownloadTask.Page(jdbc.query("select * from download_task"+where+" order by created_at desc,id desc limit ? offset ?",(row,index)->present(row),args.toArray()),count,page,pageSize);
     }
     public DownloadTask detail(Long tenant,String id) {return owned(tenant,id).task();}
+    @Transactional
     public DownloadTask retry(Long tenant,String id) {
         var row=owned(tenant,id);
         if(!Set.of("FAILED","EXPIRED").contains(row.task().status()))throw invalid("仅失败或过期任务可以重新生成。");

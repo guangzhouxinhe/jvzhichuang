@@ -2,6 +2,7 @@ package com.antshorttv.video;
 
 import com.antshorttv.common.BusinessException;
 import com.antshorttv.common.ErrorCode;
+import com.antshorttv.project.ProjectMediaReferenceGuard;
 import com.antshorttv.rbac.ProjectPermissionGuard;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -15,6 +16,7 @@ public class VideoContinuationSettingsService {
     private final ProjectPermissionGuard permissions;
     private final boolean enabled;
     @org.springframework.beans.factory.annotation.Autowired(required=false) private ContinuationTailAssets tailAssets;
+    @org.springframework.beans.factory.annotation.Autowired private ProjectMediaReferenceGuard mediaReferences;
 
     VideoContinuationSettingsService(JdbcTemplate jdbc, VideoContinuationSourceService sources,
         ProjectPermissionGuard permissions,
@@ -35,7 +37,10 @@ public class VideoContinuationSettingsService {
         requireStoryboard(tenantId, projectId, storyboardId, true);
         if (settings.enabled() && !enabled)
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Video continuation is disabled.");
-        if (settings.enabled()) sources.require(tenantId, projectId, storyboardId, settings.sourceResultId());
+        if (settings.enabled()) {
+            var source = sources.require(tenantId, projectId, storyboardId, settings.sourceResultId());
+            if (mediaReferences != null) mediaReferences.requireAvailable(source.storageKey());
+        }
         var saved = settings.enabled() ? settings : new Settings(false, null, false);
         jdbc.update("""
             insert into video_continuation_settings

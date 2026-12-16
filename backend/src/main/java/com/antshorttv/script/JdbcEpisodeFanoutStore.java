@@ -154,8 +154,9 @@ public class JdbcEpisodeFanoutStore implements EpisodeFanoutStore {
     @Override
     @Transactional
     public int markRunning(long snapshotId, Long episodeId) {
+        // Keep single-unit writes off the shared status index, including index-merge plans.
         int updated = jdbc.update("""
-            update script_analysis_fanout_unit
+            update /*+ JOIN_INDEX(script_analysis_fanout_unit uk_script_analysis_fanout_unit) */ script_analysis_fanout_unit
                set status = 'RUNNING', attempt_no = attempt_no + 1, error_code = null,
                    error_message = null, started_at = now(), finished_at = null, updated_at = now()
              where snapshot_id = ? and episode_id = ? and status in ('PENDING', 'FAILED', 'STALE')
@@ -172,7 +173,7 @@ public class JdbcEpisodeFanoutStore implements EpisodeFanoutStore {
         long snapshotId, Long episodeId, int unitAttemptNo, Long childRunId
     ) {
         jdbc.update("""
-            update script_analysis_fanout_unit
+            update /*+ JOIN_INDEX(script_analysis_fanout_unit uk_script_analysis_fanout_unit) */ script_analysis_fanout_unit
                set status = 'SUCCEEDED', child_run_id = ?, error_code = null, error_message = null,
                    finished_at = now(), updated_at = now()
              where snapshot_id = ? and episode_id = ?
@@ -184,7 +185,7 @@ public class JdbcEpisodeFanoutStore implements EpisodeFanoutStore {
         long snapshotId, Long episodeId, int unitAttemptNo, String errorCode, String errorMessage
     ) {
         jdbc.update("""
-            update script_analysis_fanout_unit
+            update /*+ JOIN_INDEX(script_analysis_fanout_unit uk_script_analysis_fanout_unit) */ script_analysis_fanout_unit
                set status = 'FAILED', error_code = ?, error_message = ?, finished_at = now(), updated_at = now()
              where snapshot_id = ? and episode_id = ? and status = 'RUNNING' and attempt_no = ?
             """, errorCode, errorMessage, snapshotId, episodeId, unitAttemptNo);

@@ -26,6 +26,10 @@ public class ProductionTaskController {
     private com.antshorttv.avatar.VirtualAvatarService avatars;
     @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.video.SubtitleEraseTaskService subtitleErasure;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.ai.AsyncImageStorageRecoveryService storageRecovery;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.ai.VideoQueryRecoveryService queryRecovery;
     private final ProductionTaskService service;
     private final AiImageTaskService images;
     private final AiVideoTaskService videos;
@@ -65,6 +69,16 @@ public class ProductionTaskController {
         if (!service.access(tenantId).permissions().contains("MENU:PRODUCTION_TASKS")
             && !taskKey.startsWith("FREE_CREATION:")) throw ProductionTaskService.denied();
         Map<String,Object> task=service.detail(tenantId,taskKey);
+        if("resume-video-query".equals(action) && List.of("VIDEO","FREE_CREATION").contains(task.get("type"))) {
+            Long executionId=ProductionTaskService.number(service.requireRow(service.access(tenantId),taskKey),"execution_id");
+            queryRecovery.resume(tenantId,executionId,request);
+            return ApiResponse.success(service.detail(tenantId,taskKey));
+        }
+        if("resume-storage".equals(action) && List.of("IMAGE","FREE_CREATION").contains(task.get("type"))) {
+            Long executionId=ProductionTaskService.number(service.requireRow(service.access(tenantId),taskKey),"execution_id");
+            storageRecovery.resume(tenantId,executionId);
+            return ApiResponse.success(service.detail(tenantId,taskKey));
+        }
         if("FREE_CREATION".equals(task.get("type")) && List.of("cancel","retry","regenerate").contains(action)) {
             var created=freeCreations.control(tenantId,Long.parseLong(taskKey.split(":")[1]),action.toUpperCase(java.util.Locale.ROOT),request.getHeader("Idempotency-Key"));
             return ApiResponse.success(service.detail(tenantId,"FREE_CREATION:"+created.get("id")));

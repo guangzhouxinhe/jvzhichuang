@@ -25,6 +25,10 @@ final class CosDeliverySigner {
     }
 
     DeliveryGrant sign(String objectKey, Instant requestedExpiry, ResponseHeaderOverrides headers) {
+        return sign(objectKey, requestedExpiry, headers, new StoredObject.Location(properties.getBucket(), properties.getRegion()));
+    }
+
+    DeliveryGrant sign(String objectKey, Instant requestedExpiry, ResponseHeaderOverrides headers, StoredObject.Location location) {
         Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
         if (requestedExpiry == null || !requestedExpiry.isAfter(now)) {
             throw new IllegalArgumentException("对象访问链接已过期。");
@@ -36,17 +40,17 @@ final class CosDeliverySigner {
             .truncatedTo(ChronoUnit.SECONDS);
         if (!expiry.isAfter(now)) throw new IllegalStateException("对象访问凭据有效期不足。");
         GeneratePresignedUrlRequest request = new GeneratePresignedUrlRequest(
-            properties.getBucket(), keys.objectKey(objectKey), HttpMethodName.GET);
+            location.bucket(), keys.objectKey(objectKey), HttpMethodName.GET);
         request.setCosCredentials(snapshot.credentials());
         request.setExpiration(Date.from(expiry));
         request.setSignPrefixMode(false);
         if (headers != null) request.setResponseHeaders(headers);
-        String host = "%s.cos.%s.myqcloud.com".formatted(properties.getBucket(), properties.getRegion());
+        String host = "%s.cos.%s.myqcloud.com".formatted(location.bucket(), location.region());
         // Host must be chosen before signing; internal SDK transport remains unchanged.
         request.putCustomRequestHeader("Host", host);
         // SDK 5.6 ignores request credentials during presigning; a fixed client prevents refresh races.
         com.qcloud.cos.COSClient signingClient = new com.qcloud.cos.COSClient(
-            snapshot.credentials(), TencentCosConfiguration.clientConfig(properties));
+            snapshot.credentials(), TencentCosConfiguration.clientConfig(location.region()));
         try {
             URI signed = signingClient.generatePresignedUrl(request, true).toURI();
             return new DeliveryGrant("https://" + host + signed.getRawPath() + "?" + signed.getRawQuery(), expiry);

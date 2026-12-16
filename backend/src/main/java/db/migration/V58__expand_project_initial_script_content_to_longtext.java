@@ -26,12 +26,18 @@ public class V58__expand_project_initial_script_content_to_longtext extends Base
     }
 
     private boolean columnExists(Connection connection) throws Exception {
+        String schema = connection.getSchema();
+        if (schema == null) {
+            schema = connection.getCatalog();
+        }
         try (PreparedStatement statement = connection.prepareStatement("""
             select count(*)
               from information_schema.columns
              where lower(table_name) = 'project'
                and lower(column_name) = 'initial_script_content'
+               and table_schema = ?
             """)) {
+            statement.setString(1, schema);
             try (ResultSet resultSet = statement.executeQuery()) {
                 resultSet.next();
                 return resultSet.getInt(1) > 0;

@@ -10,6 +10,9 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class ModelAccessibleVideoUrlResolver {
+    private com.antshorttv.avatar.ArkImageSourceIdentity imageSources;
+    @org.springframework.beans.factory.annotation.Autowired
+    void setImageSources(com.antshorttv.avatar.ArkImageSourceIdentity sources) {this.imageSources=sources;}
     private final ObjectStorageService objectStorageService;
     private final Duration validity;
 
@@ -32,13 +35,29 @@ public class ModelAccessibleVideoUrlResolver {
     }
 
     public com.fasterxml.jackson.databind.JsonNode refreshSnapshotUrls(com.fasterxml.jackson.databind.JsonNode original) {
+        return refreshSnapshotUrls(original,null,null);
+    }
+
+    public com.fasterxml.jackson.databind.JsonNode refreshSnapshotUrls(com.fasterxml.jackson.databind.JsonNode original,
+        Long tenant,Long project) {
         com.fasterxml.jackson.databind.JsonNode snapshot=original.deepCopy();
         for(var item:snapshot.path("references")) {
             String path=item.path("objectStoragePath").asText("");
-            if(!path.isBlank() && item.path("providerAssetId").asText("").isBlank())
+            if(!path.isBlank() && item.path("providerAssetId").asText("").isBlank()) {
+                requireSource(item,tenant,project,path);
                 ((com.fasterxml.jackson.databind.node.ObjectNode)item).put("providerUrl",resolve(path));
+                requireSource(item,tenant,project,path);
+            }
         }
         return snapshot;
+    }
+
+    private void requireSource(com.fasterxml.jackson.databind.JsonNode item,Long tenant,Long project,String path) {
+        if(!item.hasNonNull("sourceDescriptor"))return;
+        if(imageSources==null || tenant==null)
+            throw new com.antshorttv.avatar.ArkImageSourceIdentity.SourceChanged();
+        imageSources.requireDescriptor(tenant,project,
+            path.startsWith("/")?path.substring(1):path,item.path("sourceDescriptor").toString());
     }
 
     private URI parse(String value) {

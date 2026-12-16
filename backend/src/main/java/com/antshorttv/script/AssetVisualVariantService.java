@@ -21,6 +21,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AssetVisualVariantService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.project.ProjectMediaReferenceGuard projectMediaReferences;
     @org.springframework.beans.factory.annotation.Autowired private AssetGenerationSpecService generationSpecs;
     @org.springframework.beans.factory.annotation.Autowired private PropProductionService propProduction;
     private final AssetVisualVariantMapper variantMapper;
@@ -208,6 +210,10 @@ public class AssetVisualVariantService {
         entity.setPrompt(primary ? null : blankToNull(command.prompt()));
         entity.setSourceType(defaultValue(command.sourceType(), "MANUAL"));
         entity.setGenerationStatus(defaultValue(command.generationStatus(), "NOT_STARTED"));
+        if (projectMediaReferences != null) {
+            projectMediaReferences.requireAvailable(command.currentImageUrl());
+            projectMediaReferences.requireImageResultAvailable(command.currentImageResultId());
+        }
         entity.setCurrentImageResultId(command.currentImageResultId());
         entity.setCurrentImageUrl(blankToNull(command.currentImageUrl()));
         entity.setVirtualAvatarAssetId(blankToNull(command.virtualAvatarAssetId()));
@@ -404,7 +410,7 @@ public class AssetVisualVariantService {
         if (!java.util.Objects.equals(entity.getCurrentImageResultId(), imageResultId)
             || !java.util.Objects.equals(entity.getCurrentImageUrl(), blankToNull(imageUrl))) {
             entity.setVirtualAvatarAssetId(null);
-            jdbc.update("update asset_visual_variant set virtual_avatar_asset_id=null where id=? and tenant_id=? and project_id=?",
+            jdbc.update("update asset_visual_variant set virtual_avatar_asset_id=null,virtual_avatar_resource_id=null,virtual_avatar_generation=null where id=? and tenant_id=? and project_id=?",
                 entity.getId(), entity.getTenantId(), entity.getProjectId());
         }
         entity.setGenerationStatus("COMPLETED");
@@ -427,7 +433,8 @@ public class AssetVisualVariantService {
         requireVariant(tenantId, projectId, variantId, true);
         int updated = jdbc.update("""
             update asset_visual_variant
-               set virtual_avatar_asset_id = null, generation_status = 'COMPLETED', current_image_result_id = ?, current_image_url = ?,
+               set virtual_avatar_asset_id = null, virtual_avatar_resource_id = null, virtual_avatar_generation = null,
+                   generation_status = 'COMPLETED', current_image_result_id = ?, current_image_url = ?,
                    generation_error_code = null, generation_error_message = null, updated_at = now()
              where id = ? and tenant_id = ? and project_id = ? and deleted_at is null
                and generation_task_id = ?
@@ -456,7 +463,8 @@ public class AssetVisualVariantService {
     public void discardGeneratedResult(Long tenantId, Long projectId, Long variantId, Long imageResultId) {
         int updated = jdbc.update("""
             update asset_visual_variant
-               set virtual_avatar_asset_id = null, current_image_result_id = null, current_image_url = null,
+               set virtual_avatar_asset_id = null, virtual_avatar_resource_id = null, virtual_avatar_generation = null,
+                   current_image_result_id = null, current_image_url = null,
                    generation_status = case when generation_status = 'COMPLETED' then 'NOT_STARTED' else generation_status end,
                    updated_at = now()
              where id = ? and tenant_id = ? and project_id = ? and current_image_result_id = ?

@@ -22,13 +22,19 @@ public class V49__restore_project_metadata_columns extends BaseJavaMigration {
     }
 
     private void ensureColumn(Connection connection, String columnName, String columnDefinition) throws Exception {
+        String schema = connection.getSchema();
+        if (schema == null) {
+            schema = connection.getCatalog();
+        }
         try (PreparedStatement statement = connection.prepareStatement("""
             select count(*)
               from information_schema.columns
              where lower(table_name) = 'project'
                and lower(column_name) = ?
+               and table_schema = ?
             """)) {
             statement.setString(1, columnName);
+            statement.setString(2, schema);
             try (ResultSet resultSet = statement.executeQuery()) {
                 resultSet.next();
                 if (resultSet.getInt(1) > 0) {

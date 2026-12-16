@@ -28,7 +28,10 @@ public class ProjectEntity {
     @TableField(updateStrategy = FieldStrategy.NEVER)
     public String coverError;
     public Long ownerId;
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     public String status;
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    public Long lifecycleVersion;
     public LocalDate startDate;
     public LocalDate endDate;
     public String aspectRatio;
@@ -48,5 +51,6 @@ public class ProjectEntity {
     public Long createdBy;
     public LocalDateTime createdAt;
     public LocalDateTime updatedAt;
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     public LocalDateTime deletedAt;
 }

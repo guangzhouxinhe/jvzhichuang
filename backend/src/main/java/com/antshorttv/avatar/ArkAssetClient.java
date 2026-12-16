@@ -4,6 +4,8 @@ import com.antshorttv.common.BusinessException;
 import com.antshorttv.common.ErrorCode;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.net.URI;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
@@ -13,6 +15,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -23,6 +26,32 @@ public class ArkAssetClient {
     private final String ak, sk, region, project;
     private final URI endpoint;
     private final HttpClient http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+    private final ThreadLocal<MaintenanceBudget> maintenanceBudget=new ThreadLocal<>();
+    private MeterRegistry meters;
+
+    @Autowired(required = false)
+    void configureMeters(MeterRegistry meters) { this.meters=meters; }
+
+    final class MaintenanceBudget implements AutoCloseable {
+        private int remaining;
+        private final Runnable checkLease;
+        private MaintenanceBudget(int remaining,Runnable checkLease) {this.remaining=remaining;this.checkLease=checkLease;}
+        boolean canFit(int requests) {return remaining>=requests;}
+        void beforeRequest() {requireMaintenanceCapacity();checkLease.run();remaining--;}
+        @Override public void close() {maintenanceBudget.remove();}
+    }
+    static final class MaintenanceBudgetExhausted extends RuntimeException {}
+
+    final MaintenanceBudget limitMaintenanceRequests(int max,Runnable checkLease) {
+        if(maintenanceBudget.get()!=null)throw new IllegalStateException("Nested Ark maintenance budget");
+        var budget=new MaintenanceBudget(max,checkLease);
+        maintenanceBudget.set(budget);
+        return budget;
+    }
+    final void requireMaintenanceCapacity() {
+        var budget=maintenanceBudget.get();
+        if(budget!=null && budget.remaining==0)throw new MaintenanceBudgetExhausted();
+    }
     public ArkAssetClient(ObjectMapper json,
         @Value("${ARK_ASSET_ACCESS_KEY:}") String ak, @Value("${ARK_ASSET_SECRET_KEY:}") String sk,
         @Value("${ARK_ASSET_REGION:cn-beijing}") String region,
@@ -37,32 +66,130 @@ public class ArkAssetClient {
     }
     public String project() { return project; }
     public boolean configured() { return !ak.isBlank() && !sk.isBlank(); }
-    public List<JsonNode> listAssets(String projectName) throws Exception { return list("ListAssets", projectName); }
-    public List<JsonNode> listGroups(String projectName) throws Exception { return list("ListAssetGroups", projectName); }
-    private List<JsonNode> list(String action, String projectName) throws Exception {
-        var result = new LinkedHashMap<String,JsonNode>();
-        for(String groupType:List.of("AIGC","LivenessFace")) {
-            int received=0;
-            boolean complete=false;
-            for (int page = 1; page <= 100; page++) {
+    public String configurationIdentity() {
+        if(!configured())return null;
+        try {return hash((ak+"\n"+region+"\n"+endpoint).getBytes(StandardCharsets.UTF_8));}
+        catch(Exception e) {throw new IllegalStateException("Cannot identify asset account configuration",e);}
+    }
+    public List<JsonNode> listAssets(String projectName) throws Exception { return assetInventory(projectName).finish(); }
+    boolean groupHasAssets(String projectName,String groupId) throws Exception {
+        var scan=new InventoryScan("ListAssets",projectName,groupId);
+        while(scan.filter<2 && scan.result.isEmpty())scan.readPage();
+        if(scan.result.values().stream().anyMatch(asset -> !groupId.equals(asset.path("GroupId").textValue())))
+            throw new ProviderException("INCOMPLETE_GROUP_MEMBERSHIP",false);
+        return !scan.result.isEmpty();
+    }
+    public List<JsonNode> listGroups(String projectName) throws Exception { return new InventoryScan("ListAssetGroups",projectName).finish(); }
+    InventoryScan assetInventory(String projectName) {return new InventoryScan("ListAssets",projectName);}
+
+    record InventoryCheckpoint(String account,String action,String project,int filter,int page,int expected,
+        Set<String> seen,List<JsonNode> items) {}
+    record InventoryCandidates(List<JsonNode> observed) {}
+
+    InventoryScan resumeInventory(String expectedProject,InventoryCheckpoint saved) {
+        if(!configured() || !Objects.equals(configurationIdentity(),saved.account())
+            || !"ListAssets".equals(saved.action()) || !Objects.equals(expectedProject,saved.project()))
+            throw new IllegalArgumentException("Inventory checkpoint does not match the Ark scope");
+        if(saved.filter()<0 || saved.filter()>1 || saved.page()<1 || saved.page()>100
+            || saved.seen()==null || saved.items()==null
+            || (saved.page()==1 ? saved.expected()!=-1 || !saved.seen().isEmpty()
+                : saved.expected()<=saved.seen().size() || saved.seen().size()<saved.page()-1))
+            throw new IllegalArgumentException("Invalid inventory checkpoint position");
+        var scan=new InventoryScan(saved.action(),saved.project());
+        scan.resumed=true;
+        scan.filter=saved.filter();
+        scan.page=saved.page();
+        scan.expected=saved.expected();
+        scan.seen.addAll(saved.seen());
+        for(var item:saved.items()) {
+            var id=item==null?null:item.path("Id");
+            if(id==null || !id.isTextual() || id.textValue().isBlank()
+                || scan.result.putIfAbsent(id.textValue(),item.deepCopy())!=null)
+                throw new IllegalArgumentException("Invalid inventory checkpoint items");
+        }
+        if(!scan.result.keySet().containsAll(scan.seen) || (saved.filter()==0 && scan.result.size()!=scan.seen.size()))
+            throw new IllegalArgumentException("Invalid inventory checkpoint IDs");
+        return scan;
+    }
+
+    final class InventoryScan {
+        private final String action,projectName,groupId;
+        private final Map<String,JsonNode> result=new LinkedHashMap<>();
+        private final Set<String> seen=new HashSet<>();
+        private int filter,page=1,expected=-1;
+        private boolean invalid,resumed;
+
+        private InventoryScan(String action,String projectName) {this(action,projectName,null);}
+
+        private InventoryScan(String action,String projectName,String groupId) {
+            this.action=action;this.projectName=projectName;this.groupId=groupId;
+        }
+
+        InventoryCheckpoint checkpoint() {
+            if(invalid || filter>=2)throw new IllegalStateException("Inventory is not resumable");
+            // Persist only candidate IDs, not provider payloads that may contain signed URLs.
+            return new InventoryCheckpoint(configurationIdentity(),action,projectName,filter,page,expected,
+                Set.copyOf(seen),result.keySet().stream().<JsonNode>map(id -> json.createObjectNode().put("Id",id)).toList());
+        }
+
+        List<JsonNode> finish() throws Exception {
+            if(resumed)throw new IllegalStateException("Resumed inventory cannot prove absence");
+            return finishScan();
+        }
+
+        InventoryCandidates finishCandidates() throws Exception {
+            return new InventoryCandidates(List.copyOf(finishScan()));
+        }
+
+        private List<JsonNode> finishScan() throws Exception {
+            if(invalid)throw new ProviderException("INVALID_INVENTORY_SCAN",false);
+            try {
+                while(filter<2)readPage();
+            } catch(MaintenanceBudgetExhausted pause) {
+                resumed=true;
+                throw pause;
+            } catch(Exception failure) {
+                invalid=true;
+                throw failure;
+            }
+            return new ArrayList<>(result.values());
+        }
+
+        private void readPage() throws Exception {
+                if(page>100)throw new ProviderException("INVENTORY_PAGE_LIMIT",false);
+                String groupType=filter==0?"AIGC":"LivenessFace";
+                var filters=groupId==null?Map.of("GroupType",groupType):Map.of("GroupType",groupType,"GroupIds",List.of(groupId));
                 JsonNode body = call(action, Map.of("ProjectName", projectName, "PageNumber", page, "PageSize", 100,
-                    "Filter", Map.of("GroupType", groupType)));
+                    "Filter", filters));
                 JsonNode items = body.path("Items");
-                if (!items.isArray() || !body.path("TotalCount").canConvertToInt())
+                if (!items.isArray() || !body.path("TotalCount").isIntegralNumber() || !body.path("TotalCount").canConvertToInt())
                     throw new ProviderException("INVALID_INVENTORY", false);
                 int total=body.path("TotalCount").intValue();
                 if(total<0)throw new ProviderException("INVALID_INVENTORY_COUNT",false);
+                if(expected<0)expected=total;
+                if(expected!=total)throw new ProviderException("INCONSISTENT_INVENTORY",false);
                 for(JsonNode item:items) {
-                    if(item.path("Id").asText().isBlank())throw new ProviderException("INVALID_INVENTORY_ID",false);
-                    result.put(item.path("Id").asText(),item);
+                    var id=item.path("Id");
+                    if(!id.isTextual() || id.textValue().isBlank())throw new ProviderException("INVALID_INVENTORY_ID",false);
+                    if(!seen.add(id.textValue()))throw new ProviderException("INCONSISTENT_INVENTORY",false);
+                    var previous=result.get(id.textValue());
+                    // Across rounds only IDs are persisted, and the result cannot prove group membership.
+                    if(!resumed && "ListAssets".equals(action) && previous!=null
+                        && !previous.path("GroupId").equals(item.path("GroupId")))
+                        throw new ProviderException("INCONSISTENT_GROUP_MEMBERSHIP",false);
+                    result.put(id.textValue(),item);
                 }
-                received+=items.size();
-                if(received>=total) {complete=true;break;}
-                if(items.isEmpty())throw new ProviderException("INCOMPLETE_INVENTORY",false);
-            }
-            if(!complete)throw new ProviderException("INVENTORY_PAGE_LIMIT",false);
+                if(seen.size()>expected)throw new ProviderException("INCONSISTENT_INVENTORY",false);
+                if(seen.size()==expected) {
+                    filter++;
+                    page=1;
+                    expected=-1;
+                    seen.clear();
+                } else {
+                    if(items.isEmpty())throw new ProviderException("INCOMPLETE_INVENTORY",false);
+                    page++;
+                }
         }
-        return new ArrayList<>(result.values());
     }
     public void deleteAsset(String projectName, String id) throws Exception {
         call("DeleteAsset", Map.of("ProjectName", projectName, "Id", id));
@@ -116,6 +243,21 @@ public class ArkAssetClient {
             .header("Content-Type","application/json").header("X-Date",date).header("X-Content-Sha256",sha)
             .header("Authorization","HMAC-SHA256 Credential="+ak+"/"+scope+", SignedHeaders="+headers+", Signature="+signature)
             .POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
+        var budget=maintenanceBudget.get();
+        if(budget!=null)budget.beforeRequest();
+        if(meters==null)return send(request);
+        var sample=Timer.start(meters);
+        boolean returned=false;
+        try {
+            var result=send(request);
+            returned=true;
+            return result;
+        } finally {
+            sample.stop(meters.timer("antv.ark.asset.request.duration","action",action,"outcome",returned?"returned":"threw"));
+        }
+    }
+
+    private JsonNode send(HttpRequest request) throws Exception {
         var response=http.send(request,HttpResponse.BodyHandlers.ofString());
         JsonNode root;
         try { root=json.readTree(response.body()); } catch(Exception e) {throw new ProviderException("INVALID_RESPONSE_"+response.statusCode(),false);}

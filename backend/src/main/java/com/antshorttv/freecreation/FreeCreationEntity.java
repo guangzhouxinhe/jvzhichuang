@@ -19,7 +19,9 @@ public class FreeCreationEntity {
     public String parametersJson;
     public Long avatarRecoverySourceCreationId;
     public String videoRequestSnapshotJson;
+    public Long videoSubmitAttemptId;
     public String externalTaskId;
+    public String providerRouteFingerprint;
     public String providerResultJson;
     public Long billingAttemptId;
     public Long billingCallLogId;

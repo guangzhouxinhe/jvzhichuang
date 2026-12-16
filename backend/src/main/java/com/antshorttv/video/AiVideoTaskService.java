@@ -39,10 +39,12 @@ import com.antshorttv.points.AiPointReservationEntity;
 import com.antshorttv.points.AiPointReservationMapper;
 import com.antshorttv.points.AiPointSettlementService;
 import com.antshorttv.points.AiSettlementOutcome;
+import com.antshorttv.points.PointAccountingService;
 import com.antshorttv.project.ProjectEntity;
 import com.antshorttv.project.ProjectAccessResolver;
 import com.antshorttv.project.ProjectOperationLogEntity;
 import com.antshorttv.project.ProjectOperationLogMapper;
+import com.antshorttv.project.ProjectProductionAdmission;
 import com.antshorttv.script.StoryboardEntity;
 import com.antshorttv.script.StoryboardMapper;
 import com.antshorttv.script.StoryboardPromptCompiler;
@@ -72,6 +74,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -87,6 +90,7 @@ import org.slf4j.LoggerFactory;
 
 @Service
 public class AiVideoTaskService {
+    @org.springframework.beans.factory.annotation.Autowired private com.antshorttv.ai.VideoQueryRecoveryService videoQueryRecovery;
     @org.springframework.beans.factory.annotation.Autowired private com.antshorttv.script.PropProductionService propProduction;
     private static final Logger LOGGER = LoggerFactory.getLogger(AiVideoTaskService.class);
     private static final List<String> CANCELABLE_STATUSES = List.of("PENDING", "SUBMITTING", "GENERATING");
@@ -94,11 +98,14 @@ public class AiVideoTaskService {
     private static final List<String> SUPPORTED_ASPECT_RATIOS = List.of("9:16", "16:9", "1:1");
 
     @org.springframework.beans.factory.annotation.Autowired private VideoTaskPresentation videoPresentation;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.project.ProjectMediaReferenceGuard projectMediaReferences;
     private SeedanceAvatarRecoveryService avatarRecovery;
     private com.antshorttv.avatar.ArkAssetPool avatarAssets;
     private org.springframework.jdbc.core.JdbcTemplate avatarJdbc;
     private com.antshorttv.rbac.RbacPermissionService avatarPermissions;
     private ModelAccessibleVideoUrlResolver avatarUrls;
+    @org.springframework.beans.factory.annotation.Autowired private PointAccountingService pointAccounting;
     @org.springframework.beans.factory.annotation.Autowired
     void setAvatarRecovery(SeedanceAvatarRecoveryService recovery, com.antshorttv.avatar.ArkAssetPool assets,
         org.springframework.jdbc.core.JdbcTemplate jdbc, com.antshorttv.rbac.RbacPermissionService permissions,ModelAccessibleVideoUrlResolver urls) {
@@ -320,9 +327,29 @@ public class AiVideoTaskService {
         return frozen;
     }
 
-    @Transactional
     public AiVideoTaskResponse createFrozenContinuation(Long tenantId, Long projectId, JsonNode frozen,
         VideoContinuationSettingsService.Settings configuration) {
+        var persist = prepareFrozenContinuation(tenantId, projectId, frozen, configuration);
+        return transactions.execute(status -> {
+            pointAccounting.lockAccount(tenantId);
+            ProjectProductionAdmission.lockWritable(avatarJdbc, tenantId, projectId);
+            return persist.get();
+        });
+    }
+
+    java.util.function.Supplier<AiVideoTaskResponse> prepareFrozenContinuation(Long tenantId, Long projectId,
+        JsonNode frozen, VideoContinuationSettingsService.Settings configuration) {
+        return prepareFrozenContinuation(tenantId, projectId, frozen, configuration, true);
+    }
+
+    java.util.function.Supplier<AiVideoTaskResponse> prepareFrozenContinuation(Long tenantId, Long projectId,
+        JsonNode frozen, VideoContinuationSettingsService.Settings configuration, boolean consumeSingleShotTail) {
+        return prepareFrozenContinuation(tenantId, projectId, frozen, configuration, consumeSingleShotTail, null, null);
+    }
+
+    java.util.function.Supplier<AiVideoTaskResponse> prepareFrozenContinuation(Long tenantId, Long projectId,
+        JsonNode frozen, VideoContinuationSettingsService.Settings configuration, boolean consumeSingleShotTail,
+        Long runId, Runnable runGuard) {
         TenantContext context = tenantContextResolver.requireActiveMember(tenantId);
         requireProjectAccess(context, projectId);
         if (frozen == null || frozen.path("tenantId").asLong() != tenantId
@@ -333,16 +360,18 @@ public class AiVideoTaskService {
             || !avatarPermissions.hasProjectPermission(context, projectId, "AI_SERVICE:USE"))
             throw new BusinessException(ErrorCode.FORBIDDEN, "Video generation permission is required.");
         var request = objectMapper.convertValue(frozen.path("request"), CreateAiVideoTaskRequest.class);
-        if (propProduction != null) propProduction.lockProject(tenantId, projectId);
         var storyboard = requireStoryboard(tenantId, projectId, request.storyboardId());
         var route = resolveVideoModel(tenantId, projectId, frozen.path("snapshot").path("modelId").asLong());
         if (!isSeedance(route) || !route.provider().getCode().equals(frozen.path("providerCode").asText()))
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Frozen video model route changed.");
         var snapshot = continuationSnapshots.bind(tenantId, projectId, storyboard.id, route.model(),
             frozen.path("snapshot"), configuration);
+        JsonNode executionSnapshot = runId != null && avatarAssets != null
+            ? avatarAssets.prepareRunImages(tenantId, projectId, runId, storyboard.id, snapshot, runGuard) : snapshot;
+        if (executionSnapshot == null) return null;
         // Signed URL renewal must not change the identity of a frozen shot request.
         String identity = hash(tenantId + ":" + projectId + ":" + storyboard.id + ":" + frozen + ":" + configuration);
-        var refreshed = avatarUrls.refreshSnapshotUrls(snapshot);
+        var refreshed = avatarUrls.refreshSnapshotUrls(executionSnapshot,tenantId,projectId);
         List<VideoTaskReferenceResolver.ResolvedReference> references = objectMapper.convertValue(refreshed.path("references"),
             new com.fasterxml.jackson.core.type.TypeReference<List<VideoTaskReferenceResolver.ResolvedReference>>() {});
         String firstFrameUrl = references.stream().filter(value -> "IMAGE".equals(value.reference().mediaType()))
@@ -354,7 +383,16 @@ public class AiVideoTaskService {
             refreshed.path("duration").asInt(), refreshed.path("ratio").asText(), refreshed.path("resolution").asText(),
             refreshed.path("generateAudio").asBoolean(), refreshed.path("watermark").asBoolean(), refreshed.toString(),
             identity, refreshed.path("billingDurationSeconds").asInt(), references);
-        return persistPreparedTask(context, projectId, storyboard, route, request, prepared, null);
+        return () -> {
+            // Frozen inputs do not read live prop policy; recheck current authorization before persisting.
+            requireProjectAccess(context, projectId);
+            if (!avatarPermissions.hasProjectPermission(context, projectId, "STORYBOARD:EDIT")
+                || !avatarPermissions.hasProjectPermission(context, projectId, "AI_VIDEO_TASK:CREATE")
+                || !avatarPermissions.hasProjectPermission(context, projectId, "AI_SERVICE:USE"))
+                throw new BusinessException(ErrorCode.FORBIDDEN, "Video generation permission is required.");
+            requireStoryboard(tenantId, projectId, storyboard.id);
+            return persistPreparedTask(context, projectId, storyboard, route, request, prepared, null, false, consumeSingleShotTail);
+        };
     }
 
     @Transactional
@@ -372,17 +410,24 @@ public class AiVideoTaskService {
         PreparedVideoRequest prepared = isSeedance(route) || route.adapter() instanceof SandAiVideoProviderAdapter
             ? prepareSeedanceRequest(project, storyboard, route, request)
             : prepareLegacyRequest(storyboard, route, request);
-        return persistPreparedTask(context, projectId, storyboard, route, request, prepared, servletRequest);
+        return persistPreparedTask(context, projectId, storyboard, route, request, prepared, servletRequest, true, true);
     }
 
     private AiVideoTaskResponse persistPreparedTask(TenantContext context, Long projectId, StoryboardEntity storyboard,
         AiModelRoute route, CreateAiVideoTaskRequest request, PreparedVideoRequest prepared,
-        HttpServletRequest servletRequest) {
+        HttpServletRequest servletRequest, boolean ordinaryRequest, boolean consumeSingleShotTail) {
         Long tenantId = storyboard.tenantId;
         String requestHash = prepared.requestHash();
-        AiVideoTaskEntity duplicate = aiVideoTaskMapper.selectActiveDuplicate(tenantId, projectId, requestHash);
+        AiVideoTaskEntity duplicate = aiVideoTaskMapper.selectActiveDuplicate(tenantId, projectId, context.userId(), requestHash);
+        if (duplicate == null && ordinaryRequest && isSeedance(route)) {
+            duplicate = legacySeedanceDuplicate(tenantId, projectId, context.userId(), storyboard.id, requestHash);
+        }
         if (duplicate != null) {
             return response(duplicate);
+        }
+        if (ordinaryRequest) {
+            pointAccounting.lockAccount(tenantId);
+            ProjectProductionAdmission.lockWritable(avatarJdbc, tenantId, projectId);
         }
         LocalDateTime now = LocalDateTime.now();
 
@@ -400,6 +445,7 @@ public class AiVideoTaskService {
         task.firstFrameUrl = prepared.firstFrameUrl();
         task.lastFrameImageId = request.lastFrameImageId();
         task.lastFrameUrl = blankToNull(request.lastFrameUrl());
+        requireAvailableFrames(task);
         task.durationSeconds = prepared.durationSeconds();
         task.aspectRatio = prepared.aspectRatio();
         task.resolution = prepared.resolution();
@@ -418,7 +464,10 @@ public class AiVideoTaskService {
         task.nextPollAt = now;
         aiVideoTaskMapper.insert(task);
         persistReferences(task, prepared.references(), now);
-        if(avatarAssets!=null && !(route.adapter() instanceof SandAiVideoProviderAdapter))avatarAssets.pinVideo(task.id,videoSnapshot(task));
+        if(avatarAssets!=null && !(route.adapter() instanceof SandAiVideoProviderAdapter)) {
+            if(consumeSingleShotTail) avatarAssets.pinVideo(task.id,videoSnapshot(task));
+            else avatarAssets.pinVideo(task.id,videoSnapshot(task),false);
+        }
 
         AiExecutionTaskEntity execution = executionService.createWithReservation(
             new AiExecutionCreateCommand(
@@ -430,7 +479,7 @@ public class AiVideoTaskService {
                 "AI_VIDEO_TASK",
                 task.id,
                 task.modelId,
-                "VIDEO_SUBMIT",
+                videoSnapshot(task).has(ReferenceAudioPlan.SNAPSHOT_FIELD) ? ReferenceAudioPlan.PHASE : "VIDEO_SUBMIT",
                 "video-task:" + task.id,
                 UUID.randomUUID().toString(),
                 true,
@@ -548,26 +597,38 @@ public class AiVideoTaskService {
     }
 
     private AiExecutionClaim admitSubmission(AiVideoTaskEntity task) {
+        if (finishArchivedQueuedVideo(task)) return null;
+        var execution=executionTaskMapper.selectById(task.executionId);
+        if (execution != null && ReferenceAudioPlan.PHASE.equals(execution.phase)) return null;
+        if(videoQueryRecovery!=null && videoQueryRecovery.active(execution))
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,"Query recovery cannot submit another video.");
         AiExecutionClaim claim = transactions.execute(status -> {
             // Lock the domain row first, matching cancellation's lock order.
             AiTaskExecutionSupport.ClaimResult domain = executionSupport.claimAiVideoTask(
                 task.id, "PENDING", "VIDEO_SUBMIT", claimTimeout);
             if (!domain.claimed()) return null;
             applyDomainClaim(task, domain, "VIDEO_SUBMIT");
+            var currentExecution = executionTaskMapper.selectById(task.executionId);
+            if (currentExecution != null && ReferenceAudioPlan.PHASE.equals(currentExecution.phase)) {
+                clearDomainClaim(task);
+                return null;
+            }
             AiExecutionClaim admitted = claimService.claim(task.executionId, UUID.randomUUID().toString(),
                 LocalDateTime.now(), claimTimeout);
             if (admitted == null) {
                 clearDomainClaim(task);
                 return null;
             }
-            task.status = "SUBMITTING";
-            task.submittedAt = LocalDateTime.now();
-            task.updatedAt = task.submittedAt;
-            saveOwnedTask(task);
-            // An interrupted submission may have reached the provider; never automatically resubmit it.
-            executionTaskMapper.update(null, new UpdateWrapper<AiExecutionTaskEntity>()
-                .set("retryable", false).eq("id", task.executionId)
-                .eq("claim_token", admitted.claimToken()));
+            task.requestSnapshotJson = requireOwnedTask(task.id, domain).requestSnapshotJson;
+            if (!preparesArkReferences(task)) {
+                task.status = "SUBMITTING";
+                task.submittedAt = LocalDateTime.now();
+                task.updatedAt = task.submittedAt;
+                saveOwnedTask(task);
+                executionTaskMapper.update(null, new UpdateWrapper<AiExecutionTaskEntity>()
+                    .set("retryable", false).eq("id", task.executionId)
+                    .eq("claim_token", admitted.claimToken()));
+            }
             return admitted;
         });
         if (claim == null) {
@@ -577,6 +638,66 @@ public class AiVideoTaskService {
             return null;
         }
         return claim;
+    }
+
+    private boolean finishArchivedQueuedVideo(AiVideoTaskEntity candidate) {
+        if (!preparesArkReferences(candidate) || candidate.executionId == null
+            || avatarJdbc.queryForObject("""
+                select count(*) from project where id=? and tenant_id=? and deleted_at is null and status<>'ARCHIVED'
+                """, Long.class, candidate.projectId, candidate.tenantId) != 0L) return false;
+        return Boolean.TRUE.equals(transactions.execute(status -> {
+            pointAccounting.lockAccount(candidate.tenantId);
+            if (ProjectProductionAdmission.lockAndCheckWritable(avatarJdbc, candidate.tenantId, candidate.projectId)) {
+                return false;
+            }
+            // Do not wait on a worker that may already own the row and need the points account to settle.
+            var task = aiVideoTaskMapper.selectOne(new QueryWrapper<AiVideoTaskEntity>()
+                .eq("id", candidate.id).eq("status", "PENDING").isNull("execution_token")
+                .isNull("external_task_id").isNull("external_status").isNull("submitted_at")
+                .isNull("video_submit_attempt_id").isNull("deleted_at").last("for update skip locked"));
+            if (task == null) return true;
+            var execution = executionService.requireTaskForUpdate(task.executionId);
+            if (!"PENDING".equals(execution.status) || !"VIDEO_SUBMIT".equals(execution.phase)
+                || execution.claimToken != null || executionAttemptMapper.selectCount(new QueryWrapper<AiExecutionAttemptEntity>()
+                    .eq("execution_id", task.executionId)
+                    .and(evidence -> evidence.eq("provider_contacted", true)
+                        .or().isNotNull("ai_call_log_id").or().eq("transport_outcome", "SUBMITTING"))) != 0L) {
+                return true;
+            }
+            var domain = executionSupport.claimAiVideoTask(task.id, "PENDING", "VIDEO_SUBMIT", claimTimeout);
+            if (!domain.claimed()) return true;
+            applyDomainClaim(task, domain, "VIDEO_SUBMIT");
+            var attempt = startExecutionAttempt(task, "VIDEO_SUBMIT");
+            finishUnsubmittedVideo(task, null, attempt, "PROJECT_ARCHIVED", "项目已归档或删除，未提交视频。");
+            return true;
+        }));
+    }
+
+    private boolean preparesArkReferences(AiVideoTaskEntity task) {
+        return avatarAssets != null && com.antshorttv.ai.VolcengineProviderCodes.isArk(task.providerCode);
+    }
+
+    private void beginVideoSubmission(AiVideoTaskEntity task, AiExecutionClaim claim) {
+        LocalDateTime now = LocalDateTime.now();
+        transactions.executeWithoutResult(status -> {
+            com.antshorttv.project.ProjectProductionAdmission.lockWritable(avatarJdbc, task.tenantId, task.projectId);
+            if (aiVideoTaskMapper.update(null, new UpdateWrapper<AiVideoTaskEntity>()
+                .set("status", "SUBMITTING").set("submitted_at", now).set("updated_at", now)
+                .set("video_submit_attempt_id", claim.attemptId())
+                .eq("id", task.id).eq("execution_token", task.executionToken)
+                .eq("execution_version", task.executionVersion).eq("status", "PENDING")
+                .gt("execution_timeout_at", now).isNull("external_task_id").isNull("deleted_at")) != 1
+                || executionTaskMapper.update(null, new UpdateWrapper<AiExecutionTaskEntity>()
+                    .set("retryable", false).eq("id", task.executionId).eq("status", "RUNNING")
+                    .eq("claim_token", claim.claimToken()).eq("execution_version", claim.executionVersion())
+                    .gt("claim_expires_at", now)) != 1) {
+                throw new com.antshorttv.execution.AiExecutionClaimLostException(task.executionId);
+            }
+        });
+        task.status = "SUBMITTING";
+        task.videoSubmitAttemptId = claim.attemptId();
+        task.submittedAt = now;
+        task.updatedAt = now;
     }
 
     private void scheduleSubmission(AiVideoTaskEntity task) {
@@ -622,7 +743,7 @@ public class AiVideoTaskService {
     }
 
     private void recoverExpiredVideoClaims(LocalDateTime now) {
-        // A queued cancellation can crash after its short claim transaction commits.
+        // Queued cancellation and pre-call preparation have not submitted a video.
         aiVideoTaskMapper.update(null, new UpdateWrapper<AiVideoTaskEntity>()
             .set("execution_token", null).set("execution_phase", null)
             .set("heartbeat_at", null).set("execution_timeout_at", null)
@@ -642,7 +763,16 @@ public class AiVideoTaskService {
                     .set("execution_timeout_at", null).eq("id", task.id)
                     .eq("status", "SUBMITTING").isNull("external_task_id")
                     .le("execution_timeout_at", now));
-                if (claimed == 1) settleExecution(task, AiSettlementOutcome.TRANSPORT_UNKNOWN, null, null, "FAILED");
+                if (claimed == 1 && task.executionId != null) {
+                    var execution = executionService.requireTaskForUpdate(task.executionId);
+                    executionAttemptMapper.update(null, new UpdateWrapper<AiExecutionAttemptEntity>()
+                        .set("status", "TIMED_OUT").set("error_code", "EXECUTION_TIMEOUT")
+                        .set("finished_at", now).eq("execution_id", execution.id)
+                        .eq("execution_version", execution.executionVersion).eq("phase", "VIDEO_SUBMIT")
+                        .eq(task.videoSubmitAttemptId != null, "id", task.videoSubmitAttemptId)
+                        .eq("status", "STARTED"));
+                    settleExecution(task, AiSettlementOutcome.TRANSPORT_UNKNOWN, null, null, "FAILED");
+                }
             });
         }
     }
@@ -652,11 +782,20 @@ public class AiVideoTaskService {
         requireProjectAccess(context, projectId);
         AiVideoTaskEntity snapshot = requireTask(tenantId, projectId, taskId);
         var view=videoViews(List.of(snapshot)).get(0);
+        if (avatarRecovery != null && AiVideoTaskStatus.FAILED.name().equals(snapshot.status)
+            && "AVATAR_PREPARING".equals(view.task().executionPhase)) {
+            if (avatarRecovery.cancelVideoPreparation(tenantId, projectId, taskId)) {
+                recordOperation(context, projectId, "CANCEL_AI_VIDEO_TASK", taskId, servletRequest);
+                return response(snapshot);
+            }
+            // A concurrent handoff may have committed the child while cancellation was waiting.
+            view=videoViews(List.of(snapshot)).get(0);
+        }
         if(!view.resultTaskId().equals(taskId)) {
             cancel(tenantId,projectId,view.resultTaskId(),servletRequest);
             return response(snapshot);
         }
-        if (AiVideoTaskStatus.CANCELED.name().equals(snapshot.status)) {
+        if (AiVideoTaskStatus.CANCELED.name().equals(view.task().status)) {
             return response(snapshot);
         }
         if (!CANCELABLE_STATUSES.contains(snapshot.status)) {
@@ -699,6 +838,7 @@ public class AiVideoTaskService {
                 invocationRequest(task, attempt),
                 "externalTaskId=" + task.externalTaskId,
                 route -> {
+                    com.antshorttv.ai.AiVideoRouteIdentity.require(task.providerRouteFingerprint, route);
                     seedanceArkProviderAdapter.cancel(
                         route.providerConfig(), route.model(), task.externalTaskId, attempt.idempotencyKey);
                     return com.antshorttv.ai.AiProviderExecutionOutcome.completed(
@@ -758,13 +898,10 @@ public class AiVideoTaskService {
     }
 
     /** Creates a separate billed attempt from frozen inputs; never recompiles the current storyboard. */
-    @Transactional
     public Long createAvatarRecoveryTask(long recoveryId,String token,JsonNode snapshot) {
-        var job=avatarJdbc.queryForMap("select * from seedance_avatar_recovery where id=? for update",recoveryId);
+        var job=avatarJdbc.queryForMap("select * from seedance_avatar_recovery where id=? and source_task_id is not null",recoveryId);
         if(job.get("retry_task_id") instanceof Number existing)return existing.longValue();
-        if(!token.equals(job.get("claim_token")) || !"RUNNING".equals(job.get("status"))
-            || ((java.sql.Timestamp)job.get("claim_until")).toLocalDateTime().isBefore(LocalDateTime.now()))
-            throw new com.antshorttv.avatar.ArkAssetPool.Waiting("恢复任务执行租约已失效。");
+        requireAvatarRecoveryClaim(job,token);
         AiVideoTaskEntity source=requireTask(((Number)job.get("tenant_id")).longValue(),((Number)job.get("project_id")).longValue(),((Number)job.get("source_task_id")).longValue());
         var previous=org.springframework.security.core.context.SecurityContextHolder.getContext();
         var security=org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
@@ -779,16 +916,39 @@ public class AiVideoTaskService {
                 throw new BusinessException(ErrorCode.FORBIDDEN,"原任务发起人已无视频生成权限。");
             requireStoryboard(source.tenantId,source.projectId,source.storyboardId);
             resolveVideoModel(source.tenantId,source.projectId,source.modelId);
+            // Presigning can refresh COS instance credentials over the network.
+            JsonNode refreshed=avatarUrls.refreshSnapshotUrls(snapshot,source.tenantId,source.projectId);
+            return transactions.execute(status -> persistAvatarRecoveryTask(recoveryId,token,source,context,refreshed));
+        } finally {org.springframework.security.core.context.SecurityContextHolder.setContext(previous);}
+    }
+
+    private void requireAvatarRecoveryClaim(java.util.Map<String,Object> job,String token) {
+        if(!token.equals(job.get("claim_token")) || !"RUNNING".equals(job.get("status"))
+            || !(job.get("claim_until") instanceof java.sql.Timestamp until)
+            || !until.toLocalDateTime().isAfter(LocalDateTime.now()))
+            throw new com.antshorttv.avatar.ArkAssetPool.Waiting("恢复任务执行租约已失效。");
+    }
+
+    private Long persistAvatarRecoveryTask(long recoveryId,String token,AiVideoTaskEntity source,TenantContext context,JsonNode snapshot) {
+            pointAccounting.lockAccount(source.tenantId);
+            ProjectProductionAdmission.lockWritable(avatarJdbc,source.tenantId,source.projectId);
+            var job=avatarJdbc.queryForMap("""
+                select * from seedance_avatar_recovery where id=? and tenant_id=? and project_id=?
+                    and source_task_id=? and created_by=? for update
+                """,recoveryId,source.tenantId,source.projectId,source.id,source.createdBy);
+            if(job.get("retry_task_id") instanceof Number existing)return existing.longValue();
+            requireAvatarRecoveryClaim(job,token);
             LocalDateTime now=LocalDateTime.now();
-            snapshot=avatarUrls.refreshSnapshotUrls(snapshot);
             var task=objectMapper.convertValue(source,AiVideoTaskEntity.class);
-            task.id=null;task.executionId=null;task.avatarRecoverySourceTaskId=source.id;
+            task.id=null;task.executionId=null;task.videoSubmitAttemptId=null;task.avatarRecoverySourceTaskId=source.id;
             task.externalTaskId=null;task.externalStatus=null;task.status="PENDING";task.errorMessage=null;
+            task.providerRouteFingerprint=null;
             task.providerResultMetadataJson=null;task.requestSnapshotJson=snapshot.toString();task.requestHash=hash(task.requestSnapshotJson);
             task.executionToken=null;task.executionPhase=null;task.executionVersion=0;task.claimedAt=null;
             task.heartbeatAt=null;task.executionTimeoutAt=null;task.retryable=null;
             task.submittedAt=null;task.startedAt=null;task.completedAt=null;task.lastPollAt=null;task.pollRetryCount=0;
             task.createdAt=now;task.updatedAt=now;task.nextPollAt=now;task.deletedAt=null;
+            requireAvailableFrames(task);
             aiVideoTaskMapper.insert(task);
             avatarAssets.pinVideo(task.id,snapshot);
             for(var original:referenceMapper.selectList(new QueryWrapper<AiVideoTaskReferenceEntity>().eq("task_id",source.id).orderByAsc("sort_order","id"))) {
@@ -801,6 +961,7 @@ public class AiVideoTaskService {
                         ref.providerUrl=asset.isBlank()?prepared.path("providerUrl").asText(ref.providerUrl):"asset://"+asset.replaceFirst("^asset://", "");
                     }
                 }
+                if (projectMediaReferences != null) projectMediaReferences.requireAvailable(ref.objectStoragePath, ref.providerUrl);
                 referenceMapper.insert(ref);
             }
             int maximum=snapshot.path("billingDurationSeconds").asInt(source.durationSeconds==null?5:source.durationSeconds);
@@ -813,7 +974,6 @@ public class AiVideoTaskService {
             avatarJdbc.update("update seedance_avatar_recovery set status='SUCCEEDED',phase='已创建关联重试视频',retry_task_id=?,error_message=null,updated_at=now() where id=? and claim_token=?",task.id,recoveryId,token);
             recordProjectLog(context,task.projectId,"AI_VIDEO_AVATAR_RECOVERY","AI_VIDEO_TASK",task.id,String.valueOf(source.id),task.status,null);
             return task.id;
-        } finally {org.springframework.security.core.context.SecurityContextHolder.setContext(previous);}
     }
 
     @Transactional
@@ -1070,15 +1230,14 @@ public class AiVideoTaskService {
                         }
                         if (document.path("version").asInt() == 3 || node.hasNonNull("assetId")) {
                             var candidates = formalRows.stream().filter(row -> node.hasNonNull("assetId")
-                                ? java.util.Objects.equals(row.assetId, node.path("assetId").asLong())
-                                    && java.util.Objects.equals(row.assetType, node.path("assetType").asText())
-                                : java.util.Objects.equals(row.variantId, propVariantRemap.getOrDefault(original, original))).toList();
+                                ? Objects.equals(row.assetId, node.path("assetId").asLong())
+                                    && Objects.equals(row.assetType, node.path("assetType").asText())
+                                : Objects.equals(row.variantId, propVariantRemap.getOrDefault(original, original))).toList();
                             long preferred = node.path("variantId").asLong(original);
                             long effectiveVariant = propVariantRemap.getOrDefault(preferred, preferred);
-                            var current = candidates.stream().filter(row -> java.util.Objects.equals(row.variantId, effectiveVariant))
+                            var current = candidates.stream().filter(row -> Objects.equals(row.variantId, effectiveVariant))
                                 .findFirst().orElse(null);
-                            if (current == null && !candidates.isEmpty()
-                                && candidates.stream().map(row -> row.variantId).distinct().count() == 1) {
+                            if (current == null && !candidates.isEmpty() && candidates.stream().map(row -> row.variantId).distinct().count() == 1L) {
                                 current = candidates.get(0);
                             }
                             if (current == null || "SCENE_INCLUDED".equals(current.resolutionStatus)) {
@@ -1091,7 +1250,7 @@ public class AiVideoTaskService {
                                 mention.put("sourceId", current.variantId).put("variantId", current.variantId);
                             }
                         } else if (propVariantRemap.containsKey(original)) {
-                            mention.put("sourceId", propVariantRemap.get(original)).put("variantId", propVariantRemap.get(original));
+                            mention.put("sourceId", propVariantRemap.get(original));
                         }
                     }
                     if (!skipUnavailableImages && "mention".equals(node.path("type").asText())
@@ -1189,7 +1348,8 @@ public class AiVideoTaskService {
             .map(VideoTaskReferenceResolver.ResolvedReference::browserDisplayUrl)
             .filter(value -> value != null && !value.isBlank())
             .orElse(null);
-        seedanceValidator.validate(route.model(), duration, resolution, references);
+        var audioPlan = ReferenceAudioPlan.prepare(references, constraints.path("audio"));
+        seedanceValidator.validate(route.model(), duration, resolution, audioPlan.projected());
         if (sandAi && references.stream().anyMatch(item -> item.providerUrl() == null || !item.providerUrl().startsWith("https://"))) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Magi-2 参考素材需要可访问的 HTTPS 链接。");
         }
@@ -1217,15 +1377,12 @@ public class AiVideoTaskService {
         snapshot.put("textOnly", references.isEmpty());
         snapshot.put("explicitTextOnly", textOnly);
         snapshot.put("skipUnavailableImages", skipUnavailableImages);
-        if (sandAi) {
-            JsonNode frozenReferences = objectMapper.valueToTree(references);
-            for (JsonNode item : frozenReferences) {
-                ((com.fasterxml.jackson.databind.node.ObjectNode) item).remove("providerAssetId");
-            }
-            snapshot.put("references", frozenReferences);
-        } else {
-            snapshot.put("references", references);
+        if (!audioPlan.changes().isEmpty()) snapshot.put(ReferenceAudioPlan.SNAPSHOT_FIELD, audioPlan.changes());
+        JsonNode frozenReferences = objectMapper.valueToTree(references);
+        if (sandAi) for (JsonNode item : frozenReferences) {
+            ((com.fasterxml.jackson.databind.node.ObjectNode) item).remove("providerAssetId");
         }
+        snapshot.put("references", sandAi ? frozenReferences : references);
         snapshot.put("omittedReferences", omittedReferences);
         String snapshotJson;
         try {
@@ -1235,7 +1392,54 @@ public class AiVideoTaskService {
         }
         return new PreparedVideoRequest(
             compiledPrompt, firstFrameUrl, duration, aspectRatio, resolution, generateAudio, watermark,
-            snapshotJson, hash(snapshotJson), billingDuration, references);
+            snapshotJson, seedanceRequestHash(storyboard.id, objectMapper.valueToTree(snapshot)), billingDuration, references);
+    }
+
+    private String seedanceRequestHash(Long storyboardId, JsonNode snapshot) {
+        JsonNode identity = snapshot.deepCopy();
+        for (JsonNode reference : identity.path("references")) {
+            if (!(reference instanceof com.fasterxml.jackson.databind.node.ObjectNode item)) continue;
+            if (!item.path("sourceDescriptor").path("identity").asText("").isBlank()) {
+                item.remove(List.of("providerUrl", "browserDisplayUrl"));
+                // Explicit historical handles do not prove a same-source mapping.
+                if (item.path("providerAssetId").asText("").isBlank() || item.path("sourceMappingVerified").asBoolean()) {
+                    item.remove(List.of("providerAssetId", "resourceId", "resourceGeneration", "providerProject", "providerScope"));
+                }
+            }
+            item.remove("sourceMappingVerified");
+        }
+        try {
+            Object canonical = objectMapper.convertValue(identity, Object.class);
+            return hash(storyboardId + ":" + objectMapper.writer()
+                .with(com.fasterxml.jackson.databind.SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).writeValueAsString(canonical));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
+            throw new IllegalStateException("Unable to identify video request snapshot.", exception);
+        }
+    }
+
+    private AiVideoTaskEntity legacySeedanceDuplicate(Long tenantId, Long projectId, Long userId,
+        Long storyboardId, String requestHash) {
+        var candidates = aiVideoTaskMapper.selectList(new QueryWrapper<AiVideoTaskEntity>()
+            .eq("tenant_id", tenantId).eq("project_id", projectId).eq("created_by", userId)
+            .eq("storyboard_id", storyboardId).isNull("avatar_recovery_source_task_id").isNull("deleted_at")
+            .in("status", List.of("PENDING", "SUBMITTING", "GENERATING")).orderByDesc("created_at"));
+        for (var candidate : candidates) {
+            if (candidate.requestSnapshotJson == null || !hash(candidate.requestSnapshotJson).equals(candidate.requestHash)) continue;
+            try {
+                if (requestHash.equals(seedanceRequestHash(storyboardId, objectMapper.readTree(candidate.requestSnapshotJson))))
+                    return candidate;
+            } catch (com.fasterxml.jackson.core.JsonProcessingException malformed) {
+                // Unreadable historical evidence cannot establish duplicate identity.
+            }
+        }
+        return null;
+    }
+
+    private void requireAvailableFrames(AiVideoTaskEntity task) {
+        if (projectMediaReferences == null) return;
+        projectMediaReferences.requireAvailable(task.firstFrameUrl, task.lastFrameUrl);
+        projectMediaReferences.requireImageResultAvailable(task.firstFrameImageId);
+        projectMediaReferences.requireImageResultAvailable(task.lastFrameImageId);
     }
 
     private void persistReferences(
@@ -1268,6 +1472,7 @@ public class AiVideoTaskService {
             entity.fps = resolved.fps();
             entity.sortOrder = source.sortOrder();
             entity.createdAt = now;
+            if (projectMediaReferences != null) projectMediaReferences.requireAvailable(entity.objectStoragePath, entity.providerUrl);
             referenceMapper.insert(entity);
         }
     }
@@ -1316,14 +1521,61 @@ public class AiVideoTaskService {
         AiExecutionAttemptEntity attempt = executionAttemptMapper.selectById(claim.attemptId());
         try (AiExecutionLeaseKeeper.Lease lease = leaseKeeper.keepAlive(claim)) {
             claimService.requireActive(claim);
+            if (preparesArkReferences(task)) {
+                try {
+                    var snapshot = videoSnapshot(task);
+                    try {
+                        avatarAssets.requireVideoPins(task.id, snapshot);
+                    } catch (com.antshorttv.avatar.ArkAssetPool.Waiting stale) {
+                        lease.assertOwned();
+                        if (!LocalDateTime.now().isBefore(task.createdAt.plusMinutes(taskTimeoutMinutes)))
+                            throw new com.antshorttv.avatar.ArkAssetPool.Waiting("等待参考素材准备超时，视频未提交。");
+                        boolean preparing = avatarAssets.prepareQueuedVideoImages(task.id, task.executionToken, snapshot);
+                        try {
+                            var adopted = avatarAssets.adoptReadyVideoImages(task.id, task.executionToken, snapshot);
+                            if (snapshot.equals(adopted)) throw stale;
+                            task.requestSnapshotJson = adopted.toString();
+                        } catch (com.antshorttv.avatar.ArkAssetPool.Waiting pending) {
+                            if (!preparing) throw pending;
+                            lease.assertOwned();
+                            LocalDateTime now = LocalDateTime.now();
+                            transactions.executeWithoutResult(status -> {
+                                if (aiVideoTaskMapper.update(null, new UpdateWrapper<AiVideoTaskEntity>()
+                                    .set("next_poll_at", now.plusSeconds(10)).set("updated_at", now)
+                                    .eq("id", task.id).eq("status", "PENDING").eq("execution_token", task.executionToken)
+                                    .gt("execution_timeout_at", now).isNull("deleted_at")) != 1)
+                                    throw new com.antshorttv.execution.AiExecutionClaimLostException(task.executionId);
+                                claimService.defer(claim, "正在准备视频原参考素材。", now);
+                                clearDomainClaim(task);
+                            });
+                            return;
+                        }
+                    }
+                    lease.assertOwned();
+                    beginVideoSubmission(task, claim);
+                } catch (com.antshorttv.avatar.ArkAssetPool.Waiting | com.antshorttv.avatar.ArkImageSourceIdentity.SourceChanged unavailable) {
+                    finishUnsubmittedVideo(task, claim, attempt, "VIDEO_REFERENCE_UNAVAILABLE", unavailable.getMessage());
+                    return;
+                } catch (BusinessException blocked) {
+                    if (blocked.getErrorCode() != ErrorCode.PROJECT_ARCHIVED) throw blocked;
+                    finishUnsubmittedVideo(task, claim, attempt, "PROJECT_ARCHIVED", blocked.getMessage());
+                    return;
+                }
+            }
             AiInvocationResult<AiVideoProviderAdapter.VideoResult> invocation = invocationService.invokeProviderNative(
                 invocationRequest(task, attempt),
                 "taskId=%d,storyboardId=%d".formatted(task.id, task.storyboardId),
-                route -> shouldUseLocalMock(route.providerConfig())
-                    ? com.antshorttv.ai.AiProviderExecutionOutcome.accepted(
+                route -> {
+                    transactions.executeWithoutResult(status -> {
+                        claimService.requireActive(claim);
+                        task.providerRouteFingerprint = com.antshorttv.ai.AiVideoRouteIdentity.capture(route);
+                        saveOwnedTask(task);
+                    });
+                    return shouldUseLocalMock(route.providerConfig()) ? com.antshorttv.ai.AiProviderExecutionOutcome.accepted(
                         "mock-submit-" + task.id, "mock-video-" + UUID.randomUUID(), Duration.ofSeconds(10),
                         com.antshorttv.ai.AiProviderReconciliationStatus.NOT_REQUIRED)
-                    : submitProviderTask(route, task, attempt.idempotencyKey)
+                        : submitProviderTask(route, task, attempt.idempotencyKey);
+                }
             );
             lease.assertOwned();
             transactions.executeWithoutResult(status -> {
@@ -1339,8 +1591,14 @@ public class AiVideoTaskService {
                 finishExecutionAttempt(attempt, invocation, "SUCCEEDED", false, null, null);
                 clearDomainClaim(task);
             });
+        } catch (com.antshorttv.execution.AiExecutionClaimLostException lost) {
+            LOGGER.debug("Video submission claim lost for task {}", task.id, lost);
         } catch (RuntimeException exception) {
             LOGGER.warn("Video submission failed for task {}", task.id, exception);
+            if ("PENDING".equals(task.status)) {
+                // Leave the retryable claim to expire; no video call has begun.
+                return;
+            }
             transactions.executeWithoutResult(status -> {
                 task.status = "FAILED";
                 task.externalStatus = "SUBMIT_UNKNOWN";
@@ -1371,10 +1629,37 @@ public class AiVideoTaskService {
         }
     }
 
+    private void finishUnsubmittedVideo(AiVideoTaskEntity task, AiExecutionClaim claim, AiExecutionAttemptEntity attempt,
+        String code, String message) {
+        transactions.executeWithoutResult(status -> {
+            claimService.requireActive(claim);
+            task.status = "FAILED";
+            task.externalStatus = "NOT_SUBMITTED";
+            task.errorMessage = message;
+            task.completedAt = LocalDateTime.now();
+            task.updatedAt = task.completedAt;
+            saveOwnedTask(task);
+            finishExecutionAttempt(attempt, null, "FAILED", false, code, message);
+            settleExecution(task, AiSettlementOutcome.PRE_CALL_CANCELED, attempt.id, null, "FAILED");
+            executionTaskMapper.update(null, new UpdateWrapper<AiExecutionTaskEntity>()
+                .set("error_code", code).set("error_message", message).eq("id", task.executionId));
+            clearDomainClaim(task);
+        });
+    }
+
     private void processTask(AiVideoTaskEntity task, Long userId) {
         AiExecutionAttemptEntity attempt = startExecutionAttempt(task, "VIDEO_QUERY");
         LocalDateTime now = LocalDateTime.now();
-        if (isTimedOut(task, now)) {
+        var execution=executionTaskMapper.selectById(task.executionId);
+        boolean recovery=videoQueryRecovery!=null&&videoQueryRecovery.active(execution);
+        if(recovery) {
+            try {videoQueryRecovery.requireQuery(execution);}
+            catch(BusinessException invalid) {
+                stopInvalidQueryRecovery(task,execution,attempt,null,invalid.getMessage());
+                return;
+            }
+        }
+        if (!recovery && isTimedOut(task, now)) {
             transactions.executeWithoutResult(status -> {
                 failTask(task, "视频生成超时。", userId, now);
                 protectUnknownQuery(task);
@@ -1385,7 +1670,9 @@ public class AiVideoTaskService {
         }
         AiInvocationResult<AiVideoProviderAdapter.VideoResult> invocation = null;
         try {
+            if(recovery)videoQueryRecovery.requireQuery(execution);
             invocation = queryProviderTask(task, attempt);
+            if(recovery)requireQueryRecoveryOwner(task,execution,false);
             task.lastPollAt = now;
             AiVideoProviderAdapter.VideoResult providerResult = invocation.response();
             boolean succeeded = providerResult != null && "SUCCEEDED".equals(providerResult.status());
@@ -1393,6 +1680,7 @@ public class AiVideoTaskService {
             if (succeeded || failed) {
                 AiInvocationResult<AiVideoProviderAdapter.VideoResult> observed = invocation;
                 transactions.executeWithoutResult(status -> {
+                    if(recovery)requireQueryRecoveryOwner(task,execution,true);
                     rememberProviderBilling(task, attempt.id, observed);
                     recordUsageAndCost(task, attempt.id, observed);
                 });
@@ -1403,6 +1691,7 @@ public class AiVideoTaskService {
                 ? prepareGeneratedResult(task, providerResult) : null;
             AiInvocationResult<AiVideoProviderAdapter.VideoResult> observed = invocation;
             transactions.executeWithoutResult(status -> {
+                if(recovery)requireQueryRecoveryOwner(task,execution,true);
                 if (succeeded) {
                     if (providerResult.durationSeconds() != null) {
                         task.durationSeconds = providerResult.durationSeconds().intValue();
@@ -1436,7 +1725,9 @@ public class AiVideoTaskService {
                 }
             });
         } catch (AiGatewayException exception) {
+            if(recovery && stopChangedQueryRecovery(task,execution,attempt,null))return;
             transactions.executeWithoutResult(status -> {
+                if(recovery)requireQueryRecoveryOwner(task,execution,true);
                 int nextRetryCount = task.pollRetryCount == null ? 1 : task.pollRetryCount + 1;
                 task.pollRetryCount = nextRetryCount;
                 task.lastPollAt = now;
@@ -1455,7 +1746,9 @@ public class AiVideoTaskService {
             });
         } catch (Exception exception) {
             AiInvocationResult<AiVideoProviderAdapter.VideoResult> observed = invocation;
+            if(recovery && stopChangedQueryRecovery(task,execution,attempt,observed))return;
             transactions.executeWithoutResult(status -> {
+                if(recovery)requireQueryRecoveryOwner(task,execution,true);
                 if (observed != null) {
                     invocationService.markBusinessFailure(observed.aiCallLogId(), ErrorCode.AI_RESPONSE_INVALID, exception.getMessage());
                 }
@@ -1467,7 +1760,7 @@ public class AiVideoTaskService {
                 if (nextRetryCount >= pollRetryLimit) {
                     failTask(task, "视频结果处理失败：" + exception.getMessage(), userId, now);
                     if(observed==null || observed.response()==null || !java.util.Set.of("SUCCEEDED","FAILED").contains(observed.response().status()))protectUnknownQuery(task);
-                    settleExecution(task, AiSettlementOutcome.BUSINESS_FAILURE, attempt.id,
+                    settleExecution(task, recovery && observed==null?AiSettlementOutcome.TRANSPORT_UNKNOWN:AiSettlementOutcome.BUSINESS_FAILURE, attempt.id,
                         observed == null ? null : observed.aiCallLogId(), "FAILED");
                 } else {
                     task.status = "GENERATING";
@@ -1478,14 +1771,70 @@ public class AiVideoTaskService {
         }
     }
 
+    private void requireQueryRecoveryOwner(AiVideoTaskEntity task,AiExecutionTaskEntity execution,boolean lock) {
+        if(lock)videoQueryRecovery.requireCurrentForUpdate(execution);
+        else videoQueryRecovery.requireCurrent(execution);
+        var current=requireOwnedTask(task.id,new AiTaskExecutionSupport.ClaimResult(true,task.executionToken,task.executionVersion,null));
+        var latest=executionTaskMapper.selectById(execution.id);
+        if(!Set.of("PENDING","RUNNING").contains(latest.status))
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,"Video query recovery execution stopped: "+execution.id);
+        if(!java.util.Objects.equals(task.externalTaskId,current.externalTaskId)
+            ||!java.util.Objects.equals(task.requestSnapshotJson,current.requestSnapshotJson)
+            ||!java.util.Objects.equals(task.providerRouteFingerprint,current.providerRouteFingerprint))
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,"Video query recovery input changed.");
+    }
+
+    private boolean stopChangedQueryRecovery(AiVideoTaskEntity task,AiExecutionTaskEntity execution,
+        AiExecutionAttemptEntity attempt,AiInvocationResult<?> observed) {
+        try {requireQueryRecoveryOwner(task,execution,false);return false;}
+        catch(BusinessException invalid) {
+            stopInvalidQueryRecovery(task,execution,attempt,observed,invalid.getMessage());return true;
+        }
+    }
+
+    private void stopInvalidQueryRecovery(AiVideoTaskEntity task,AiExecutionTaskEntity execution,
+        AiExecutionAttemptEntity attempt,AiInvocationResult<?> observed,String message) {
+        transactions.executeWithoutResult(status->{
+            // Never save the stale domain object after its binding fails validation.
+            aiVideoTaskMapper.selectOne(new QueryWrapper<AiVideoTaskEntity>().eq("id",task.id).last("for update"));
+            requireOwnedTask(task.id,new AiTaskExecutionSupport.ClaimResult(true,task.executionToken,task.executionVersion,null));
+            var latest=executionService.requireTaskForUpdate(execution.id);
+            boolean canceled="CANCELED".equals(latest.status);
+            if(!java.util.Objects.equals(latest.executionVersion,execution.executionVersion)
+                ||!java.util.Objects.equals(latest.claimToken,execution.claimToken)
+                ||!canceled&&!Set.of("PENDING","RUNNING").contains(latest.status))
+                throw new IllegalStateException("Video query recovery execution stopped: "+execution.id);
+            LocalDateTime now=LocalDateTime.now();
+            if(aiVideoTaskMapper.update(null,new UpdateWrapper<AiVideoTaskEntity>()
+                .set("status","FAILED").set("external_status","QUERY_UNKNOWN").set("error_message",message)
+                .set("completed_at",now).set("updated_at",now).set("next_poll_at",null)
+                .eq("id",task.id).eq("execution_token",task.executionToken)
+                .eq("execution_version",task.executionVersion).isNull("deleted_at"))!=1)
+                throw new IllegalStateException("Video task execution claim was lost: "+task.id);
+            finishExecutionAttempt(attempt,observed,"FAILED",false,"VIDEO_QUERY_RECOVERY_INVALID",message);
+            if(!canceled)executionTaskMapper.update(null,new UpdateWrapper<AiExecutionTaskEntity>()
+                .set("status","FAILED").set("completed_at",now).set("updated_at",now)
+                .set("error_code","VIDEO_QUERY_RECOVERY_INVALID").set("error_message",message).eq("id",execution.id));
+        });
+    }
+
     private AiInvocationResult<AiVideoProviderAdapter.VideoResult> queryProviderTask(
         AiVideoTaskEntity task,
         AiExecutionAttemptEntity attempt
     ) {
+        requireOwnedTask(task.id,new AiTaskExecutionSupport.ClaimResult(true,task.executionToken,task.executionVersion,null));
         return invocationService.invokeProviderNative(
             invocationRequest(task, attempt),
             "externalTaskId=" + task.externalTaskId,
-            route -> mockProviderEnabled && (task.externalTaskId == null || task.externalTaskId.startsWith("mock-video-"))
+            route -> {
+                requireOwnedTask(task.id,new AiTaskExecutionSupport.ClaimResult(true,task.executionToken,task.executionVersion,null));
+                var execution=executionTaskMapper.selectById(task.executionId);
+                if(videoQueryRecovery!=null&&videoQueryRecovery.active(execution)) {
+                    videoQueryRecovery.requireQuery(execution);
+                    requireQueryRecoveryOwner(task,execution,false);
+                }
+                com.antshorttv.ai.AiVideoRouteIdentity.require(task.providerRouteFingerprint, route);
+                return mockProviderEnabled && (task.externalTaskId == null || task.externalTaskId.startsWith("mock-video-"))
                 ? com.antshorttv.ai.AiProviderExecutionOutcome.completed(
                     new AiVideoProviderAdapter.VideoResult(
                         "SUCCEEDED", null, null,
@@ -1495,7 +1844,8 @@ public class AiVideoTaskService {
                         "720p", task.aspectRatio, 1L, BigDecimal.valueOf(24), "default", true, 1L, 1L),
                     "mock-query-" + task.id
                 )
-                : pollProviderTask(route, task.externalTaskId, attempt.idempotencyKey)
+                    : pollProviderTask(route, task.externalTaskId, attempt.idempotencyKey);
+            }
         );
     }
 
@@ -1504,8 +1854,12 @@ public class AiVideoTaskService {
         AiVideoTaskEntity task,
         String idempotencyKey
     ) throws Exception {
+        var snapshot = videoSnapshot(task);
+        if (!(route.adapter() instanceof SandAiVideoProviderAdapter) && avatarUrls != null && snapshot.path("audioAdapted").asBoolean()) {
+            task.requestSnapshotJson = avatarUrls.refreshSnapshotUrls(snapshot, task.tenantId, task.projectId).toString();
+        }
         if (route.adapter() instanceof SandAiVideoProviderAdapter sandAi) {
-            task.requestSnapshotJson = avatarUrls.refreshSnapshotUrls(videoSnapshot(task)).toString();
+            task.requestSnapshotJson = avatarUrls.refreshSnapshotUrls(videoSnapshot(task), task.tenantId, task.projectId).toString();
             return sandAi.submit(route.providerConfig(), route.model(), task, idempotencyKey);
         }
         if (com.antshorttv.ai.VolcengineProviderCodes.isArk(route.provider().getCode())) {
@@ -2071,7 +2425,11 @@ public class AiVideoTaskService {
     ) {
         if (task.executionId == null) return;
         AiPointReservationEntity reservation = reservationMapper.selectByExecutionId(task.executionId);
-        if (reservation != null && "RESERVED".equals(reservation.status)) {
+        var execution=executionTaskMapper.selectById(task.executionId);
+        boolean recovery=videoQueryRecovery!=null&&videoQueryRecovery.active(execution);
+        if (reservation != null && ("RESERVED".equals(reservation.status)
+            ||recovery&&"SETTLEMENT_REVIEW_REQUIRED".equals(reservation.status))) {
+            if(recovery)videoQueryRecovery.requireCurrent(execution);
             Map<AiUsageMetric, BigDecimal> usage = videoActualUsage(task, outcome);
             AiSettlementOutcome billingOutcome = usesVideoTokens(task) && usage.isEmpty()
                 && outcome != AiSettlementOutcome.PRE_CALL_CANCELED && outcome != AiSettlementOutcome.PROVIDER_REJECTION
@@ -2145,5 +2503,4 @@ public class AiVideoTaskService {
         List<VideoTaskReferenceResolver.ResolvedReference> references
     ) {
     }
-
 }

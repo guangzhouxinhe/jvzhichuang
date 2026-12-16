@@ -53,6 +53,9 @@ public class CloudInfiniteProcessingService {
             || blank(command.correlationData())) {
             throw new IllegalArgumentException("万象图片展示任务参数不完整。");
         }
+        String bucket = properties.getBucket();
+        String region = properties.getRegion();
+        String profile = ObjectStorageProperties.profileIdentity(bucket, region);
         String inputKey = keys.objectKey(command.inputKey());
         ImageDisplayRenditionPlan plan = thumbnail ? imageRenditions.thumbnail(inputKey)
             : imageRenditions.plan(inputKey, command.sourceMimeType());
@@ -68,10 +71,13 @@ public class CloudInfiniteProcessingService {
         if (!prepared.shouldSubmit()) return prepared.current();
 
         try {
+            if (!profile.equals(properties.profileIdentity())) {
+                throw new IllegalStateException("Image processing storage configuration changed after preparation.");
+            }
             // A retried legacy job must use the token matching its persisted hash.
             token = new CiCallbackTokens(properties).forRetry(
                 plan.objectKey(), renditionType, prepared.callbackTokenHash());
-            MediaJobObject detail = submitToTencent(prepared.command(), token);
+            MediaJobObject detail = submitToTencent(prepared.command(), token, bucket, region);
             return coordinator.finalizeSubmission(prepared, detail);
         } catch (RuntimeException exception) {
             coordinator.failSubmission(
@@ -82,37 +88,45 @@ public class CloudInfiniteProcessingService {
     }
 
     public void handleCallback(String token, TencentCiTaskCallback callback) {
+        String bucket = properties.getBucket();
+        String region = properties.getRegion();
+        String profile = ObjectStorageProperties.profileIdentity(bucket, region);
+        String storageClass = properties.getStorageClass();
         String tokenHash = hash(token);
         if (coordinator.requiresOutputVerification(tokenHash, callback)) {
-            callback = verifyOutput(callback);
+            callback = verifyOutput(callback, bucket, profile, storageClass);
         }
         coordinator.handleCallback(tokenHash, callback);
     }
 
-    private TencentCiTaskCallback verifyOutput(TencentCiTaskCallback callback) {
+    private TencentCiTaskCallback verifyOutput(TencentCiTaskCallback callback, String bucket,
+        String profile, String targetStorageClass) {
+        requireCallbackProfile(profile);
         TencentCiJobDetail detail = callback.jobsDetail().get(0);
         TencentCiOperation operation = detail.operation();
         TencentCiProcessResult result = operation.picProcessResult().processResult();
         String key = keys.objectKey(operation.output().object());
         String mimeType = "jpg".equalsIgnoreCase(result.format()) || "jpeg".equalsIgnoreCase(result.format())
             ? "image/jpeg" : "image/" + result.format().toLowerCase(java.util.Locale.ROOT);
-        ObjectMetadata metadata = cos.getObjectMetadata(properties.getBucket(), key);
+        ObjectMetadata metadata = cos.getObjectMetadata(bucket, key);
         verifyMetadata(metadata, result.size(), mimeType);
         String eTag = metadata.getETag();
         if (!blank(result.eTag()) && !eTag.equals(result.eTag())) {
             throw new IllegalStateException("万象回调 ETag 与派生对象不匹配。");
         }
-        if (!properties.getStorageClass().equals(storageClass(metadata))) {
-            CopyObjectRequest copy = new CopyObjectRequest(properties.getBucket(), key, properties.getBucket(), key);
+        requireCallbackProfile(profile);
+        if (!targetStorageClass.equals(storageClass(metadata))) {
+            CopyObjectRequest copy = new CopyObjectRequest(bucket, key, bucket, key);
             copy.setMatchingETagConstraints(List.of(eTag));
-            copy.setStorageClass(StorageClass.fromValue(properties.getStorageClass()));
+            copy.setStorageClass(StorageClass.fromValue(targetStorageClass));
             cos.copyObject(copy);
-            metadata = cos.getObjectMetadata(properties.getBucket(), key);
+            metadata = cos.getObjectMetadata(bucket, key);
             verifyMetadata(metadata, result.size(), mimeType);
-            if (!eTag.equals(metadata.getETag()) || !properties.getStorageClass().equals(storageClass(metadata))) {
+            if (!eTag.equals(metadata.getETag()) || !targetStorageClass.equals(storageClass(metadata))) {
                 throw new IllegalStateException("万象派生对象存储类型或内容校验失败。");
             }
         }
+        requireCallbackProfile(profile);
         TencentCiProcessResult verified = new TencentCiProcessResult(
             result.size(), result.width(), result.height(), metadata.getETag(), result.format()
         );
@@ -120,6 +134,12 @@ public class CloudInfiniteProcessingService {
             detail.code(), detail.message(), detail.jobId(), detail.state(), detail.input(),
             new TencentCiOperation(operation.output(), operation.userData(), List.of(new TencentCiPicProcessResult(verified)))
         )));
+    }
+
+    private void requireCallbackProfile(String profile) {
+        if (!profile.equals(properties.profileIdentity())) {
+            throw new IllegalStateException("万象输出核验期间存储配置已变化，禁止复制旧对象键。");
+        }
     }
 
     private String storageClass(ObjectMetadata metadata) {
@@ -138,12 +158,12 @@ public class CloudInfiniteProcessingService {
         coordinator.retireImage(identity);
     }
 
-    private MediaJobObject submitToTencent(SubmitMediaProcessingJob command, String token) {
+    private MediaJobObject submitToTencent(SubmitMediaProcessingJob command, String token, String bucket, String region) {
         MediaInputObject input = new MediaInputObject();
         input.setObject(command.inputKey());
         MediaOutputObject output = new MediaOutputObject();
-        output.setBucket(properties.getBucket());
-        output.setRegion(properties.getRegion());
+        output.setBucket(bucket);
+        output.setRegion(region);
         output.setObject(command.outputKey());
         MediaPicProcessTemplateObject process = new MediaPicProcessTemplateObject();
         process.setIsPicInfo("true");
@@ -153,7 +173,7 @@ public class CloudInfiniteProcessingService {
         operation.setOutput(output);
         operation.setUserData(command.correlationData());
         MediaJobsRequest request = new MediaJobsRequest();
-        request.setBucketName(properties.getBucket());
+        request.setBucketName(bucket);
         request.setTag("PicProcess");
         request.setInput(input);
         request.setOperation(operation);

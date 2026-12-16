@@ -21,11 +21,13 @@ import com.tencentcloudapi.common.Credential;
 import com.tencentcloudapi.common.provider.DefaultCredentialsProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.DependsOn;
 
 @Configuration
 public class TencentCosConfiguration {
 
     @Bean(destroyMethod = "shutdown")
+    @DependsOn("objectStorageLocationGuard")
     public COS cosClient(
         ObjectStorageProperties properties,
         CosStorageMetrics metrics,
@@ -44,7 +46,11 @@ public class TencentCosConfiguration {
     }
 
     static ClientConfig clientConfig(ObjectStorageProperties properties) {
-        ClientConfig config = new ClientConfig(new Region(properties.getRegion()));
+        return clientConfig(properties.getRegion());
+    }
+
+    static ClientConfig clientConfig(String region) {
+        ClientConfig config = new ClientConfig(new Region(region));
         config.setHttpProtocol(HttpProtocol.https);
         config.setMaxErrorRetry(3);
         config.setConnectionRequestTimeout(30_000);
@@ -53,7 +59,7 @@ public class TencentCosConfiguration {
         config.setRequestTimeOutEnable(true);
         config.setCheckRequestPath(true);
         config.setEndPointSuffix(
-            "cos-internal.%s.tencentcos.cn".formatted(properties.getRegion())
+            "cos-internal.%s.tencentcos.cn".formatted(region)
         );
         return config;
     }

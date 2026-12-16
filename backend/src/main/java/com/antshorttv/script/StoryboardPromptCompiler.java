@@ -48,7 +48,8 @@ public class StoryboardPromptCompiler {
                 });
                 String speaker = node.path("speakerName").asText("");
                 var prefix = java.util.regex.Pattern.compile("^\\s*([^\\r\\n:：]+?)\\s*[:：]").matcher(node.path("text").asText());
-                if (!speaker.isBlank() && !(prefix.find() && speaker.equals(prefix.group(1)))) {
+                if (!speaker.isBlank() && !(prefix.find() && (speaker.equals(prefix.group(1))
+                    || speaker.equals(StoryboardSpeakerPrefix.withoutTrailingNotes(prefix.group(1)))))) {
                     text.append(speaker).append('：');
                 }
                 text.append(node.path("text").asText());

@@ -14,6 +14,8 @@ public class MediaUploadSessionEntity {
     Long userId;
     String sessionToken;
     String objectKey;
+    String storageBucket;
+    String storageRegion;
     String fileName;
     String contentType;
     Long declaredSize;

@@ -21,6 +21,21 @@ public class ObjectStorageProperties {
     private String ciCallbackUrl;
     private String ciCallbackSecret;
 
+    public String profileIdentity() {
+        return profileIdentity(bucket, region);
+    }
+
+    static String profileIdentity(String bucket, String region) {
+        require(bucket, "object-storage.bucket");
+        require(region, "object-storage.region");
+        try {
+            byte[] value=(bucket+"\n"+region).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(value));
+        } catch(java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("Cannot identify object storage configuration",e);
+        }
+    }
+
     public void validate() {
         require(bucket, "object-storage.bucket");
         require(region, "object-storage.region");
@@ -94,7 +109,7 @@ public class ObjectStorageProperties {
     public String getCiCallbackSecret() { return ciCallbackSecret; }
     public void setCiCallbackSecret(String value) { this.ciCallbackSecret = value; }
 
-    private void require(String value, String name) {
+    private static void require(String value, String name) {
         if (value == null || value.isBlank()) {
             throw new IllegalStateException(name + " 未配置。");
         }

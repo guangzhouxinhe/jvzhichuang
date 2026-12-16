@@ -21,6 +21,7 @@ class MediaObjectEntity {
     String etag;
     String checksum;
     String storageClass;
+    String storageProfile;
     Integer width;
     Integer height;
     String status;
