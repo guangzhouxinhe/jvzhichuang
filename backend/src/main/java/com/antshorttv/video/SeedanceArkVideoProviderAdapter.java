@@ -28,6 +28,7 @@ import java.util.Map;
 import org.springframework.stereotype.Component;
 
 @Component
+@org.springframework.context.annotation.Primary
 public class SeedanceArkVideoProviderAdapter extends AiProviderAdapter {
     private static final String TASKS_PATH = "/contents/generations/tasks";
 
