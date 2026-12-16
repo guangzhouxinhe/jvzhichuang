@@ -75,8 +75,9 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
         };
         if (!durationSupported
             || !(HAPPY.equals(model) ? "1080p".equalsIgnoreCase(resolution)
-                : resolution != null && Set.of("480p", "720p", "1080p").contains(resolution.toLowerCase(Locale.ROOT)))
-            || ratio == null || !RATIOS.contains(ratio) || (seedance25 && "adaptive".equals(ratio))
+                : "480p".equalsIgnoreCase(resolution) || "720p".equalsIgnoreCase(resolution)
+                    || (seedance25 && "1080p".equalsIgnoreCase(resolution)))
+            || ratio == null || !RATIOS.contains(ratio) || (!HAPPY.equals(model) && "adaptive".equals(ratio))
             || (watermark && !HAPPY.equals(model))) {
             throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "所选 GPTProto 模型不支持此时长、分辨率、比例或水印设置。");
         }

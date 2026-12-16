@@ -22,7 +22,7 @@ set @gptproto_cost_template = (
    order by v.effective_from desc, v.version_no desc limit 1
 );
 
--- Only enable the models when both templates can bill duration without route-specific dimensions.
+-- Copy prices only when both templates can bill duration without route-specific dimensions.
 delete from gptproto_price_targets
  where not exists (select 1 from ai_model_point_price_component c
                     where c.price_version_id = @gptproto_point_template
@@ -58,8 +58,5 @@ select model_id, 'POINT', 1 from gptproto_price_targets;
 
 insert into ai_model_price_version_sequence (model_id, price_type, last_version_no)
 select model_id, 'COST', 1 from gptproto_price_targets;
-
-update ai_model m join gptproto_price_targets t on t.model_id = m.id
-   set m.status = 'ENABLED', m.updated_at = now();
 
 drop temporary table gptproto_price_targets;

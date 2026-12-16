@@ -16,7 +16,7 @@ select p.id, m.code, m.name, m.model_code, 'VIDEO', 'GPTProto 纯文生视频', 
        json_object('videoGeneration', json_object(
          'duration', json_object('min', m.min_duration, 'max', m.max_duration, 'intelligent', false),
          'resolutions', case when m.code = 'GPTPROTO_HAPPYWAN_PRIME'
-                              then json_array('1080p') else json_array('720p', '480p', '1080p') end,
+                              then json_array('1080p') else json_array('720p', '480p') end,
          'image', json_object('maxCount', 0),
          'video', json_object('maxCount', 0),
          'audio', json_object('maxCount', 0))),

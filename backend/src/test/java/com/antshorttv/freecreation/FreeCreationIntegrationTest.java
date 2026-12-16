@@ -11,6 +11,7 @@ import com.antshorttv.ai.AiSecretCodec;
 import com.antshorttv.execution.AiExecutionWorker;
 import com.antshorttv.support.ModelBillingTestSupport;
 import com.antshorttv.support.SessionTestSupport;
+import com.antshorttv.video.GptProtoVideoProviderAdapter;
 import com.fasterxml.jackson.databind.*;
 import com.sun.net.httpserver.HttpServer;
 import java.awt.image.BufferedImage;
@@ -27,6 +28,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.*;
 
 @SpringBootTest(properties={"ai.execution.dispatcher.fixed-delay-ms=3600000","ai.execution.free-creation-reconcile-ms=3600000","media.free-creation-thumbnail.initial-delay-ms=3600000","ark.avatar.free-creation-max-attempts=2"})
@@ -43,6 +45,8 @@ class FreeCreationIntegrationTest extends com.antshorttv.support.RegistrationTes
     @Autowired com.antshorttv.execution.AiExecutionDispatcher dispatcher;
     @Autowired com.qcloud.cos.COS cos;
     @Autowired FreeCreationExecutionHandler freeHandler;
+    @Autowired GptProtoVideoProviderAdapter gptProto;
+    @Autowired FreeCreationMediaService freeMedia;
     static HttpServer server;
     static byte[] png;
     static final AtomicInteger calls=new AtomicInteger();
@@ -152,7 +156,7 @@ class FreeCreationIntegrationTest extends com.antshorttv.support.RegistrationTes
         assertThat(jdbc.queryForObject("select status from ai_point_reservation where execution_id=?",String.class,execution)).isEqualTo("SETTLEMENT_REVIEW_REQUIRED");
     }
 
-    @Test void dispatchesVideoSubmitAndPollWithDurableProviderIdAndMeasuredTokenBilling() throws Exception {
+    private void stubVideoMetadata() throws Exception {
         var info=new com.qcloud.cos.model.ciModel.mediaInfo.MediaInfoResponse();
         var metadata=new com.qcloud.cos.model.ciModel.mediaInfo.MediaInfoStreamObject();
         var stream=new com.qcloud.cos.model.ciModel.mediaInfo.MediaInfoStream();
@@ -162,6 +166,10 @@ class FreeCreationIntegrationTest extends com.antshorttv.support.RegistrationTes
         when(cos.generateMediainfo(any())).thenReturn(info);
         var cover=new ByteArrayOutputStream();ImageIO.write(new BufferedImage(320,180,BufferedImage.TYPE_INT_RGB),"jpg",cover);
         when(cos.getSnapshot(any())).thenAnswer(call->new java.io.ByteArrayInputStream(cover.toByteArray()));
+    }
+
+    @Test void dispatchesVideoSubmitAndPollWithDurableProviderIdAndMeasuredTokenBilling() throws Exception {
+        stubVideoMetadata();
         User user=register("13800781005","视频作者",true);long tenant=team(user,"视频测试团队");
         jdbc.update("insert into team_point_account(tenant_id,balance,total_granted,total_consumed,created_at,updated_at) values (?,10000,10000,0,now(),now()) on duplicate key update balance=10000,total_granted=10000",tenant);
         long provider=jdbc.queryForObject("select id from ai_provider where code='VOLCENGINE_ARK'",Long.class);
@@ -191,6 +199,81 @@ class FreeCreationIntegrationTest extends com.antshorttv.support.RegistrationTes
         JsonNode reused=postJson(user,tenant,"/api/free-creations",Map.of("requestId",UUID.randomUUID().toString(),"mediaType","VIDEO","modelId",model,"prompt","以团队视频为参考续写",
             "parameters",Map.of("durationSeconds",5,"resolution","720p"),"references",List.of(Map.of("kind","VIDEO","referenceId",output.path("id").asLong())))).path("data");
         assertThat(reused.path("references").get(0).path("durationSeconds").decimalValue()).isEqualByComparingTo("5");
+    }
+
+    @Test void gptProtoStoresVideoAndSettlesOnce() throws Exception {
+        stubVideoMetadata();
+        var counts = new AtomicInteger();
+        var oldBase = ReflectionTestUtils.getField(gptProto,"base");
+        var oldKey = ReflectionTestUtils.getField(gptProto,"key");
+        var oldDownload = ReflectionTestUtils.getField(freeMedia,"http");
+        var endpoint = java.net.URI.create("http://127.0.0.1:"+server.getAddress().getPort()+"/api/v3/");
+        String videoUrl="https://offline-provider.example/test-video.mp4";
+        var download=org.mockito.Mockito.mock(java.net.http.HttpClient.class);
+        @SuppressWarnings("unchecked")
+        java.net.http.HttpResponse<java.io.InputStream> video=org.mockito.Mockito.mock(java.net.http.HttpResponse.class);
+        when(video.statusCode()).thenReturn(200);
+        when(video.body()).thenReturn(new java.io.ByteArrayInputStream(new byte[512]));
+        when(download.<java.io.InputStream>send(any(),any())).thenAnswer(call -> {
+            assertThat(call.<java.net.http.HttpRequest>getArgument(0).uri().toString()).isEqualTo(videoUrl);
+            return video;
+        });
+        String submitPath="/api/v3/doubao/"+GptProtoVideoProviderAdapter.SEEDANCE_25+"/text-to-video";
+        String pollPath="/api/v3/predictions/gptproto-free-1/result";
+        server.createContext(submitPath, exchange -> {
+            counts.incrementAndGet();
+            exchange.getRequestBody().readAllBytes();
+            sendJson(exchange,"{\"code\":200,\"data\":{\"id\":\"gptproto-free-1\",\"status\":\"created\"}}");
+        });
+        server.createContext(pollPath, exchange -> {
+            sendJson(exchange,"{\"code\":200,\"data\":{\"id\":\"gptproto-free-1\",\"status\":\"succeeded\","
+                +"\"outputs\":[\""+videoUrl+"\"]}}");
+        });
+        ReflectionTestUtils.setField(gptProto,"base",endpoint);
+        ReflectionTestUtils.setField(gptProto,"key","offline-gptproto-key");
+        ReflectionTestUtils.setField(freeMedia,"http",download);
+        try {
+            User user=register("13800781009","GPTProto 视频作者",true);
+            long tenant=team(user,"GPTProto 视频测试团队");
+            jdbc.update("insert into team_point_account(tenant_id,balance,total_granted,total_consumed,created_at,updated_at) values (?,10000,10000,0,now(),now())",tenant);
+            jdbc.update("insert into ai_provider(name,code,supported_types,default_base_url,status,created_at,updated_at) values ('GPTProto','GPTPROTO','VIDEO',?,'ENABLED',now(),now())",endpoint.toString());
+            long provider=jdbc.queryForObject("select id from ai_provider where code='GPTPROTO'",Long.class);
+            jdbc.update("insert into ai_provider_config(provider_id,base_url,status,last_test_status,created_at,updated_at) values (?,?,'ENABLED','UNTESTED',now(),now())",provider,endpoint.toString());
+            jdbc.update("insert into ai_model(provider_id,code,name,model_code,service_type,status,is_default,sort,config_json,created_at,updated_at) values (?,'GPTPROTO_SEEDANCE_25','Seedance 2.5',?,'VIDEO','ENABLED',false,1,?,now(),now())",
+                provider,GptProtoVideoProviderAdapter.SEEDANCE_25,"{\"videoGeneration\":{\"duration\":{\"min\":4,\"max\":30},\"resolutions\":[\"720p\"]}}");
+            long model=jdbc.queryForObject("select id from ai_model where code='GPTPROTO_SEEDANCE_25'",Long.class);
+            jdbc.update("insert into ai_model_capability(model_id,capability,status,created_at,updated_at) values (?,'VIDEO_GENERATION','ENABLED',now(),now())",model);
+            ModelBillingTestSupport.publish(jdbc,model,"VIDEO_SECOND",BigDecimal.ONE,BigDecimal.valueOf(105));
+            ModelBillingTestSupport.publish(jdbc,model,"CALL",BigDecimal.ONE,BigDecimal.ZERO);
+            JsonNode item=postJson(user,tenant,"/api/free-creations",Map.of("requestId",UUID.randomUUID().toString(),
+                "mediaType","VIDEO","modelId",model,"prompt","A paper boat crosses a moonlit puddle",
+                "parameters",Map.of("durationSeconds",5,"resolution","720p","aspectRatio","16:9"))).path("data");
+            long id=item.path("id").asLong(), execution=item.path("executionId").asLong();
+            dispatcher.dispatchOnce();
+            awaitState(execution,"PENDING","QUERY");
+            assertThat(jdbc.queryForObject("select external_task_id from free_creation where id=?",String.class,id)).isEqualTo("gptproto-free-1");
+            jdbc.update("update ai_execution_task set next_run_at=now() where id=?",execution);
+            dispatcher.dispatchOnce();
+            awaitState(execution,"SUCCEEDED","STORE");
+            assertThat(counts.get()).isEqualTo(1);
+            JsonNode output=getJson(user,tenant,"/api/free-creations/"+id).path("data").path("outputs").get(0);
+            assertThat(output.path("previewUrl").asText()).contains("free-creations").doesNotContain("127.0.0.1");
+            assertThat(jdbc.queryForObject("select settled_points from ai_point_reservation where execution_id=?",BigDecimal.class,execution)).isEqualByComparingTo("525");
+        } finally {
+            ReflectionTestUtils.setField(gptProto,"base",oldBase);
+            ReflectionTestUtils.setField(gptProto,"key",oldKey);
+            ReflectionTestUtils.setField(freeMedia,"http",oldDownload);
+            server.removeContext(submitPath);
+            server.removeContext(pollPath);
+        }
+    }
+
+    private static void sendJson(com.sun.net.httpserver.HttpExchange exchange,String response) throws java.io.IOException {
+        try (exchange) {
+            byte[] body=response.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200,body.length);
+            exchange.getResponseBody().write(body);
+        }
     }
 
     @Test void taskCenterUnifiesVisibilityContentControlsAndIdempotentBilling() throws Exception {
