@@ -1101,6 +1101,24 @@ public class AiVideoTaskService {
         AiModelRoute route,
         CreateAiVideoTaskRequest request
     ) {
+        if (route.adapter() instanceof GptProtoVideoProviderAdapter gptProto) {
+            if (!Boolean.TRUE.equals(request.textOnly()) || request.firstFrameImageId() != null
+                || request.lastFrameImageId() != null || blankToNull(request.firstFrameUrl()) != null
+                || blankToNull(request.lastFrameUrl()) != null) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请切换到纯文生视频模式后使用 GPTProto 模型。");
+            }
+            String model = route.model().getModelCode();
+            int duration = request.durationSeconds() == null ? 5 : request.durationSeconds();
+            String resolution = firstNonBlank(request.resolution(), null,
+                GptProtoVideoProviderAdapter.HAPPY.equals(model) ? "1080p" : "720p");
+            String ratio = firstNonBlank(request.aspectRatio(), null, "9:16");
+            boolean audio = !Boolean.FALSE.equals(request.generateAudio());
+            boolean watermark = Boolean.TRUE.equals(request.watermark());
+            gptProto.validate(model, duration, resolution, ratio, watermark);
+            return new PreparedVideoRequest(request.prompt().trim(), null, duration, ratio, resolution, audio,
+                watermark, null, hash(requestHash(request, route.model().getId(), null) + "|" + audio + "|" + watermark),
+                duration, List.of());
+        }
         continuationReferences.requireLegacyCompatible(storyboard.tenantId, storyboard.projectId, storyboard.id);
         JsonNode document = null;
         if (storyboard.promptDocumentJson != null && !storyboard.promptDocumentJson.isBlank()) {
@@ -1854,6 +1872,9 @@ public class AiVideoTaskService {
         AiVideoTaskEntity task,
         String idempotencyKey
     ) throws Exception {
+        if (route.adapter() instanceof GptProtoVideoProviderAdapter gptProto) {
+            return gptProto.submit(route.model(), task);
+        }
         var snapshot = videoSnapshot(task);
         if (!(route.adapter() instanceof SandAiVideoProviderAdapter) && avatarUrls != null && snapshot.path("audioAdapted").asBoolean()) {
             task.requestSnapshotJson = avatarUrls.refreshSnapshotUrls(snapshot, task.tenantId, task.projectId).toString();
@@ -1873,6 +1894,9 @@ public class AiVideoTaskService {
         String externalTaskId,
         String idempotencyKey
     ) throws Exception {
+        if (route.adapter() instanceof GptProtoVideoProviderAdapter gptProto) {
+            return gptProto.poll(externalTaskId);
+        }
         if (route.adapter() instanceof SandAiVideoProviderAdapter sandAi) {
             return sandAi.poll(route.providerConfig(), route.model(), externalTaskId, idempotencyKey);
         }
@@ -1883,7 +1907,8 @@ public class AiVideoTaskService {
     }
 
     private void protectUnknownQuery(AiVideoTaskEntity task) {
-        if((com.antshorttv.ai.VolcengineProviderCodes.isArk(task.providerCode) || SandAiVideoProviderAdapter.CODE.equals(task.providerCode)) && task.externalTaskId!=null) {
+        if((com.antshorttv.ai.VolcengineProviderCodes.isArk(task.providerCode) || SandAiVideoProviderAdapter.CODE.equals(task.providerCode)
+            || GptProtoVideoProviderAdapter.CODE.equals(task.providerCode)) && task.externalTaskId!=null) {
             task.externalStatus="QUERY_UNKNOWN";saveOwnedTask(task);
         }
     }
