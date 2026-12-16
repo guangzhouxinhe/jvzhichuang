@@ -1,6 +1,7 @@
 package com.antshorttv.ai;
 
 import com.antshorttv.common.ErrorCode;
+import com.antshorttv.video.GptProtoVideoProviderAdapter;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.util.List;
 import java.util.Locale;
@@ -60,11 +61,12 @@ public class AiModelRouter {
         AiProviderConfigEntity config = aiProviderConfigMapper.selectOne(new LambdaQueryWrapper<AiProviderConfigEntity>()
             .eq(AiProviderConfigEntity::getProviderId, provider.getId())
             .last("limit 1"));
+        AiProviderAdapter adapter = adapters.get(VolcengineProviderCodes.adapterCode(provider.getCode()).toUpperCase(Locale.ROOT));
         if (config == null || !"ENABLED".equals(config.getStatus())
-            || config.getApiKeyCipher() == null || config.getApiKeyCipher().isBlank()) {
+            || (adapter instanceof GptProtoVideoProviderAdapter gptProto ? !gptProto.configured()
+                : config.getApiKeyCipher() == null || config.getApiKeyCipher().isBlank())) {
             throw new AiGatewayException(ErrorCode.AI_PROVIDER_DISABLED, "AI 服务商配置不可用。");
         }
-        AiProviderAdapter adapter = adapters.get(VolcengineProviderCodes.adapterCode(provider.getCode()).toUpperCase(Locale.ROOT));
         if (adapter == null) {
             throw new AiGatewayException(ErrorCode.AI_PROVIDER_NOT_SUPPORTED, "AI 服务商暂未接入 Gateway。");
         }

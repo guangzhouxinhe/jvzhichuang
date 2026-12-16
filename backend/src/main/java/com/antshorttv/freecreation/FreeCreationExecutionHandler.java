@@ -172,17 +172,26 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
                 creation.videoRequestSnapshotJson=task.requestSnapshotJson;save(context,creation);
             }
             beginProvider(context,creation);
-            response=invocations.invokeProviderNative(request,creation.prompt,route->useSandAi
+            response=invocations.invokeProviderNative(request,creation.prompt,route->route.adapter() instanceof GptProtoVideoProviderAdapter gptProto
+                ?gptProto.submit(route.model(),task)
+                :useSandAi
                 ?sandAi.submit(route.providerConfig(),route.model(),task,request.idempotencyKey())
                 :seedance
                 ?ark.submit(route.providerConfig(),route.model(),task,request.idempotencyKey())
                 :videoProvider.submit(route.providerConfig(),route.model(),task,request.idempotencyKey()));
         } else {
-            response=invocations.invokeProviderNative(request,creation.externalTaskId,route->useSandAi
-                ?sandAi.poll(route.providerConfig(),route.model(),creation.externalTaskId,request.idempotencyKey())
-                :seedance
-                ?ark.poll(route.providerConfig(),route.model(),creation.externalTaskId,request.idempotencyKey())
-                :videoProvider.poll(route.providerConfig(),route.model(),creation.externalTaskId,request.idempotencyKey()));
+            try {
+                response=invocations.invokeProviderNative(request,creation.externalTaskId,route->route.adapter() instanceof GptProtoVideoProviderAdapter gptProto
+                    ?gptProto.poll(creation.externalTaskId)
+                    :useSandAi
+                    ?sandAi.poll(route.providerConfig(),route.model(),creation.externalTaskId,request.idempotencyKey())
+                    :seedance
+                    ?ark.poll(route.providerConfig(),route.model(),creation.externalTaskId,request.idempotencyKey())
+                    :videoProvider.poll(route.providerConfig(),route.model(),creation.externalTaskId,request.idempotencyKey()));
+            } catch (AiGatewayException failure) {
+                if (!GptProtoVideoProviderAdapter.CODE.equals(creation.providerCode) || isRejection(failure)) throw failure;
+                throw new AiExecutionDeferredException("GPTProto 查询暂未确认，稍后继续查询。");
+            }
         }
         claims.requireActive(context.claim());
         if(response.providerExecutionState()==AiProviderExecutionState.ACCEPTED) {
