@@ -1,0 +1,26 @@
+<OriginConfiguration>
+  <OriginRule>
+    <RulePriority>1</RulePriority>
+    <OriginType>Proxy</OriginType>
+    <OriginCondition>
+      <HTTPStatusCode>404</HTTPStatusCode>
+      <Prefix>uploads/gptproto-origin/</Prefix>
+      <Suffix>.mp4</Suffix>
+    </OriginCondition>
+    <OriginParameter>
+      <Protocol>HTTPS</Protocol>
+      <FollowQueryString>false</FollowQueryString>
+      <HttpHeader><FollowAllHeaders>false</FollowAllHeaders></HttpHeader>
+      <FollowRedirection>true</FollowRedirection>
+      <FollowRedirectionConfiguration>
+        <FollowOriginHeaders>false</FollowOriginHeaders>
+        <FollowUrlAutoDecode>false</FollowUrlAutoDecode>
+      </FollowRedirectionConfiguration>
+      <HttpRedirectCode>302</HttpRedirectCode>
+    </OriginParameter>
+    <OriginInfo>
+      <HostInfo><HostName>aigc.h-xz.cn</HostName></HostInfo>
+      <FileInfo><PrefixConfiguration><Prefix>api/public/</Prefix></PrefixConfiguration></FileInfo>
+    </OriginInfo>
+  </OriginRule>
+</OriginConfiguration>

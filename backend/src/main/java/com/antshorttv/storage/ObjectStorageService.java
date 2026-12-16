@@ -61,6 +61,26 @@ public class ObjectStorageService {
     }
 
     private MediaUrlSigner deliverySigner;
+    @Autowired private GptProtoOrigin gptProtoOrigin;
+
+    public StoredObject pullGptProtoVideo(String url, String target) throws InterruptedException {
+        try {
+            StoredObject existing = metadata(target);
+            if (existing.size() > 0 && "video/mp4".equals(existing.contentType())) return existing;
+        } catch (BusinessException missing) {
+            // First transfer for this immutable original.
+        }
+        return gptProtoOrigin.pull(url, target, this);
+    }
+
+    StoredObject promoteOriginVideo(StoredObject source, String target) {
+        if (!source.key().startsWith("uploads/gptproto-origin/") || !target.startsWith("materials/")
+            || !target.endsWith("/original.mp4") || source.eTag() == null || source.eTag().isBlank()) {
+            throw new IllegalArgumentException("Invalid GPTProto video transfer");
+        }
+        return copyVerifiedObject(new StoredObject(source.key(), source.size(), "video/mp4", source.eTag(),
+            source.storageClass()), keys.objectKey(target), "gptproto_video");
+    }
 
     @Autowired
     void setDeliverySigner(MediaUrlSigner signer) {
@@ -545,6 +565,11 @@ public class ObjectStorageService {
         );
         request.setStorageClass(StorageClass.fromValue(profile.storageClass()));
         request.withMatchingETagConstraint(source.eTag());
+        if ("gptproto_video".equals(operation)) {
+            ObjectMetadata metadata = new ObjectMetadata();
+            metadata.setContentType("video/mp4");
+            request.setNewObjectMetadata(metadata);
+        }
         if (isImmutableOriginalKey(targetKey)) {
             request.putCustomRequestHeader("x-cos-forbid-overwrite", "true");
         }

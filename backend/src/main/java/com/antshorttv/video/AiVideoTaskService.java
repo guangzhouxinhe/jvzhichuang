@@ -1954,7 +1954,22 @@ public class AiVideoTaskService {
             now.toLocalDate(),
             "mp4"
         );
-        long fileSize = writeVideoFile(result.storagePath, providerResult.videoUrl());
+        com.antshorttv.storage.StoredObject pulled = null;
+        if (GptProtoVideoProviderAdapter.CODE.equals(task.providerCode)) {
+            task.executionPhase = "STORE";
+            task.heartbeatAt = now;
+            task.executionTimeoutAt = now.plusMinutes(45);
+            if (aiVideoTaskMapper.update(null, new UpdateWrapper<AiVideoTaskEntity>()
+                .set("execution_phase", task.executionPhase).set("heartbeat_at", now)
+                .set("execution_timeout_at", task.executionTimeoutAt)
+                .eq("id", task.id).eq("execution_token", task.executionToken)
+                .eq("execution_version", task.executionVersion).isNull("deleted_at")) != 1) {
+                throw new IllegalStateException("Video task execution claim was lost: " + task.id);
+            }
+            updateExecutionPhase(task.executionId, "STORE", 90);
+            pulled = objectStorageService.pullGptProtoVideo(providerResult.videoUrl(), result.storagePath);
+        }
+        long fileSize = pulled == null ? writeVideoFile(result.storagePath, providerResult.videoUrl()) : pulled.size();
         result.videoUrl = materialFileAccessService.publicUrl(result.storagePath);
         ArkVideoSourceLink source = ArkVideoSourceLink.read(videoJson(task.providerResultMetadataJson));
         if (source != null) {

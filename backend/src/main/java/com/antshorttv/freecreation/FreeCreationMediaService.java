@@ -258,13 +258,18 @@ public class FreeCreationMediaService {
         Path file=null;
         try {
             boolean image="IMAGE".equals(creation.mediaType);
-            file=Files.createTempFile("free-creation-",image?".image":".mp4");
+            StoredObject pulled=null;
+            if("VIDEO".equals(creation.mediaType) && com.antshorttv.video.GptProtoVideoProviderAdapter.CODE.equals(creation.providerCode)) {
+                var target=keys.tenantOriginal(creation.tenantId,"free-creations",creation.id,"output-"+index,creation.createdAt.toLocalDate(),"mp4");
+                pulled=storage.pullGptProtoVideo(url,target);
+            }
+            if(pulled==null) file=Files.createTempFile("free-creation-",image?".image":".mp4");
             if(image && url.startsWith("data:image/")) {
                 int comma=url.indexOf(',');
                 byte[] bytes=Base64.getDecoder().decode(url.substring(comma+1));
                 if(bytes.length>64*1024*1024) throw invalid("生成图片超过文件大小限制。");
                 Files.write(file,bytes);
-            } else {
+            } else if(pulled==null) {
                 URI uri=URI.create(url);
                 if(!Set.of("https","http").contains(uri.getScheme())) throw invalid("供应商生成文件地址无效。");
                 var response=http.send(HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(5)).GET().build(),HttpResponse.BodyHandlers.ofInputStream());
@@ -289,11 +294,13 @@ public class FreeCreationMediaService {
             }
             item.fileName="free-creation-"+creation.id+"-"+(index+1)+"."+item.format;
             item.objectKey=keys.tenantOriginal(creation.tenantId,"free-creations",creation.id,"output-"+index,creation.createdAt.toLocalDate(),item.format);
-            StoredObject stored;
+            StoredObject stored=pulled;
             if(videoQueryRecovery!=null && videoQueryRecovery.active(context.task()))owned(context,()->{});
-            try { stored=storage.metadata(item.objectKey); }
-            catch(BusinessException missing) { stored=storage.uploadOriginal(item.objectKey,file,item.mimeType); }
-            if(stored.size()!=Files.size(file) || !item.mimeType.equals(stored.contentType())) throw invalid("已保存作品与供应商结果不一致。");
+            if(stored==null) {
+                try { stored=storage.metadata(item.objectKey); }
+                catch(BusinessException missing) { stored=storage.uploadOriginal(item.objectKey,file,item.mimeType); }
+                if(stored.size()!=Files.size(file) || !item.mimeType.equals(stored.contentType())) throw invalid("已保存作品与供应商结果不一致。");
+            }
             item.fileSize=stored.size(); item.createdAt=LocalDateTime.now();
             owned(context,()->media.insert(item));
             completeRenditions(creation,item,context); return item;
