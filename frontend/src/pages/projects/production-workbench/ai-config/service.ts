@@ -10,7 +10,7 @@ export type ProjectModelOption = {
     resolutions?: string[];
     image?: { minCount?: number; maxCount?: number };
     video?: { maxCount?: number; maxTotalDurationSeconds?: number };
-    audio?: { maxCount?: number; maxTotalDurationSeconds?: number };
+    audio?: { maxCount?: number; minDurationSeconds?: number; maxDurationSeconds?: number; maxTotalDurationSeconds?: number };
   } | null;
 };
 

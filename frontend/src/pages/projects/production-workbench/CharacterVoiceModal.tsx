@@ -24,6 +24,8 @@ import {
   queryProjectAssetLibrary,
 } from '@/pages/asset-library/service';
 import SystemAudioList from '@/pages/system-audio/AudioList';
+import { readReferenceMetadata } from '@/pages/free-creation/reference-metadata';
+import { audioSeconds, shortAudioError } from '@/utils/reference-audio';
 import { queryProjects } from '@/services/account-team/project';
 import type { Project } from '@/services/account-team/types';
 import {
@@ -48,10 +50,6 @@ const folders = [
   { key: 'REFERENCE', label: '参考音频' },
   { key: 'GENERATED', label: '生成语音' },
 ];
-const durationText = (seconds?: number | null) =>
-  seconds
-    ? `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`
-    : '';
 
 export default function CharacterVoiceModal(props: Props) {
   const { initialState } = useModel('@@initialState');
@@ -106,6 +104,10 @@ function VoicePicker({
   const [playing, setPlaying] = useState(false);
   const [playbackFailed, setPlaybackFailed] = useState(false);
   const [file, setFile] = useState<File>();
+  const [inspection, setInspection] = useState<{ file: File; duration?: number; error?: string }>();
+  const checked = inspection?.file === file ? inspection : undefined;
+  const cannotChoose = source === 'upload' ? !file || !checked?.duration || !!checked.error
+    : !selected || !!shortAudioError(selected.durationSeconds);
   const [localUrl, setLocalUrl] = useState<string>();
   const [dragging, setDragging] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -128,7 +130,19 @@ function VoicePicker({
     }
     const url = URL.createObjectURL(file);
     setLocalUrl(url);
-    return () => URL.revokeObjectURL(url);
+    const controller = new AbortController();
+    void readReferenceMetadata(file, 'audio', undefined, controller.signal).then(
+      meta => {
+        if (!controller.signal.aborted) setInspection({ file, duration: meta.durationSeconds });
+      },
+      error => {
+        if (!controller.signal.aborted) setInspection({ file, error: error.message || '音频读取失败，请更换文件。' });
+      },
+    );
+    return () => {
+      controller.abort();
+      URL.revokeObjectURL(url);
+    };
   }, [file]);
   useEffect(() => {
     const controller = new AbortController();
@@ -238,7 +252,7 @@ function VoicePicker({
     );
   };
   const submit = async () => {
-    if (busy.current || disabled || (source === 'upload' ? !file : !selected))
+    if (busy.current || disabled || cannotChoose)
       return;
     busy.current = true;
     setSaving(true);
@@ -269,6 +283,8 @@ function VoicePicker({
         audio = registered.data;
       }
       if (!active.current || !audio) return;
+      const invalid = shortAudioError(audio.durationSeconds);
+      if (invalid) throw new Error(invalid);
       if (selectionOnly) {
         onSaved(audio);
         return;
@@ -308,6 +324,11 @@ function VoicePicker({
     busy.current = true;
     setSaving(true);
     try {
+      const inherited = await queryCharacterVoice(projectId, characterId);
+      if (!active.current) return;
+      if (!inherited.success) throw new Error(inherited.errorMessage || '默认音色读取失败');
+      const invalid = shortAudioError(inherited.data?.durationSeconds);
+      if (invalid) throw new Error(`默认音色不可用：${invalid}`);
       const response = await resetStoryboardCharacterVoice(
         projectId,
         characterId,
@@ -437,7 +458,7 @@ function VoicePicker({
       confirmLoading={saving}
       okButtonProps={{
         'aria-label': selectionOnly ? '选择音色' : '应用音色',
-        disabled: disabled || (source === 'upload' ? !file : !selected),
+        disabled: disabled || cannotChoose,
       }}
       cancelButtonProps={{ disabled: saving }}
       closable={!saving}
@@ -514,6 +535,11 @@ function VoicePicker({
                     : undefined
                 }
                 onSelect={(audio) => {
+                  const invalid = shortAudioError(audio.durationSeconds);
+                  if (invalid) {
+                    message.error(invalid);
+                    return;
+                  }
                   setPreview(undefined);
                   setPlaybackFailed(false);
                   setPlaying(false);
@@ -543,7 +569,8 @@ function VoicePicker({
                     <AudioOutlined />
                     <span>
                       {file.name}
-                      <small>{(file.size / 1024 / 1024).toFixed(2)} MB</small>
+                      <small>{(file.size / 1024 / 1024).toFixed(2)} MB · {checked?.duration
+                        ? audioSeconds(checked.duration) : checked?.error ? '无法使用' : '正在读取时长…'}</small>
                     </span>
                     <Button
                       disabled={saving}
@@ -552,6 +579,7 @@ function VoicePicker({
                       移除
                     </Button>
                   </div>
+                  {checked?.error && <p role="alert" className={styles.invalidAudio}>{checked.error}</p>}
                   {progress !== undefined ? (
                     <p role="status">
                       {progress < 100 ? `上传中 ${progress}%` : '正在保存音频…'}
@@ -574,7 +602,7 @@ function VoicePicker({
                 >
                   <AudioOutlined className={styles.uploadIcon} />
                   <span>点击或拖入音频</span>
-                  <small>MP3 / WAV · 最大 10 MB</small>
+                  <small>MP3 / WAV · 至少 1.5 秒 · 最大 10 MB</small>
                   <input
                     type="file"
                     accept=".mp3,.wav,audio/mpeg,audio/wav"
@@ -751,6 +779,7 @@ function VoicePicker({
                     aria-label="选择参考音频"
                   >
                     {items.map((item) => {
+                      const invalid = shortAudioError(item.durationSeconds);
                       const isSelected =
                         selected?.sourceProjectId === project.id &&
                         selected.resourceType === item.resourceType &&
@@ -770,7 +799,7 @@ function VoicePicker({
                                 type="radio"
                                 name="character-voice"
                                 checked={isSelected}
-                                disabled={saving}
+                                disabled={saving || !!invalid}
                                 onClick={() => {
                                   if (isSelected && canRename) setRenameRevealed(true);
                                 }}
@@ -810,8 +839,9 @@ function VoicePicker({
                               />
                             )}
                           </div>
-                          <span className={styles.duration}>
-                            {durationText(item.durationSeconds)}
+                          <span className={styles.duration} title={invalid}>
+                            {item.durationSeconds != null && audioSeconds(item.durationSeconds)}
+                            {invalid && <span className={styles.invalidAudio}> · 不足 1.5 秒</span>}
                           </span>
                           <Button
                             type="text"
@@ -905,7 +935,7 @@ function VoicePicker({
               {currentFailed
                 ? '当前音色读取失败，可重新选择'
                 : current
-                  ? `当前音色：${current.name}`
+                  ? `当前音色：${current.name}${shortAudioError(current.durationSeconds) ? ' · 不足 1.5 秒，请更换' : ''}`
                   : current === null
                     ? '当前音色：未配置'
                     : '正在读取当前音色…'}

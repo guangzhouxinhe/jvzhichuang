@@ -123,7 +123,7 @@
   margin: 8px 0 0;
 }
 .subtitle-erase-result-note {
-  background: #f7f8fc;
+  background: var(--app-color-bg-layout);
   border-radius: 7px;
   padding: 11px 12px;
   margin-top: 19px;
@@ -169,7 +169,7 @@
   position: absolute;
   width: 7px;
   height: 7px;
-  background: white;
+  background: var(--app-color-bg-container);
   border: 1px solid #6552ed;
 }
 .subtitle-erase-region i:nth-of-type(1) {

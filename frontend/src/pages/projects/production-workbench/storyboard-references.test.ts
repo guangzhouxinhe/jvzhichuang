@@ -82,7 +82,7 @@ describe('storyboard prompt references', () => {
   });
 
   it('does not duplicate a source speaker prefix and keeps its exact text', () => {
-    for (const text of ['Serena: No...', 'Serena：No...', '  Serena : No...']) {
+    for (const text of ['Serena: No...', 'Serena：No...', '  Serena : No...', 'Serena (laughs): No...', 'Serena（笑）：No...']) {
       expect(promptNodeText({ type: 'dialogue', shotId: 'a', kind: 'DIALOGUE', speakerId: 7,
         speakerName: 'Serena', text })).toBe(`[对白] ${text}`);
     }

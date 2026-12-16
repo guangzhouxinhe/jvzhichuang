@@ -12,7 +12,7 @@ const toLayoutCurrentUser = (
   email: user.email || undefined,
   phone: user.mobile,
   title: user.status === 'ACTIVE' ? '创作团队成员' : '账号已停用',
-  group: '剧智创',
+  group: '剧小助',
   access: platformPermissions.includes('PLATFORM_INSPIRATION_MANAGE')
     ? 'admin'
     : 'user',

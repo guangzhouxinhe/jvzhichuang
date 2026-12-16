@@ -1,21 +1,21 @@
 {
-  "name": "剧智创",
-  "short_name": "剧智创",
+  "name": "剧小助",
+  "short_name": "剧小助",
   "display": "standalone",
   "start_url": "./?utm_source=homescreen",
   "theme_color": "#111827",
   "background_color": "#f8fafc",
   "icons": [
     {
-      "src": "icons/icon-192x192.png",
+      "src": "icons/juxiaozhu-192.png",
       "sizes": "192x192"
     },
     {
-      "src": "icons/icon-128x128.png",
+      "src": "icons/juxiaozhu-128.png",
       "sizes": "128x128"
     },
     {
-      "src": "icons/icon-512x512.png",
+      "src": "icons/juxiaozhu-512.png",
       "sizes": "512x512"
     }
   ]

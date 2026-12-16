@@ -177,9 +177,9 @@ describe('CommercialPage', () => {
     render(<CommercialPage />);
     await screen.findAllByText('2,140');
 
-    const brand = screen.getByRole('button', { name: '剧智创' });
-    expect(within(brand).getByAltText('剧智创 Logo')).toHaveAttribute(
-      'src', '/juzhichuang-logo-mark.png',
+    const brand = screen.getByRole('button', { name: '剧小助' });
+    expect(within(brand).getByAltText('剧小助 Logo')).toHaveAttribute(
+      'src', '/juxiaozhu-mark.png',
     );
     expect(within(brand).queryByText('剧', { exact: true })).not.toBeInTheDocument();
     fireEvent.click(brand);

@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import './auth-brand.css';
 
 const HAVE_CURRENT_DATA = 2;
 
@@ -28,12 +29,12 @@ const AuthPageLayout = ({ children }: AuthPageLayoutProps) => {
 
   return (
     <div
+      className="flow-auth"
       style={{
         minHeight: '100vh',
         display: 'grid',
-        gridTemplateColumns: '5fr 5fr',
         overflow: 'hidden',
-        background: '#f3f5ff',
+        background: 'var(--app-color-bg-layout)',
       }}
     >
       <div
@@ -59,9 +60,9 @@ const AuthPageLayout = ({ children }: AuthPageLayoutProps) => {
           }}
         >
           <img
-            alt="剧智创"
-            src="/juzhichuang-logo.png"
-            style={{ width: 240, maxWidth: '46%', height: 'auto' }}
+            alt=""
+            src="/juxiaozhu-mark.png"
+            style={{ width: 160, maxWidth: '42%', height: 'auto' }}
           />
         </div>
         <video
@@ -93,11 +94,12 @@ const AuthPageLayout = ({ children }: AuthPageLayoutProps) => {
       <main
         style={{
           position: 'relative',
-          height: '100vh',
+          minHeight: '100dvh',
           display: 'flex',
-          alignItems: 'stretch',
-          justifyContent: 'center',
-          padding: '40px 72px 24px',
+          flexDirection: 'column',
+          alignItems: 'center',
+          minWidth: 0,
+          padding: '48px clamp(20px, 5%, 72px) 24px',
         }}
       >
         <section
@@ -107,25 +109,33 @@ const AuthPageLayout = ({ children }: AuthPageLayoutProps) => {
             margin: 'auto 0',
           }}
         >
+          <div className="auth-brand">
+            <img
+              className="auth-brand__mark"
+              src="/juxiaozhu-mark.png"
+              width={92}
+              height={92}
+              alt=""
+            />
+            <p className="auth-brand__wordmark">剧小助</p>
+          </div>
           {children}
         </section>
 
         <footer
           style={{
-            position: 'absolute',
-            right: 0,
-            bottom: 24,
-            left: 0,
+            marginTop: 24,
             color: '#a0a3ad',
             fontSize: 12,
             lineHeight: 1.5,
             textAlign: 'center',
-            whiteSpace: 'nowrap',
+            textWrap: 'balance',
           }}
         >
-          粤ICP备2025112253号&nbsp;&nbsp; |
-          &nbsp;&nbsp;广州信计网络科技有限公司&nbsp;&nbsp; |
-          &nbsp;&nbsp;Copyright © 2026 绘梦空间. All rights reserved.
+          粤ICP备2025509471号-2&nbsp;&nbsp; |
+          &nbsp;&nbsp;广州新禾文化创意有限公司&nbsp;&nbsp; |
+          &nbsp;&nbsp;Copyright © 2026 广州新禾文化创意有限公司. All rights
+          reserved.
         </footer>
       </main>
     </div>

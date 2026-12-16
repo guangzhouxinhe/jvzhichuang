@@ -5,6 +5,7 @@ import type {
 } from './api';
 import type { ReferenceDraft } from './ReferenceFiles';
 import type { CreationMode, CreationModel } from './service';
+import { MIN_REFERENCE_SECONDS, shortAudioError } from '@/utils/reference-audio';
 export const SUBTITLE_CONSTRAINT = '视频画面中禁止出现任何形式的字幕';
 export type CreationDraft = {
   modelId?: number;
@@ -57,6 +58,12 @@ export function draftError(
     return '请等待所有参考素材上传并完成校验，失败或暂停的素材请重试或移除';
   for (const kind of ['image', 'video', 'audio'] as const) {
     const refs = draft.references.filter((item) => item.kind === kind);
+    if (kind === 'audio') {
+      for (const ref of refs) {
+        const invalid = shortAudioError(ref.durationSeconds);
+        if (invalid) return invalid;
+      }
+    }
     const rule = model.references[kind];
     if (model.serviceType === 'VIDEO' && refs.length && !rule)
       return '当前模型不支持这些参考素材，请移除后重试';
@@ -64,8 +71,11 @@ export function draftError(
       return `参考${kind === 'image' ? '图片' : kind === 'video' ? '视频' : '音频'}至少需要 ${rule.minCount} 个`;
     if (rule?.maxCount !== undefined && refs.length > rule.maxCount)
       return '参考素材数量超过当前模型限制';
+    if (kind === 'audio' && rule?.maxTotalDurationSeconds != null &&
+      refs.length * Math.max(MIN_REFERENCE_SECONDS, rule.minDurationSeconds ?? 0) > rule.maxTotalDurationSeconds)
+      return '音频总时长不足以容纳全部参考，请减少引用或更换模型';
     if (
-      rule?.maxTotalDurationSeconds !== undefined &&
+      kind !== 'audio' && rule?.maxTotalDurationSeconds !== undefined &&
       refs.every((item) => item.durationSeconds !== undefined) &&
       refs.reduce((sum, item) => sum + (item.durationSeconds || 0), 0) >
         rule.maxTotalDurationSeconds

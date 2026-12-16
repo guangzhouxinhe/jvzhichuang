@@ -38,10 +38,12 @@ it('blocks capture before decoding and saves repeatedly without closing', async 
   expect(close).not.toHaveBeenCalled();
 });
 it('retries a failed binding using the same completed upload and frame timestamp', async () => {
-  mocks.save.mockRejectedValueOnce(new Error('保存失败'));
+  mocks.save.mockRejectedValueOnce(Object.assign(new Error('Request failed with status code 400'), {
+    response: { data: { errorMessage: '截帧时间必须在视频时长范围内。' } },
+  }));
   render(<VideoFrameCaptureModal projectId={1} resultId={22} storyboardNo={3} onClose={vi.fn()} />); ready();
   fireEvent.click(screen.getByRole('button', { name: '截取当前帧并保存' }));
-  await screen.findByText(/保存失败/);
+  await screen.findByText(/截帧时间必须在视频时长范围内/);
   fireEvent.click(screen.getByRole('button', { name: '重试保存当前截图' }));
   await screen.findByText(/本次已保存 1 张/);
   expect(mocks.upload).toHaveBeenCalledOnce(); expect(mocks.capture).toHaveBeenCalledOnce();

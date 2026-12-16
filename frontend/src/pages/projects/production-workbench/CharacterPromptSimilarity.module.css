@@ -104,7 +104,7 @@
   min-height: 44px;
   padding: 10px 12px;
   text-align: left;
-  background: #fff;
+  background: var(--app-color-bg-container);
   border: 1px solid var(--app-color-border, #e7e9f0);
   border-radius: 6px;
   cursor: pointer;
@@ -115,7 +115,7 @@
 }
 .pairButton.active {
   border-color: #b8b8ff;
-  background: #f7f7ff;
+  background: var(--app-color-primary-bg);
   box-shadow: inset 3px 0 0 var(--app-color-primary, #5252ff);
 }
 .pairNames {
@@ -175,7 +175,7 @@
   padding: 0 12px;
   border: 1px solid var(--app-color-border, #e7e9f0);
   border-radius: 6px;
-  background: #fff;
+  background: var(--app-color-bg-container);
   color: var(--app-color-text-secondary, #6e718c);
   font: inherit;
   font-size: 13px;
@@ -311,7 +311,7 @@
   grid-template-columns: 1fr 1fr;
   gap: 24px;
   padding: 16px;
-  background: #f8f9fc;
+  background: var(--app-color-bg-layout);
   border-radius: 7px;
 }
 .reviewSection {
@@ -361,7 +361,7 @@
   padding: 9px 12px;
   margin-bottom: 8px;
   border-radius: 6px;
-  background: #f8f9fc;
+  background: var(--app-color-bg-layout);
   color: var(--app-color-text-secondary, #6e718c);
   font-size: 12px;
   line-height: 1.8;
@@ -609,13 +609,13 @@
 .variantPairNames {
   font-size: 12px;
   line-height: 20px;
-  color: #6e718c;
+  color: var(--app-color-text-secondary);
   overflow-wrap: anywhere;
 }
 .resolutionCount {
   padding: 4px 0;
   font-size: 12px;
-  color: #6e718c;
+  color: var(--app-color-text-secondary);
 }
 .resolvedLabel {
   color: #318165;
@@ -646,7 +646,7 @@
   gap: 10px;
   margin-top: 12px;
   padding: 12px 0 0;
-  border-top: 1px solid #edf0f5;
+  border-top: 1px solid var(--app-color-border-secondary);
 }
 .resolutionResult {
   padding: 10px 14px;
@@ -688,7 +688,7 @@
 }
 .retentionSelected {
   border-color: #8274f5;
-  background: #faf9ff;
+  background: var(--app-color-primary-bg);
   box-shadow: 0 0 0 1px #8274f5;
 }
 .retentionHint {
@@ -743,7 +743,7 @@
 .retentionEpisodes {
   margin: 12px 0 0;
   font-size: 12px;
-  color: #6e718c;
+  color: var(--app-color-text-secondary);
 }
 .mergeImpact {
   margin-top: 20px;

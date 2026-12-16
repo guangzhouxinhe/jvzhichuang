@@ -915,6 +915,7 @@ const ProductionWorkbenchStoryboard = () => {
           mediaType: 'AUDIO' as const,
           sourceType: 'AUDIO_MATERIAL',
           sourceId: result.materialId as number,
+          durationSeconds: result.durationSeconds ?? undefined,
           displayName: `${task.speakerName || '分镜旁白'}音频`,
         })),
     );
@@ -2546,7 +2547,7 @@ const ProductionWorkbenchStoryboard = () => {
             minHeight: 0,
             overflowY: 'auto',
             borderRight: '1px solid var(--app-color-border, #e7e9f0)',
-            background: '#fff',
+            background: 'var(--app-color-bg-container)',
             paddingTop: 20,
           }}
         >
@@ -2568,10 +2569,10 @@ const ProductionWorkbenchStoryboard = () => {
                   borderRadius: 6,
                   border:
                     episode === activeEpisode
-                      ? '1px solid #5454ff'
-                      : '1px solid #dfe5f1',
-                  background: episode === activeEpisode ? '#5454ff' : '#fff',
-                  color: episode === activeEpisode ? '#fff' : '#1f2937',
+                      ? '1px solid var(--app-color-primary)'
+                      : '1px solid var(--app-color-border)',
+                  background: episode === activeEpisode ? 'var(--app-color-primary-bg)' : 'transparent',
+                  color: episode === activeEpisode ? 'var(--app-color-primary)' : 'var(--app-color-text)',
                   fontWeight: 600,
                   cursor: 'pointer',
                 }}
@@ -2849,7 +2850,7 @@ const ProductionWorkbenchStoryboard = () => {
                 </Typography.Title>
               </Flex>
               <Flex align="center" gap={8} wrap>
-              <Button disabled={(!currentEpisodeId && !visibleStoryboards.length) || project?.capabilities?.canEdit !== true} onClick={() => {
+              <Button className="storyboard-canvas-entry" disabled={(!currentEpisodeId && !visibleStoryboards.length) || project?.capabilities?.canEdit !== true} onClick={() => {
                 stopActiveVideo();
                 setToonflow({ projectId, target: { kind: 'canvas', id: currentEpisodeId ?? activeEpisode, legacy: !currentEpisodeId } });
               }}>本集画布</Button>
@@ -3183,6 +3184,7 @@ const ProductionWorkbenchStoryboard = () => {
               thumbnails={referenceThumbnails} onSelect={onSelect} onVoice={onVoice} onLoadVariants={loadAssetVariants} />,
           })}
           uploaded={(reference) => setUploadedImageReferences((previous) => [...previous, reference])}
+          onShotPatch={patchStoryboard}
           onDirector={(shot) => setToonflow({ projectId, target: { kind: 'scene', id: shot.id, shot }, returnTo: toonflow.target })}
           onBack={(id, position) => {
             if (toonflow.returnTo) { setToonflow({ projectId, target: toonflow.returnTo }); return; }

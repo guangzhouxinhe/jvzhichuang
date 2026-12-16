@@ -1,7 +1,7 @@
-.prompt-assistant { position: fixed; top: 76px; right: 0; bottom: 26px; width: min(480px, 100vw); z-index: 90; background: var(--app-color-bg-container, #fff); color: var(--app-color-text, #252936); border-left: 1px solid #e5e7eb; box-shadow: -8px 0 24px #18243812; display: flex; flex-direction: column; transform: translateX(100%); visibility: hidden; transition: transform 280ms ease-in, visibility 0s 280ms; }
+.prompt-assistant { position: fixed; top: 76px; right: 0; bottom: 26px; width: min(480px, 100vw); z-index: 90; background: var(--app-color-bg-container, #fff); color: var(--app-color-text, #252936); border-left: 1px solid var(--app-color-border); box-shadow: -8px 0 24px #18243812; display: flex; flex-direction: column; transform: translateX(100%); visibility: hidden; transition: transform 280ms ease-in, visibility 0s 280ms; }
 .prompt-assistant, .prompt-assistant * { box-sizing: border-box; }
 .prompt-assistant.is-open { transform: translateX(0); visibility: visible; transition: transform 320ms cubic-bezier(.2,.8,.2,1), visibility 0s; }
-.prompt-assistant header { display: flex; align-items: center; justify-content: space-between; padding: 16px; border-bottom: 1px solid #e5e7eb; gap: 12px; }
+.prompt-assistant header { display: flex; align-items: center; justify-content: space-between; padding: 16px; border-bottom: 1px solid var(--app-color-border); gap: 12px; }
 .prompt-assistant header div { display: flex; }
 .prompt-assistant button { cursor: pointer; border: 1px solid #d9dce5; border-radius: 6px; background: transparent; color: inherit; padding: 8px 12px; }
 .prompt-assistant button:disabled { cursor: not-allowed; opacity: .5; }

@@ -15,6 +15,15 @@ afterEach(() => {
   });
 });
 
+it('shows the website filing number, company, and copyright owner', () => {
+  render(<AuthPageLayout>登录表单</AuthPageLayout>);
+  expect(
+    screen.getByText(
+      '粤ICP备2025509471号-2 | 广州新禾文化创意有限公司 | Copyright © 2026 广州新禾文化创意有限公司. All rights reserved.',
+    ),
+  ).toBeInTheDocument();
+});
+
 it('shows an already-ready cached video even when loadeddata occurred before mount', () => {
   vi.spyOn(HTMLMediaElement.prototype, 'readyState', 'get').mockReturnValue(4);
   Object.defineProperties(HTMLVideoElement.prototype, {

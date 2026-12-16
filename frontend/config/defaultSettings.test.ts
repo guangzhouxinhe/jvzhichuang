@@ -3,10 +3,10 @@ import defaultSettings from './defaultSettings';
 import { appThemeToken } from './theme';
 
 describe('defaultSettings branding', () => {
-  it('uses the 剧智创 name and cropped public PNG logo', () => {
+  it('uses the 剧小助 name and cropped public PNG logo', () => {
     expect(defaultSettings).toMatchObject({
-      title: '剧智创',
-      logo: '/juzhichuang-logo-mark.png',
+      title: '剧小助',
+      logo: '/juxiaozhu-mark.png',
     });
   });
 });

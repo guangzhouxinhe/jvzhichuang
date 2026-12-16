@@ -823,7 +823,7 @@ const ProductionWorkbenchScript = () => {
         {loading && !workspace ? (
           <section
             style={{
-              background: '#fff',
+              background: 'var(--app-color-bg-container)',
               border: '1px solid var(--app-color-border)',
               borderRadius: 8,
               padding: 18,
@@ -853,7 +853,7 @@ const ProductionWorkbenchScript = () => {
           <section
             aria-label="AI执行状态"
             style={{
-              background: '#fff',
+              background: 'var(--app-color-bg-container)',
               border: '1px solid var(--app-color-border)',
               borderRadius: 8,
               padding: 18,
@@ -969,7 +969,7 @@ const ProductionWorkbenchScript = () => {
                 style={{
                   border: '1px solid var(--app-color-border-secondary)',
                   borderRadius: 8,
-                  background: '#fff',
+                  background: 'var(--app-color-bg-container)',
                   padding: '16px 12px',
                 }}
               >
@@ -1006,7 +1006,7 @@ const ProductionWorkbenchScript = () => {
                   gap: 0,
                   border: '1px solid var(--app-color-border-secondary)',
                   borderRadius: 8,
-                  background: '#fff',
+                  background: 'var(--app-color-bg-container)',
                   padding: '12px 24px',
                 }}
               >
@@ -1109,7 +1109,7 @@ const ProductionWorkbenchScript = () => {
                           padding: 12,
                           border: '1px solid var(--app-color-border-secondary)',
                           borderRadius: 8,
-                          background: '#fff',
+                          background: 'var(--app-color-bg-container)',
                         }}
                       >
                         <div style={{ marginBottom: 8, fontWeight: 600 }}>
@@ -1267,7 +1267,7 @@ const ProductionWorkbenchScript = () => {
           <section
             aria-label="正式分析结果"
             style={{
-              background: '#fff',
+              background: 'var(--app-color-bg-container)',
               border: '1px solid var(--app-color-border)',
               borderRadius: 8,
               padding: 18,
@@ -1327,7 +1327,7 @@ const ProductionWorkbenchScript = () => {
             ref={episodesSection.ref}
             aria-label="分集剧情"
             style={{
-              background: '#fff',
+              background: 'var(--app-color-bg-container)',
               border: '1px solid var(--app-color-border)',
               borderRadius: 8,
               padding: 18,
@@ -1393,7 +1393,7 @@ const ProductionWorkbenchScript = () => {
                     padding: 0,
                     borderRadius: 4,
                     border: '1px solid var(--app-color-border)',
-                    background: '#fff',
+                    background: 'var(--app-color-bg-container)',
                     color: 'var(--app-color-text-secondary)',
                     cursor: 'pointer',
                   }}
@@ -1431,9 +1431,9 @@ const ProductionWorkbenchScript = () => {
                           : '1px solid var(--app-color-border)',
                         background: active
                           ? 'var(--app-color-primary-bg)'
-                          : '#fff',
+                          : 'var(--app-color-bg-container)',
                         color: active
-                          ? '#334be4'
+                          ? 'var(--app-color-primary)'
                           : 'var(--app-color-text-secondary)',
                         fontSize: 12,
                         fontWeight: active ? 700 : 500,
@@ -1461,7 +1461,7 @@ const ProductionWorkbenchScript = () => {
                     padding: 0,
                     borderRadius: 4,
                     border: '1px solid var(--app-color-border)',
-                    background: '#fff',
+                    background: 'var(--app-color-bg-container)',
                     color: 'var(--app-color-text-secondary)',
                     cursor: 'pointer',
                   }}

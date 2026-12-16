@@ -26,6 +26,10 @@ import PointEstimateButton from '@/components/PointEstimateButton';
 import './storyboard.css';
 
 import { memo } from 'react';
+import { audioSeconds } from '@/utils/reference-audio';
+import { usePromptVoices } from './usePromptVoiceLabels';
+import { referenceAudioPlan } from './reference-audio-plan';
+import ReferenceAudioSummary from './ReferenceAudioSummary';
 import ClickToPlayVideo, {
   stopActiveVideo,
 } from '@/components/ClickToPlayVideo';
@@ -394,6 +398,11 @@ const StoryboardCardView = ({
     }),
     promptDocument,
   };
+  const promptNodes = promptDocument?.nodes ?? [];
+  const voices = usePromptVoices(projectId, item.id, promptNodes, item.assetReferences);
+  const voiceLabels = new Map([...voices].map(([id, voice]) => [id, voice.label] as const));
+  const audioPlan = referenceAudioPlan(promptNodes, voices, generationSettings.generateAudio !== false,
+    referenceOptions.AUDIO, modelConstraints);
   const videoEstimateOperations = useMemo(
     () => previewVideoOperations([item], () => promptDocument),
     [
@@ -1087,17 +1096,17 @@ const StoryboardCardView = ({
               className="storyboard-composer-toolbar"
             >
               <span className="storyboard-composer-title">提示词</span>
-              <span className="storyboard-material-limits" title="素材引用上限">
-                {modelConstraints?.image?.maxCount !== undefined
-                  ? `${modelConstraints.image.maxCount} 图`
-                  : ''}
-                {modelConstraints?.video?.maxCount !== undefined
-                  ? ` · ${modelConstraints.video.maxCount} 视频`
-                  : ''}
-                {modelConstraints?.audio?.maxCount !== undefined
-                  ? ` · ${modelConstraints.audio.maxCount} 音频`
-                  : ''}
-              </span>
+              <ReferenceAudioSummary plan={audioPlan} limits={modelConstraints}
+                onMute={canCaptureVideo && promptDocument ? (speakerId) => {
+                  const nodes = promptNodes.map((node): StoryboardPromptNode => {
+                    if ((node.type !== 'voice' && node.type !== 'dialogue') || node.speakerId !== speakerId) return node;
+                    const { voice: _voice, ...rest } = node;
+                    return { ...rest, voiceMode: 'NONE' };
+                  });
+                  const document = { ...promptDocument, nodes };
+                  promptSave.cancel();
+                  void saveFields({ videoPrompt: plainTextFromDocument(document), promptDocument: document });
+                } : undefined} />
               <StoryboardImageUpload
                 key={`${projectId}:${item.id}`}
                 projectId={projectId}
@@ -1148,6 +1157,7 @@ const StoryboardCardView = ({
             ) : null}
             <MaterialPromptEditor
               ref={promptEditorRef}
+              resolvedVoiceLabels={voiceLabels}
               onContinue={canCaptureVideo ? () => setContinuationOpen(true) : undefined}
               projectId={projectId}
               storyboardId={item.id}
@@ -1173,7 +1183,11 @@ const StoryboardCardView = ({
               onBlur={promptSave.schedule}
             />
             <div className="storyboard-composer-hint">
-              <span>@ 引用角色、场景与音色</span>
+              {audioPlan.problem
+                ? <span className="storyboard-audio-warning" role="alert">{audioPlan.problem}</span>
+                : <span>{audioPlan.rows.length && audioPlan.seconds != null
+                  ? `参考音频预计 ${audioSeconds(audioPlan.seconds)}${audioPlan.totalLimit != null ? ` / ${audioPlan.totalLimit} 秒` : ''}`
+                  : '@ 引用角色、场景与音色'}</span>}
               <span>
                 {saveStatus === 'saving'
                   ? '保存中…'
@@ -1218,7 +1232,7 @@ const StoryboardCardView = ({
                     generateVideo();
                   }}
                   aria-label={`生成分镜${index + 1}视频`}
-                  disabled={videoGenerating}
+                  disabled={videoGenerating || !!audioPlan.problem}
                 >
                   <ThunderboltOutlined /> 生成视频
                 </PointEstimateButton>

@@ -188,6 +188,7 @@ const createPromptMention = (node: PromptReferenceOption) => {
 const MaterialPromptEditor = ({
   ref,
   onContinue,
+  resolvedVoiceLabels,
   projectId,
   storyboardId,
   assetReferences,
@@ -208,6 +209,7 @@ const MaterialPromptEditor = ({
 }: {
   ref?: Ref<MaterialPromptEditorHandle>;
   onContinue?: () => void;
+  resolvedVoiceLabels?: ReadonlyMap<number, string>;
   projectId?: number;
   storyboardId?: number;
   assetReferences?: PromptVoiceBinding[];
@@ -284,7 +286,8 @@ const MaterialPromptEditor = ({
     [document?.nodes, value],
   );
   const renderedKey = JSON.stringify(renderedNodes);
-  const voiceLabels = usePromptVoiceLabels(projectId, storyboardId, renderedNodes, assetReferences);
+  const localLabels = usePromptVoiceLabels(projectId, storyboardId, resolvedVoiceLabels ? [] : renderedNodes, assetReferences);
+  const voiceLabels = resolvedVoiceLabels ?? localLabels;
 
   useLayoutEffect(() => {
     const editor = editorRef.current;
