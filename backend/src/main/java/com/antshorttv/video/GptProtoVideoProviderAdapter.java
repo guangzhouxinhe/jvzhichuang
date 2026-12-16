@@ -1,0 +1,158 @@
+package com.antshorttv.video;
+
+import com.antshorttv.ai.AiGatewayException;
+import com.antshorttv.ai.AiImageRequest;
+import com.antshorttv.ai.AiImageResponse;
+import com.antshorttv.ai.AiModelEntity;
+import com.antshorttv.ai.AiProviderAdapter;
+import com.antshorttv.ai.AiProviderConfigEntity;
+import com.antshorttv.ai.AiProviderEntity;
+import com.antshorttv.ai.AiProviderExecutionOutcome;
+import com.antshorttv.ai.AiProviderReconciliationStatus;
+import com.antshorttv.ai.AiTextRequest;
+import com.antshorttv.ai.AiTextResponse;
+import com.antshorttv.common.ErrorCode;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.Locale;
+import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Component;
+
+@Component
+public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
+    public static final String CODE = "GPTPROTO";
+    public static final String FAST = "dreamina-seedance-2-0-fast-260128";
+    public static final String MINI = "dreamina-seedance-2-0-mini-260615";
+    public static final String HAPPY = "happywan-prime";
+    public static final Duration POLL_INTERVAL = Duration.ofSeconds(15);
+    private static final Set<String> RATIOS = Set.of("16:9", "9:16", "4:3", "3:4", "1:1", "21:9", "adaptive");
+    private final ObjectMapper json;
+    private final URI base;
+    private final String key;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8))
+        .version(HttpClient.Version.HTTP_1_1).build();
+
+    @Autowired
+    public GptProtoVideoProviderAdapter(ObjectMapper json) {
+        this(json, URI.create("https://gptproto.com/api/v3/"), System.getenv("GPTPROTO_API_KEY"));
+    }
+
+    GptProtoVideoProviderAdapter(ObjectMapper json, URI base, String key) {
+        this.json = json;
+        this.base = base;
+        this.key = key == null ? "" : key.strip();
+    }
+
+    @Override public String providerCode() { return CODE; }
+
+    public boolean configured() { return !key.isBlank(); }
+
+    @Override
+    public AiTextResponse text(AiProviderEntity provider, AiProviderConfigEntity config, AiModelEntity model, AiTextRequest request) {
+        throw new UnsupportedOperationException("GPTProto only supports video generation here.");
+    }
+
+    @Override
+    public AiImageResponse image(AiProviderEntity provider, AiProviderConfigEntity config, AiModelEntity model, AiImageRequest request) {
+        throw new UnsupportedOperationException("GPTProto only supports video generation here.");
+    }
+
+    public void validate(String model, int seconds, String resolution, String ratio, boolean watermark) {
+        if (model == null || !Set.of(FAST, MINI, HAPPY).contains(model)
+            || (FAST.equals(model) ? seconds < 4 || seconds > 15 : seconds != 5)
+            || !(HAPPY.equals(model) ? "1080p".equalsIgnoreCase(resolution)
+                : resolution != null && Set.of("480p", "720p", "1080p").contains(resolution.toLowerCase(Locale.ROOT)))
+            || ratio == null || !RATIOS.contains(ratio) || (watermark && !HAPPY.equals(model))) {
+            throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "所选 GPTProto 模型不支持此时长、分辨率、比例或水印设置。");
+        }
+    }
+
+    public AiProviderExecutionOutcome<AiVideoProviderAdapter.VideoResult> submit(AiModelEntity model, AiVideoTaskEntity task)
+        throws IOException, InterruptedException {
+        String code = model.getModelCode();
+        int seconds = task.durationSeconds == null ? 5 : task.durationSeconds;
+        validate(code, seconds, task.resolution, task.aspectRatio, Boolean.TRUE.equals(task.watermark));
+        if ((task.firstFrameUrl != null && !task.firstFrameUrl.isBlank())
+            || (task.lastFrameUrl != null && !task.lastFrameUrl.isBlank())
+            || (task.requestSnapshotJson != null && !json.readTree(task.requestSnapshotJson).path("references").isEmpty())) {
+            throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "当前 GPTProto 模型仅支持纯文生视频。");
+        }
+        String prompt = task.compiledPrompt == null || task.compiledPrompt.isBlank() ? task.prompt : task.compiledPrompt;
+        var payload = json.createObjectNode().put("prompt", prompt).put("duration", seconds)
+            .put("generate_audio", !Boolean.FALSE.equals(task.generateAudio));
+        String vendor;
+        if (HAPPY.equals(code)) {
+            vendor = "alibaba";
+            payload.put("ratio", task.aspectRatio).put("resolution", task.resolution.toUpperCase(Locale.ROOT))
+                .put("watermark", Boolean.TRUE.equals(task.watermark)).put("return_last_frame", false).put("output_format", "mp4");
+        } else {
+            vendor = "doubao";
+            payload.put("aspect_ratio", task.aspectRatio).put("resolution", task.resolution.toLowerCase(Locale.ROOT))
+                .put("seed", task.randomSeed == null ? -1 : task.randomSeed);
+            if (MINI.equals(code)) payload.put("camera_fixed", false);
+        }
+        JsonNode data = send(request(vendor + "/" + code + "/text-to-video")
+            .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload))).build());
+        String id = checkedId(data.path("id").asText(""));
+        return pending(id);
+    }
+
+    public AiProviderExecutionOutcome<AiVideoProviderAdapter.VideoResult> poll(String id) throws IOException, InterruptedException {
+        JsonNode data = send(request("predictions/" + checkedId(id) + "/result").GET().build());
+        return switch (data.path("status").asText("").toLowerCase(Locale.ROOT)) {
+            case "created", "pending", "queued", "running", "processing" -> pending(id);
+            case "failed", "error", "canceled", "cancelled" -> AiProviderExecutionOutcome.completed(
+                new AiVideoProviderAdapter.VideoResult("FAILED", null, "GPTProto 未能生成视频。"), null);
+            case "succeeded", "completed" -> {
+                String url = data.path("outputs").path(0).asText("");
+                if (!url.startsWith("https://")) throw new IOException("GPTProto 未返回可下载的视频。");
+                yield AiProviderExecutionOutcome.completed(new AiVideoProviderAdapter.VideoResult("SUCCEEDED", url, null), null);
+            }
+            default -> throw new IOException("GPTProto 返回了未知任务状态。");
+        };
+    }
+
+    private HttpRequest.Builder request(String path) {
+        if (!configured()) throw new AiGatewayException(ErrorCode.AI_PROVIDER_DISABLED, "GPTProto 未配置服务端凭证。");
+        return HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(30))
+            .header("Authorization", "Bearer " + key).header("Accept", "application/json")
+            .header("User-Agent", "AntShortTV/1.0");
+    }
+
+    private JsonNode send(HttpRequest request) throws IOException, InterruptedException {
+        HttpResponse<String> reply = http.send(request, HttpResponse.BodyHandlers.ofString());
+        int status = reply.statusCode();
+        if (status == 401 || status == 403) throw new AiGatewayException(ErrorCode.AI_AUTH_FAILED, "GPTProto 鉴权失败（HTTP " + status + "）。");
+        if (status == 429) throw new AiGatewayException(ErrorCode.AI_RATE_LIMIT, "GPTProto 请求频率受限。");
+        if (status == 400 || status == 422) throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "GPTProto 未接受此请求（HTTP " + status + "）。");
+        if (status < 200 || status >= 300) throw new IOException("GPTProto HTTP " + status);
+        JsonNode body;
+        try {
+            body = json.readTree(reply.body());
+        } catch (IOException ignored) {
+            throw new IOException("GPTProto 返回了无效 JSON。");
+        }
+        if (body == null || body.path("code").asInt() != 200 || !body.path("data").isObject()) {
+            throw new IOException("GPTProto 返回了无效的任务结果。");
+        }
+        return body.path("data");
+    }
+
+    private static String checkedId(String id) throws IOException {
+        if (id == null || !id.matches("[A-Za-z0-9_-]{1,128}") || "null".equals(id)) {
+            throw new IOException("GPTProto 未返回有效任务 ID。");
+        }
+        return id;
+    }
+
+    private static AiProviderExecutionOutcome<AiVideoProviderAdapter.VideoResult> pending(String id) {
+        return AiProviderExecutionOutcome.accepted(null, id, POLL_INTERVAL, AiProviderReconciliationStatus.PENDING);
+    }
+}

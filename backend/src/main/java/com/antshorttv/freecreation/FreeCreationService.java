@@ -247,14 +247,19 @@ public class FreeCreationService {
             dimensions=Map.of("aspectRatio",params.path("aspectRatio").asText(),"quality",params.path("quality").asText());
         } else {
             allow(params,Set.of("durationSeconds","resolution","intelligentDuration","aspectRatio","generateAudio","watermark"));
-            defaultValue(params,"durationSeconds",5); defaultValue(params,"resolution",sandAi?"1080p":"720p"); defaultValue(params,"aspectRatio","9:16");
+            defaultValue(params,"durationSeconds",5); defaultValue(params,"resolution",
+                sandAi || GptProtoVideoProviderAdapter.HAPPY.equals(route.model().getModelCode())?"1080p":"720p"); defaultValue(params,"aspectRatio","9:16");
             defaultValue(params,"generateAudio",true); defaultValue(params,"watermark",false); defaultValue(params,"intelligentDuration",false);
             for(String key:List.of("generateAudio","watermark","intelligentDuration")) if(!params.path(key).isBoolean()) throw invalid("视频开关参数格式不正确。");
             if(params.path("intelligentDuration").asBoolean()) params.put("durationSeconds",-1);
             if(!params.path("durationSeconds").isIntegralNumber() || !params.path("durationSeconds").canConvertToInt()) throw invalid("视频时长必须为整数。");
             if(!Set.of("1:1","3:4","4:3","9:16","16:9","21:9","adaptive").contains(params.path("aspectRatio").asText())) throw invalid("不支持的视频比例。");
             if(sandAi && "adaptive".equals(params.path("aspectRatio").asText())) throw invalid("该模型不支持自适应比例。");
-            if(sandAi || VolcengineProviderCodes.isArk(route.provider().getCode())) {
+            if(route.adapter() instanceof GptProtoVideoProviderAdapter gptProto) {
+                if(!refs.isEmpty()) throw invalid("当前 GPTProto 模型仅支持纯文生视频，请移除参考素材。");
+                gptProto.validate(route.model().getModelCode(),params.path("durationSeconds").asInt(),
+                    params.path("resolution").asText(),params.path("aspectRatio").asText(),params.path("watermark").asBoolean());
+            } else if(sandAi || VolcengineProviderCodes.isArk(route.provider().getCode())) {
                 if(params.path("durationSeconds").asInt()==-1 && !videoValidator.constraints(route.model()).path("duration").path("intelligent").asBoolean()) throw invalid("所选模型不支持智能时长。");
                 videoValidator.validate(route.model(),params.path("durationSeconds").asInt(),params.path("resolution").asText(),resolved(refs,false));
             } else {
