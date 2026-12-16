@@ -88,9 +88,10 @@ class GptProtoVideoProviderAdapterTest {
             assertTrue(requests.stream().allMatch(r -> "Bearer local-test".equals(r.auth)));
 
             task.firstFrameUrl = "https://example.test/reference.png";
-            assertThrows(AiGatewayException.class, () -> adapter.submit(model(GptProtoVideoProviderAdapter.HAPPY), task));
+            adapter.submit(model(GptProtoVideoProviderAdapter.HAPPY), task);
+            assertTrue(requests.get(6).path.endsWith("/image-to-video"));
             assertThrows(IOException.class, () -> adapter.poll("../unrelated"));
-            assertEquals(6, requests.size());
+            assertEquals(7, requests.size());
         } finally {
             server.stop(0);
         }

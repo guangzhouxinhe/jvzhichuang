@@ -311,7 +311,7 @@ public class AiVideoTaskService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "Video continuation requires storyboard and generation permissions.");
         StoryboardEntity storyboard = requireStoryboard(tenantId, projectId, request.storyboardId());
         AiModelRoute route = resolveVideoModel(tenantId, projectId, request.modelId());
-        if (!isSeedance(route)) throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+        if (!supportsContinuation(route)) throw new BusinessException(ErrorCode.VALIDATION_ERROR,
             "Selected model does not support continuation video references.");
         var prepared = prepareContinuationBase(project, storyboard, route, request);
         var frozen = objectMapper.createObjectNode().put("tenantId", tenantId).put("projectId", projectId)
@@ -362,11 +362,11 @@ public class AiVideoTaskService {
         var request = objectMapper.convertValue(frozen.path("request"), CreateAiVideoTaskRequest.class);
         var storyboard = requireStoryboard(tenantId, projectId, request.storyboardId());
         var route = resolveVideoModel(tenantId, projectId, frozen.path("snapshot").path("modelId").asLong());
-        if (!isSeedance(route) || !route.provider().getCode().equals(frozen.path("providerCode").asText()))
+        if (!supportsContinuation(route) || !route.provider().getCode().equals(frozen.path("providerCode").asText()))
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Frozen video model route changed.");
         var snapshot = continuationSnapshots.bind(tenantId, projectId, storyboard.id, route.model(),
             frozen.path("snapshot"), configuration);
-        JsonNode executionSnapshot = runId != null && avatarAssets != null
+        JsonNode executionSnapshot = runId != null && avatarAssets != null && isSeedance(route)
             ? avatarAssets.prepareRunImages(tenantId, projectId, runId, storyboard.id, snapshot, runGuard) : snapshot;
         if (executionSnapshot == null) return null;
         // Signed URL renewal must not change the identity of a frozen shot request.
@@ -407,7 +407,7 @@ public class AiVideoTaskService {
         if(propProduction!=null) propProduction.lockProject(tenantId,projectId);
         StoryboardEntity storyboard = requireStoryboard(tenantId, projectId, request.storyboardId());
         AiModelRoute route = resolveVideoModel(tenantId, projectId, request.modelId());
-        PreparedVideoRequest prepared = isSeedance(route) || route.adapter() instanceof SandAiVideoProviderAdapter
+        PreparedVideoRequest prepared = supportsContinuation(route) || route.adapter() instanceof SandAiVideoProviderAdapter
             ? prepareSeedanceRequest(project, storyboard, route, request)
             : prepareLegacyRequest(storyboard, route, request);
         return persistPreparedTask(context, projectId, storyboard, route, request, prepared, servletRequest, true, true);
@@ -464,7 +464,8 @@ public class AiVideoTaskService {
         task.nextPollAt = now;
         aiVideoTaskMapper.insert(task);
         persistReferences(task, prepared.references(), now);
-        if(avatarAssets!=null && !(route.adapter() instanceof SandAiVideoProviderAdapter)) {
+        if(avatarAssets!=null && !(route.adapter() instanceof SandAiVideoProviderAdapter)
+            && !(route.adapter() instanceof GptProtoVideoProviderAdapter)) {
             if(consumeSingleShotTail) avatarAssets.pinVideo(task.id,videoSnapshot(task));
             else avatarAssets.pinVideo(task.id,videoSnapshot(task),false);
         }
@@ -1101,24 +1102,6 @@ public class AiVideoTaskService {
         AiModelRoute route,
         CreateAiVideoTaskRequest request
     ) {
-        if (route.adapter() instanceof GptProtoVideoProviderAdapter gptProto) {
-            if (!Boolean.TRUE.equals(request.textOnly()) || request.firstFrameImageId() != null
-                || request.lastFrameImageId() != null || blankToNull(request.firstFrameUrl()) != null
-                || blankToNull(request.lastFrameUrl()) != null) {
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请切换到纯文生视频模式后使用 GPTProto 模型。");
-            }
-            String model = route.model().getModelCode();
-            int duration = request.durationSeconds() == null ? 5 : request.durationSeconds();
-            String resolution = firstNonBlank(request.resolution(), null,
-                GptProtoVideoProviderAdapter.HAPPY.equals(model) ? "1080p" : "720p");
-            String ratio = firstNonBlank(request.aspectRatio(), null, "9:16");
-            boolean audio = !Boolean.FALSE.equals(request.generateAudio());
-            boolean watermark = Boolean.TRUE.equals(request.watermark());
-            gptProto.validate(model, duration, resolution, ratio, watermark);
-            return new PreparedVideoRequest(request.prompt().trim(), null, duration, ratio, resolution, audio,
-                watermark, null, hash(requestHash(request, route.model().getId(), null) + "|" + audio + "|" + watermark),
-                duration, List.of());
-        }
         continuationReferences.requireLegacyCompatible(storyboard.tenantId, storyboard.projectId, storyboard.id);
         JsonNode document = null;
         if (storyboard.promptDocumentJson != null && !storyboard.promptDocumentJson.isBlank()) {
@@ -1293,8 +1276,18 @@ public class AiVideoTaskService {
         } catch (Exception exception) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "分镜提示词文档不正确。");
         }
+        boolean gptProto = route.adapter() instanceof GptProtoVideoProviderAdapter;
+        var inputs = new ArrayList<>(compiled.references());
+        if (gptProto && !textOnly && (request.firstFrameImageId() != null || blankToNull(request.firstFrameUrl()) != null
+            || blankToNull(storyboard.firstFrameUrl) != null)
+            && inputs.stream().noneMatch(r -> "STORYBOARD_FIRST_FRAME".equals(r.sourceType()) && storyboard.id.equals(r.sourceId()))) {
+            int index = inputs.stream().filter(r -> "IMAGE".equals(r.mediaType()))
+                .mapToInt(StoryboardPromptCompiler.Reference::mediaIndex).max().orElse(0) + 1;
+            inputs.add(new StoryboardPromptCompiler.Reference("IMAGE", index, "图片" + index, "first_frame",
+                "STORYBOARD_FIRST_FRAME", storyboard.id, null, null, null, "分镜首帧", index));
+        }
         List<VideoTaskReferenceResolver.ResolvedReference> resolvedReferences = referenceResolver.resolve(
-            storyboard.tenantId, storyboard.projectId, compiled.references());
+            storyboard.tenantId, storyboard.projectId, inputs);
         boolean sandAi = route.adapter() instanceof SandAiVideoProviderAdapter;
         if (sandAi && includeCurrentContinuation) {
             continuationReferences.requireLegacyCompatible(storyboard.tenantId, storyboard.projectId, storyboard.id);
@@ -1310,7 +1303,8 @@ public class AiVideoTaskService {
         if (!(sandAi ? List.of("21:9", "16:9", "4:3", "1:1", "3:4", "9:16") : SUPPORTED_ASPECT_RATIOS).contains(aspectRatio)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "项目视频比例不受支持。");
         }
-        String resolution = sandAi ? "1080p" : firstNonBlank(request.resolution(), project.videoResolution, "720p").toLowerCase();
+        String resolution = sandAi || (gptProto && GptProtoVideoProviderAdapter.HAPPY.equals(route.model().getModelCode()))
+            ? "1080p" : firstNonBlank(request.resolution(), project.videoResolution, "720p").toLowerCase();
         if (sandAi && (duration < 4 || duration > 30)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Magi-2 视频时长必须为 4 至 30 秒。");
         }
@@ -1368,6 +1362,17 @@ public class AiVideoTaskService {
             .orElse(null);
         var audioPlan = ReferenceAudioPlan.prepare(references, constraints.path("audio"));
         seedanceValidator.validate(route.model(), duration, resolution, audioPlan.projected());
+        if (route.adapter() instanceof GptProtoVideoProviderAdapter adapter) {
+            adapter.validate(route.model().getModelCode(), duration, resolution, aspectRatio, watermark);
+            if (request.lastFrameImageId() != null && blankToNull(request.lastFrameUrl()) == null
+                || blankToNull(request.lastFrameUrl()) != null && (references.size() != 1
+                    || !"IMAGE".equals(references.get(0).reference().mediaType()) || !request.lastFrameUrl().startsWith("https://"))) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "尾帧需要可访问的图片地址，并且只能搭配一张首帧图。");
+            }
+            if (references.stream().anyMatch(r -> r.providerUrl() == null || !r.providerUrl().startsWith("https://"))) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "GPTProto 参考素材需要可访问的 HTTPS 链接。");
+            }
+        }
         if (sandAi && references.stream().anyMatch(item -> item.providerUrl() == null || !item.providerUrl().startsWith("https://"))) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Magi-2 参考素材需要可访问的 HTTPS 链接。");
         }
@@ -1397,10 +1402,11 @@ public class AiVideoTaskService {
         snapshot.put("skipUnavailableImages", skipUnavailableImages);
         if (!audioPlan.changes().isEmpty()) snapshot.put(ReferenceAudioPlan.SNAPSHOT_FIELD, audioPlan.changes());
         JsonNode frozenReferences = objectMapper.valueToTree(references);
-        if (sandAi) for (JsonNode item : frozenReferences) {
+        if (gptProto && blankToNull(request.lastFrameUrl()) != null) snapshot.put("lastFrameUrl", request.lastFrameUrl());
+        if (sandAi || gptProto) for (JsonNode item : frozenReferences) {
             ((com.fasterxml.jackson.databind.node.ObjectNode) item).remove("providerAssetId");
         }
-        snapshot.put("references", sandAi ? frozenReferences : references);
+        snapshot.put("references", sandAi || gptProto ? frozenReferences : references);
         snapshot.put("omittedReferences", omittedReferences);
         String snapshotJson;
         try {
@@ -1503,6 +1509,10 @@ public class AiVideoTaskService {
         if (!SUPPORTED_ASPECT_RATIOS.contains(request.aspectRatio())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请选择视频比例。");
         }
+    }
+
+    private boolean supportsContinuation(AiModelRoute route) {
+        return isSeedance(route) || route.adapter() instanceof GptProtoVideoProviderAdapter;
     }
 
     private boolean isSeedance(AiModelRoute route) {
@@ -1873,6 +1883,7 @@ public class AiVideoTaskService {
         String idempotencyKey
     ) throws Exception {
         if (route.adapter() instanceof GptProtoVideoProviderAdapter gptProto) {
+            task.requestSnapshotJson = avatarUrls.refreshSnapshotUrls(videoSnapshot(task), task.tenantId, task.projectId).toString();
             return gptProto.submit(route.model(), task);
         }
         var snapshot = videoSnapshot(task);
@@ -2260,7 +2271,7 @@ public class AiVideoTaskService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "Video generation permission is required.");
         var storyboard = requireStoryboard(tenantId, projectId, frozen.path("request").path("storyboardId").asLong());
         var route = resolveVideoModel(tenantId, projectId, frozen.path("snapshot").path("modelId").asLong());
-        if (!isSeedance(route) || !route.provider().getCode().equals(frozen.path("providerCode").asText()))
+        if (!supportsContinuation(route) || !route.provider().getCode().equals(frozen.path("providerCode").asText()))
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Frozen video model route changed.");
         var snapshot = continuationSnapshots.bind(tenantId, projectId, storyboard.id, route.model(),
             frozen.path("snapshot"), configuration);
@@ -2307,7 +2318,7 @@ public class AiVideoTaskService {
         StoryboardEntity storyboard = requireStoryboard(tenantId, projectId, request.storyboardId());
         if (promptDocument != null && promptDocument.isObject()) storyboard.promptDocumentJson = promptDocument.toString();
         AiModelRoute route = resolveVideoModel(tenantId, projectId, request.modelId());
-        PreparedVideoRequest prepared = isSeedance(route) || route.adapter() instanceof SandAiVideoProviderAdapter
+        PreparedVideoRequest prepared = supportsContinuation(route) || route.adapter() instanceof SandAiVideoProviderAdapter
             ? prepareSeedanceRequest(project, storyboard, route, request)
             : prepareLegacyRequest(storyboard, route, request);
         AiVideoTaskEntity task = new AiVideoTaskEntity();

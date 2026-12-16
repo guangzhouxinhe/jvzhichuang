@@ -14,6 +14,7 @@ import com.antshorttv.ai.AiTextResponse;
 import com.antshorttv.common.ErrorCode;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -68,9 +69,9 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
     public void validate(String model, int seconds, String resolution, String ratio, boolean watermark) {
         boolean seedance25 = SEEDANCE_25.equals(model);
         boolean durationSupported = model != null && switch (model) {
-            case FAST -> seconds >= 4 && seconds <= 15;
+            case FAST, MINI -> seconds >= 4 && seconds <= 15;
             case SEEDANCE_25 -> seconds >= 4 && seconds <= 30;
-            case MINI, HAPPY -> seconds == 5;
+            case HAPPY -> seconds == 5;
             default -> false;
         };
         if (!durationSupported
@@ -88,11 +89,6 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
         String code = model.getModelCode();
         int seconds = task.durationSeconds == null ? 5 : task.durationSeconds;
         validate(code, seconds, task.resolution, task.aspectRatio, Boolean.TRUE.equals(task.watermark));
-        if ((task.firstFrameUrl != null && !task.firstFrameUrl.isBlank())
-            || (task.lastFrameUrl != null && !task.lastFrameUrl.isBlank())
-            || (task.requestSnapshotJson != null && !json.readTree(task.requestSnapshotJson).path("references").isEmpty())) {
-            throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "当前 GPTProto 模型仅支持纯文生视频。");
-        }
         String prompt = task.compiledPrompt == null || task.compiledPrompt.isBlank() ? task.prompt : task.compiledPrompt;
         var payload = json.createObjectNode().put("prompt", prompt).put("duration", seconds)
             .put("generate_audio", !Boolean.FALSE.equals(task.generateAudio));
@@ -107,10 +103,56 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
                 .put("seed", task.randomSeed == null ? -1 : task.randomSeed);
             if (MINI.equals(code)) payload.put("camera_fixed", false);
         }
-        JsonNode data = send(request(vendor + "/" + code + "/text-to-video")
+        String scene = addMedia(code, task, payload);
+        JsonNode data = send(request(vendor + "/" + code + "/" + scene)
             .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload))).build());
         String id = checkedId(data.path("id").asText(""));
         return pending(id);
+    }
+
+    private String addMedia(String code, AiVideoTaskEntity task, ObjectNode payload) throws IOException {
+        JsonNode snapshot = task.requestSnapshotJson == null ? json.createObjectNode() : json.readTree(task.requestSnapshotJson);
+        var images = json.createArrayNode();
+        var videos = json.createArrayNode();
+        var audios = json.createArrayNode();
+        for (JsonNode item : snapshot.path("references")) {
+            String url = mediaUrl(item.path("providerUrl").asText(""));
+            switch (item.path("reference").path("mediaType").asText()) {
+                case "IMAGE" -> images.add(url);
+                case "VIDEO" -> videos.add(url);
+                case "AUDIO" -> audios.add(url);
+                default -> throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "无法识别参考素材类型。");
+            }
+        }
+        boolean happy = HAPPY.equals(code);
+        boolean last = task.lastFrameUrl != null && !task.lastFrameUrl.isBlank();
+        if (images.isEmpty() && videos.isEmpty() && audios.isEmpty()) {
+            if (task.firstFrameUrl != null && !task.firstFrameUrl.isBlank()) images.add(mediaUrl(task.firstFrameUrl));
+            else if (!last) return "text-to-video";
+        }
+        if (images.size() == 1 && videos.isEmpty() && audios.isEmpty()) {
+            payload.put(happy && last ? "first_image" : "image", images.get(0).asText());
+            if (last) payload.put("last_image", mediaUrl(task.lastFrameUrl));
+            if (SEEDANCE_25.equals(code)) payload.remove("aspect_ratio");
+            return "image-to-video";
+        }
+        if (last || (happy && videos.size() > 1)) {
+            throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "当前参考素材组合不受所选模型支持。");
+        }
+        if (!images.isEmpty()) payload.set("images", images);
+        if (!videos.isEmpty()) {
+            if (happy) payload.set("video", videos.get(0));
+            else payload.set("videos", videos);
+        }
+        if (!audios.isEmpty()) payload.set("audios", audios);
+        return "reference-to-video";
+    }
+
+    private static String mediaUrl(String url) {
+        if (!url.startsWith("https://")) {
+            throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "GPTProto 参考素材缺少可访问的 HTTPS 链接。");
+        }
+        return url;
     }
 
     public AiProviderExecutionOutcome<AiVideoProviderAdapter.VideoResult> poll(String id) throws IOException, InterruptedException {
