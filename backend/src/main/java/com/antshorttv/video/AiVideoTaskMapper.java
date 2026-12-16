@@ -75,10 +75,11 @@ public interface AiVideoTaskMapper extends BaseMapper<AiVideoTaskEntity> {
         return selectList(query);
     }
 
-    default AiVideoTaskEntity selectActiveDuplicate(Long tenantId, Long projectId, String requestHash) {
+    default AiVideoTaskEntity selectActiveDuplicate(Long tenantId, Long projectId, Long createdBy, String requestHash) {
         return selectOne(new QueryWrapper<AiVideoTaskEntity>()
             .eq("tenant_id", tenantId)
             .eq("project_id", projectId)
+            .eq("created_by", createdBy)
             .eq("request_hash", requestHash)
             .in("status", List.of(
                 AiVideoTaskStatus.PENDING.name(),
@@ -94,6 +95,7 @@ public interface AiVideoTaskMapper extends BaseMapper<AiVideoTaskEntity> {
         return selectList(new QueryWrapper<AiVideoTaskEntity>()
             .eq("status", "PENDING").isNull("external_task_id").isNull("execution_token")
             .isNull("deleted_at")
+            .apply("not exists (select 1 from ai_execution_task e where e.id=ai_video_task.execution_id and e.phase='AUDIO_PREPARE')")
             .and(query -> query.isNull("next_poll_at").or().le("next_poll_at", now))
             .orderByAsc("next_poll_at", "id").last("limit " + Math.max(1, limit)));
     }

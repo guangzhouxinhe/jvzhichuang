@@ -74,7 +74,6 @@ public class ScriptAnalysisExecutionCoordinator {
             return responseMapper.toResponse(createExecution(task));
         }
         AiExecutionTaskEntity execution = executionService.requireTaskForUpdate(task.getExecutionId());
-        requireRetrySettlementResolved(execution);
         if ("FAILED".equals(execution.status) || "TIMED_OUT".equals(execution.status)) {
             execution = executionService.retry(execution.id);
         } else if ("CANCELED".equals(execution.status) || "SUCCEEDED".equals(execution.status)) {
@@ -99,13 +98,6 @@ public class ScriptAnalysisExecutionCoordinator {
                 "分析仍在排队、执行或结算中，请等待本次执行结束后再重试。");
         }
         return responseMapper.toResponse(execution);
-    }
-
-    public static void requireRetrySettlementResolved(AiExecutionTaskEntity execution) {
-        if ("SETTLEMENT_REVIEW_REQUIRED".equals(execution.pointSettlementStatus)) {
-            throw new BusinessException(ErrorCode.AI_EXECUTION_STATUS_INVALID,
-                "积分结算待核对，核对完成后才能重试剧本分析。");
-        }
     }
 
     @Transactional

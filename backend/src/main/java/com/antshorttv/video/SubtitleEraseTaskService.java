@@ -17,6 +17,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class SubtitleEraseTaskService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.project.ProjectMediaReferenceGuard mediaReferences;
     public static final String SCENE="video_subtitle_erase";
     private final SubtitleEraseTaskMapper tasks;
     private final AiVideoResultMapper results;
@@ -58,6 +60,7 @@ public class SubtitleEraseTaskService {
             return response(existing,context.userId());
         }
         // Serialize submissions for this exact source, across tabs and team members.
+        if (mediaReferences != null) mediaReferences.requireAvailable("/api/projects/" + project + "/ai-video-results/" + resultId);
         AiVideoResultEntity source=results.selectOne(new QueryWrapper<AiVideoResultEntity>()
             .eq("tenant_id",tenant).eq("project_id",project).eq("id",resultId).eq("status","ACTIVE").last("for update"));
         requireUsableSource(source,tenant,project);
@@ -107,6 +110,7 @@ public class SubtitleEraseTaskService {
         if(Objects.equals(task.retryKey,requestKey)) return response(task,context.userId());
         if(List.of("PENDING","RUNNING","SUCCEEDED").contains(execution.status)) return response(task,context.userId());
         if(!List.of("FAILED","TIMED_OUT").contains(execution.status)) throw invalid("当前任务不能重试。");
+        if (mediaReferences != null) mediaReferences.requireAvailable("/api/projects/" + project + "/ai-video-results/" + task.sourceResultId);
         requireUsableSource(results.selectActive(tenant,project,task.sourceResultId),tenant,project);
         if(Boolean.TRUE.equals(task.providerFailed)) {
             tasks.update(null,new UpdateWrapper<SubtitleEraseTaskEntity>().set("provider_task_id",null).set("provider_failed",false)

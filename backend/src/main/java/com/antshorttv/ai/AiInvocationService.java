@@ -67,17 +67,29 @@ public class AiInvocationService {
     }
 
     public AiInvocationResult<AiImageResponse> invokeImage(AiInvocationRequest request) {
+        return invokeImage(request, () -> {});
+    }
+
+    public AiInvocationResult<AiImageResponse> invokeImage(AiInvocationRequest request, Runnable beforeSend) {
         AiModelRoute route = aiModelRouter.route(request.modelId(), AiCapability.IMAGE.modelServiceType());
         long started = System.currentTimeMillis();
+        RuntimeException[] admissionFailure = {null};
         try {
-            AiImageResponse response = concurrencyLimiter.execute(route.provider(), () ->
-                route.adapter().image(
+            AiImageResponse response = concurrencyLimiter.execute(route.provider(), () -> {
+                try {
+                    beforeSend.run();
+                } catch (RuntimeException failure) {
+                    admissionFailure[0] = failure;
+                    throw failure;
+                }
+                return route.adapter().image(
                     route.provider(),
                     route.providerConfig(),
                     route.model(),
                     request.imageRequest(),
                     request.idempotencyKey()
-                ));
+                );
+            });
             String responseSummary = response.imageUrls() == null ? "generated=0" : "generated=%d".formatted(response.imageUrls().size());
             Long logId = aiCallLogWriter.record(AiInvocationLogRequest.success(
                 request.toAiContext().withModelId(route.model().getId()),
@@ -106,7 +118,8 @@ public class AiInvocationService {
                 null,
                 response.durationMs()
             ).withCorrelation(request);
-        } catch (Exception exception) {
+        } catch (RuntimeException exception) {
+            if (admissionFailure[0] == exception) throw exception;
             AiGatewayException normalized = errorMapper.normalize(exception, AiCapability.IMAGE);
             throw recordFailure(request, route, AiCapability.IMAGE, request.effectiveRequestSummary(), normalized, started);
         }

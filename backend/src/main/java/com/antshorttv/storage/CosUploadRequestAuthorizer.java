@@ -55,7 +55,12 @@ public class CosUploadRequestAuthorizer {
         String expectedObjectKey,
         CosUploadAuthorizationRequest request
     ) {
-        HttpMethodName method = validate(expectedObjectKey, request);
+        return authorize(expectedObjectKey, request, new StoredObject.Location(properties.getBucket(), properties.getRegion()));
+    }
+
+    CosUploadAuthorization authorize(String expectedObjectKey, CosUploadAuthorizationRequest request,
+        StoredObject.Location location) {
+        HttpMethodName method = validate(expectedObjectKey, request, location);
         COSCredentials credentials = credentialsProvider.getCredentials();
         if (!(credentials instanceof COSSessionCredentials sessionCredentials)) {
             throw new IllegalStateException("COS 上传签名必须使用 CVM 实例角色会话凭证。");
@@ -81,7 +86,8 @@ public class CosUploadRequestAuthorizer {
 
     private HttpMethodName validate(
         String expectedObjectKey,
-        CosUploadAuthorizationRequest request
+        CosUploadAuthorizationRequest request,
+        StoredObject.Location location
     ) {
         if (expectedObjectKey == null || expectedObjectKey.isBlank() || request == null
             || request.method() == null || request.pathname() == null) {
@@ -111,7 +117,7 @@ public class CosUploadRequestAuthorizer {
             }
         }
         String expectedHost = "%s.cos.%s.myqcloud.com".formatted(
-            properties.getBucket(), properties.getRegion()
+            location.bucket(), location.region()
         );
         if (!expectedHost.equalsIgnoreCase(headers.get("host"))) {
             throw new IllegalArgumentException("COS 上传签名请求主机不合法。");

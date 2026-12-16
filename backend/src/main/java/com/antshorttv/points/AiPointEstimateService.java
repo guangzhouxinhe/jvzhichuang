@@ -15,7 +15,6 @@ import com.antshorttv.review.ReviewWorkbenchService;
 import com.antshorttv.review.ReviewContentService;
 import com.antshorttv.review.ReviewUnitPlanner;
 import com.antshorttv.script.EpisodeFanoutCoordinator;
-import com.antshorttv.script.ScriptAnalysisExecutionCoordinator;
 import com.antshorttv.script.ScriptAnalysisTaskService;
 import com.antshorttv.security.TenantContextResolver;
 import com.antshorttv.video.AiVideoTaskService;
@@ -233,6 +232,8 @@ public class AiPointEstimateService {
         if (path.matches("ai-video-tasks/\\d+/regenerate")) return List.of(videos.pointEstimateExisting(tenant, project, pathId(path, 1)));
         if ("asset-image-batches".equals(path)) return imageBatches.pointEstimateRequest(tenant, project, data);
         if (path.matches("asset-image-batches/\\d+/retry-failed")) return imageBatches.pointEstimatesRetry(tenant, project, pathId(path, 1));
+        Long model = frozenModel == null ? resolveModel(tenant, project, "TEXT") : frozenModel;
+        String content = scriptContent(tenant, project);
         if (path.startsWith("script-analysis/current/retry/")) {
             var task = row("""
                 select id, script_id, script_version_id, execution_id from script_analysis_task
@@ -244,16 +245,13 @@ public class AiPointEstimateService {
             AiPointReservationEntity retryReservation = null;
             if (executionId != null) {
                 executionAccess.requireControl(tenant, executionId);
-                var execution = executions.requireTask(executionId);
-                ScriptAnalysisExecutionCoordinator.requireRetrySettlementResolved(execution);
-                if (Set.of("FAILED","TIMED_OUT").contains(execution.status))
+                String status = executions.requireTask(executionId).status;
+                if (Set.of("FAILED","TIMED_OUT").contains(status))
                     retryReservation = reservations.selectByExecutionId(executionId);
             }
             return analysisRetry(tenant, project, task,
                 path.substring("script-analysis/current/retry/".length()), retryReservation);
         }
-        Long model = frozenModel == null ? resolveModel(tenant, project, "TEXT") : frozenModel;
-        String content = scriptContent(tenant, project);
         if ("script-analysis/current/reanalyze".equals(path)) return analysis(tenant, project, content);
         if (path.matches("script-analysis/versions/\\d+/reanalyze")) {
             String version = text(row("select content from script_version where tenant_id=? and project_id=? and id=?", tenant, project, pathId(path, 2)), "content");

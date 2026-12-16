@@ -14,6 +14,8 @@ public class FreeCreationMediaEntity {
     public String kind;
     public String fileName;
     public String objectKey;
+    public Long sourceCreationId;
+    public String sourceDescriptorJson;
     public String thumbnailKey;
     public String mimeType;
     public String format;

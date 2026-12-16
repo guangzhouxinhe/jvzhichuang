@@ -19,6 +19,12 @@ public class ProductionTaskService {
     @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.freecreation.FreeCreationMediaService freeCreationMedia;
     @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.ai.AsyncImageStorageRecoveryService storageRecovery;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.ai.VideoQueryRecoveryService queryRecovery;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.execution.AiExecutionService executions;
+    @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.querycache.QueryResultCache queryCache = com.antshorttv.querycache.QueryResultCache.disabled();
     private static final Map<String,String> OPERATION_PERMISSIONS=Map.ofEntries(
         Map.entry("STORYBOARD_PROMPT_OPTIMIZE","PROMPT:AI_GENERATE"),
@@ -55,6 +61,7 @@ public class ProductionTaskService {
 
     Access access(long tenantId) {
         TenantContext c=tenants.requireActiveMember(tenantId);
+        if (c.isPlatformReader()) return new Access(c,true,permissions.permissionCodes(c));
         boolean team="OWNER".equals(c.memberType()) || jdbc.queryForObject("""
             select count(*) from member_role mr join `role` r on r.id=mr.role_id
             where mr.member_id=? and r.tenant_id=? and r.code='ADMIN' and r.role_type='SYSTEM'
@@ -130,7 +137,32 @@ public class ProductionTaskService {
     }
 
     public Map<String,Object> detail(long tenantId,String key) {
-        Access a=access(tenantId);return present(a,List.of(requireRow(a,key))).get(0);
+        Access a=access(tenantId);var row=requireRow(a,key);
+        var result=present(a,List.of(row)).get(0);
+        if (a.context.isPlatformReader()) return result;
+        if("FREE_CREATION".equals(row.get("type")) && !Boolean.TRUE.equals(result.get("restricted"))
+            && Objects.equals(number(row,"created_by"),a.context.userId()) && number(row,"execution_id")!=null && freeCreations!=null) {
+            @SuppressWarnings("unchecked") var actions=(List<String>)result.get("allowedActions");
+            if((actions.contains("RETRY")||actions.contains("REGENERATE"))
+                && freeCreations.videoSubmissionUnderReview(tenantId,number(row,"execution_id"))) {
+                actions.remove("RETRY");actions.remove("REGENERATE");
+            }
+        }
+        if(!Boolean.TRUE.equals(result.get("restricted")) && Objects.equals(number(row,"created_by"),a.context.userId())
+            && Set.of("IMAGE","FREE_CREATION").contains(String.valueOf(row.get("type")))
+            && number(row,"execution_id")!=null && storageRecovery!=null
+            && storageRecovery.canResume(executions.requireTask(number(row,"execution_id")))) {
+            @SuppressWarnings("unchecked") var actions=(List<String>)result.get("allowedActions");
+            actions.add("RESUME_STORAGE");
+        }
+        if(!Boolean.TRUE.equals(result.get("restricted")) && Objects.equals(number(row,"created_by"),a.context.userId())
+            && Set.of("VIDEO","FREE_CREATION").contains(String.valueOf(row.get("type")))
+            && number(row,"execution_id")!=null && queryRecovery!=null
+            && queryRecovery.canResume(executions.requireTask(number(row,"execution_id")))) {
+            @SuppressWarnings("unchecked") var actions=(List<String>)result.get("allowedActions");
+            actions.add("RESUME_VIDEO_QUERY");
+        }
+        return result;
     }
 
     /** Bounded, task-scoped read model. It never calls production services or writes state. */
@@ -648,6 +680,7 @@ public class ProductionTaskService {
             item.put("rootExecutionId",view?number(row,"root_execution_id"):null);
             item.put("sourceExecutionId",view?number(row,"source_execution_id"):null);
             String destination=view?destination(type,number(row,"id"),project,(String)row.get("subtype")):null;
+            if(a.context.isPlatformReader() && destination!=null && !destination.startsWith("/projects/")) destination=null;
             if(type.equals("IMAGE") && (!MenuAuthorization.allows(effective, "AI_IMAGE_TASK:VIEW") || !mediaDestinations.contains((String)item.get("taskKey")))) destination=null;
             if(type.equals("SUBTITLE_ERASE") && !MenuAuthorization.allows(effective, "AI_VIDEO_TASK:VIEW")) destination=null;
             if(type.equals("VIDEO") && (!MenuAuthorization.allows(effective, "AI_VIDEO_TASK:VIEW") || !mediaDestinations.contains((String)item.get("taskKey")))) destination=null;
@@ -661,7 +694,7 @@ public class ProductionTaskService {
             item.put("warningSummary",view && warning?"已生成内容含警告，请返回业务查看说明。":null);
             if(view && !ProductionTaskSources.KNOWN_STATES.contains(String.valueOf(row.get("domain_status")))) item.put("warningSummary","历史任务状态无法识别，已归入异常任务，请返回业务核实。");
             List<String> actions=new ArrayList<>();if(destination!=null) actions.add("OPEN");
-            if(view && creator.equals(a.context.userId())) {
+            if(view && !a.context.isPlatformReader() && creator.equals(a.context.userId())) {
                 if(type.equals("FREE_CREATION")) actions.addAll(com.antshorttv.freecreation.FreeCreationService.controlActions(
                     "QUEUED".equals(state)?"PENDING":String.valueOf(row.get("domain_status"))));
                 boolean active=List.of("QUEUED","RUNNING").contains(state);

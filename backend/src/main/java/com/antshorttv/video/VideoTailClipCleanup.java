@@ -34,8 +34,11 @@ class VideoTailClipCleanup {
         var ids = jdbc.query("""
             select id from video_tail_clip where staging_key is not null
                 and (lease_until is null or lease_until<=?)
-                and (status='READY' or (status='FAILED' and updated_at<=?)) order by id limit 20
-            """, (rs, index) -> rs.getLong(1), now, now.minusDays(7));
+                and (cleanup_retry_at is null or cleanup_retry_at<=?)
+                and ((status='READY' and material_id is not null and object_key is not null)
+                    or (status='FAILED' and updated_at<=?))
+                order by coalesce(cleanup_retry_at, created_at), id limit 20
+            """, (rs, index) -> rs.getLong(1), now, now, now.minusDays(7));
         for (long id : ids) {
             if (Thread.currentThread().isInterrupted()) return;
             try { clean(id, now); }
@@ -49,6 +52,8 @@ class VideoTailClipCleanup {
             if (rows.isEmpty()) return false;
             var row = rows.get(0);
             if (row.get("staging_key") == null) return false;
+            var retryAt = (java.sql.Timestamp) row.get("cleanup_retry_at");
+            if (retryAt != null && retryAt.toLocalDateTime().isAfter(now)) return false;
             var lease = (java.sql.Timestamp) row.get("lease_until");
             if (lease != null && lease.toLocalDateTime().isAfter(now)) return false;
             boolean ready = "READY".equals(row.get("status")) && row.get("material_id") != null && row.get("object_key") != null;
@@ -58,10 +63,17 @@ class VideoTailClipCleanup {
             String expected = new ObjectStorageKeyFactory().verifiedUploadOriginal(
                 ((Number) row.get("tenant_id")).longValue(), ((Number) row.get("project_id")).longValue(),
                 "clip-" + id + "-v1", ((java.sql.Timestamp) row.get("created_at")).toLocalDateTime().toLocalDate(), "mp4");
-            if (!expected.equals(row.get("staging_key"))) throw new IllegalStateException("Invalid staging cleanup scope");
-            // Hold the row lock through deletion so retry cannot recreate this same immutable staging key.
-            storage.delete(expected);
-            jdbc.update("update video_tail_clip set staging_key=null,staging_etag=null where id=?", id);
+            try {
+                if (!expected.equals(row.get("staging_key"))) throw new IllegalStateException("Invalid staging cleanup scope");
+                // Hold the row lock through deletion so retry cannot recreate this same immutable staging key.
+                storage.delete(expected);
+            } catch (RuntimeException failure) {
+                jdbc.update("update video_tail_clip set cleanup_retry_at=? where id=?",
+                    LocalDateTime.now(ZoneOffset.UTC).plusHours(2), id);
+                log.warn("Tail clip {} staging cleanup deferred ({})", id, failure.getClass().getSimpleName());
+                return false;
+            }
+            jdbc.update("update video_tail_clip set staging_key=null,staging_etag=null,cleanup_retry_at=null where id=?", id);
             return true;
         }));
     }

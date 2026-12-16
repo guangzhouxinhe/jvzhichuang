@@ -23,21 +23,29 @@ public class AsyncImageStorage {
 
     public StoredImage store(AiImageTaskEntity task,Long resultId,int index,
         AsyncImageSource source,String taskId,String url) {
+        return store(task,resultId,index,source,taskId,url,null);
+    }
+
+    StoredImage store(AiImageTaskEntity task,Long resultId,int index,
+        AsyncImageSource source,String taskId,String url,java.util.function.Consumer<Runnable> registration) {
         String sourceKey=source.key(url,taskId,index);
         String extension=sourceKey.substring(sourceKey.lastIndexOf('.')+1);
         // Task creation date keeps the original key stable across month boundaries and retries.
         String key=keys.projectOriginal(task.getTenantId(),task.getProjectId(),"images",resultId,
             "task-%d-%d".formatted(task.getId(),index+1),task.getCreatedAt().toLocalDate(),extension);
-        StoredObject copied=copies.copy(source,url,taskId,index,key);
-        try(var stream=storage.resource(key).getInputStream();var input=ImageIO.createImageInputStream(stream)) {
+        var identity=new MediaObjectIdentity(task.getTenantId(),task.getProjectId(),"AI_IMAGE_RESULT",resultId,"result-"+resultId);
+        StoredObject copied=copies.copy(new AsyncImageCopyEvidenceStore.CopyOwner(task.getExecutionId(),index,identity),source,url,taskId,key);
+        try(var stream=storage.verifiedResource(copied).getInputStream();var input=ImageIO.createImageInputStream(stream)) {
             var readers=ImageIO.getImageReaders(input);
             if(!readers.hasNext()) throw new IllegalStateException("复制后的图片无法解码。");
             var reader=readers.next();
             try {
                 reader.setInput(input);
                 int width=reader.getWidth(0),height=reader.getHeight(0);
-                var display=renditions.registerOriginalAndSubmit(new MediaObjectIdentity(task.getTenantId(),
-                    task.getProjectId(),"AI_IMAGE_RESULT",resultId,"result-"+resultId),copied,width,height,"ai-image-result:"+resultId);
+                String correlation="ai-image-result:"+resultId;
+                var display=registration==null
+                    ?renditions.registerOriginalAndSubmit(identity,copied,width,height,correlation)
+                    :renditions.registerOriginalAndSubmit(identity,copied,width,height,correlation,registration);
                 return new StoredImage(copied.key(),display.displayKey(),display.displayKey(),copied.contentType(),width,height,copied.size());
             } finally { reader.dispose(); }
         } catch(RuntimeException failure) { throw failure; }

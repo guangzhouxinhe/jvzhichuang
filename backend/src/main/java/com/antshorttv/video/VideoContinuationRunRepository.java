@@ -2,6 +2,8 @@ package com.antshorttv.video;
 
 import com.antshorttv.common.BusinessException;
 import com.antshorttv.common.ErrorCode;
+import com.antshorttv.project.ContinuationMediaReferences;
+import com.antshorttv.project.ProjectMediaReferenceGuard;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.HashSet;
@@ -14,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 class VideoContinuationRunRepository {
     private final JdbcTemplate jdbc;
     private final VideoContinuationSourceService sources;
+    @org.springframework.beans.factory.annotation.Autowired private ProjectMediaReferenceGuard mediaReferences;
 
     VideoContinuationRunRepository(JdbcTemplate jdbc, VideoContinuationSourceService sources) {
         this.jdbc = jdbc; this.sources = sources;
@@ -39,6 +42,15 @@ class VideoContinuationRunRepository {
                     && shot.sourceResultId() == null && !seen.contains(shot.predecessorStoryboardId())))
                 throw new IllegalArgumentException("Invalid frozen sequence");
             seen.add(shot.storyboardId());
+        }
+        if (mediaReferences != null) {
+            var paths = new java.util.LinkedHashSet<String>();
+            for (var shot : shots) {
+                var references = ContinuationMediaReferences.read(shot.snapshotJson());
+                paths.addAll(references.paths());
+                for (Long id : references.imageResultIds()) mediaReferences.requireImageResultAvailable(id);
+            }
+            mediaReferences.requireAvailable(paths.toArray(String[]::new));
         }
         var key = new org.springframework.jdbc.support.GeneratedKeyHolder();
         try {
@@ -131,6 +143,13 @@ class VideoContinuationRunRepository {
     }
 
     @Transactional
+    public boolean pauseClaim(long tenantId, long projectId, long runId, long shot, String token, LocalDateTime now) {
+        if (jdbc.queryForList("select id from video_continuation_run where id=? for update", runId).isEmpty()
+            || !owns(tenantId, projectId, runId, shot, token, now)) return false;
+        return pause(tenantId, projectId, runId, now);
+    }
+
+    @Transactional
     public boolean pause(long tenantId, long projectId, long runId, LocalDateTime now) {
         int updated = jdbc.update("""
             update video_continuation_run set status='PAUSED',updated_at=?
@@ -141,6 +160,11 @@ class VideoContinuationRunRepository {
             update video_continuation_step set status='WAITING',claim_token=null,lease_until=null
             where run_id=? and status='PREPARING'
             """, runId);
+        jdbc.update("""
+            update video_continuation_step set tail_claim_token=null,tail_next_check=current_timestamp
+            where run_id=? and tail_claim_token is not null
+            """, runId);
+        jdbc.update("delete from video_continuation_image_waiter where run_id=?", runId);
         return true;
     }
 
@@ -164,6 +188,7 @@ class VideoContinuationRunRepository {
             update video_continuation_step set status='CANCELED',claim_token=null,lease_until=null
             where run_id=? and ((status in ('WAITING','PREPARING') and task_id is null) or status='RESULT_CONFLICT')
             """, runId);
+        jdbc.update("delete from video_continuation_image_waiter where run_id=?", runId);
         // Unknown or in-flight work retains the episode slot until reconciliation proves it terminal.
         long unfinished = jdbc.queryForObject("""
             select count(*) from video_continuation_step where run_id=?
@@ -186,7 +211,7 @@ class VideoContinuationRunRepository {
         long resultId, LocalDateTime now) {
         var run = jdbc.queryForList("""
             select status from video_continuation_run where tenant_id=? and project_id=? and id=?
-                and active_slot=1 and status in ('PENDING','RUNNING','CANCELING') for update
+                and active_slot=1 and status in ('PENDING','RUNNING','CANCELING','PAUSED') for update
             """, tenantId, projectId, runId);
         if (run.isEmpty()) return false;
         var candidates = jdbc.queryForList("""

@@ -34,7 +34,7 @@ class VideoContinuationRunWorker {
         if (!enabled) return;
         var rows = jdbc.queryForList("""
             select tenant_id,project_id,created_by,status from video_continuation_run
-            where id=? and active_slot=1 and status in ('PENDING','RUNNING','CANCELING')
+            where id=? and active_slot=1 and status in ('PENDING','RUNNING','CANCELING','PAUSED')
             """, runId);
         if (rows.isEmpty()) return;
         var row = rows.get(0);
@@ -42,19 +42,18 @@ class VideoContinuationRunWorker {
         long project = ((Number) row.get("project_id")).longValue();
         long creator = ((Number) row.get("created_by")).longValue();
         boolean canceling = "CANCELING".equals(row.get("status"));
+        boolean paused = "PAUSED".equals(row.get("status"));
         var previous = SecurityContextHolder.getContext();
         var security = SecurityContextHolder.createEmptyContext();
         security.setAuthentication(new UsernamePasswordAuthenticationToken(new AuthenticatedUser(creator, "",
             "video-continuation:" + runId, LocalDateTime.now().plusMinutes(1)), null, List.of()));
         SecurityContextHolder.setContext(security);
+        String token = UUID.randomUUID().toString();
+        VideoContinuationRunRepository.Step claimed = null;
         try {
-            // Cancellation is irreversible; terminal bookkeeping must survive permission revocation.
-            if (!canceling) {
-                permissions.require(tenant, project, "STORYBOARD:EDIT");
-                permissions.require(tenant, project, "AI_VIDEO_TASK:CREATE");
-                permissions.require(tenant, project, "AI_SERVICE:USE");
-            }
-            for (var step : runs.steps(tenant, project, runId)) {
+            // Reconcile accepted work even when no further production is allowed.
+            var steps = runs.steps(tenant, project, runId);
+            for (var step : steps) {
                 if (List.of("SUBMITTED", "SUBMIT_UNKNOWN").contains(step.status())) {
                     var results = jdbc.query("""
                         select r.id from video_continuation_step s join ai_video_result r on r.task_id=s.task_id
@@ -64,15 +63,23 @@ class VideoContinuationRunWorker {
                     if (!results.isEmpty()) runs.reconcile(tenant, project, runId, step.storyboardId(), results.get(0), LocalDateTime.now());
                     runs.reconcileFailure(tenant, project, runId, step.storyboardId(), LocalDateTime.now());
                 }
-                if (!canceling && "WAITING".equals(step.status())) runs.bindPredecessor(tenant, project, runId, step.storyboardId());
             }
-            if (canceling) return;
-            String token = UUID.randomUUID().toString();
-            var claimed = runs.claim(tenant, project, runId, token, LocalDateTime.now());
+            if (canceling || paused) return;
+            permissions.require(tenant, project, "STORYBOARD:EDIT");
+            permissions.require(tenant, project, "AI_VIDEO_TASK:CREATE");
+            permissions.require(tenant, project, "AI_SERVICE:USE");
+            for (var step : steps) {
+                if ("WAITING".equals(step.status())) runs.bindPredecessor(tenant, project, runId, step.storyboardId());
+            }
+            claimed = runs.claim(tenant, project, runId, token, LocalDateTime.now());
             if (claimed != null) service.submit(tenant, project, runId, claimed.storyboardId(), token);
         } catch (Exception exception) {
-            runs.pause(tenant, project, runId, LocalDateTime.now());
-            log.warn("Continuation run {} paused ({})", runId, exception.getClass().getSimpleName());
+            var now = LocalDateTime.now();
+            boolean changed = claimed == null ? runs.pause(tenant, project, runId, now)
+                : runs.pauseClaim(tenant, project, runId, claimed.storyboardId(), token, now);
+            String reason = exception instanceof com.antshorttv.common.BusinessException business
+                ? business.getErrorCode().name() : exception.getClass().getSimpleName();
+            if (changed) log.warn("Continuation run {} paused ({})", runId, reason);
         } finally {
             SecurityContextHolder.setContext(previous);
         }

@@ -3,12 +3,15 @@ package com.antshorttv.storage;
 import com.qcloud.cos.model.ciModel.job.MediaJobObject;
 import java.time.LocalDateTime;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class MediaProcessingJobCoordinator {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.project.ProjectMediaReferenceGuard projectMediaReferences;
     private static final Set<String> TERMINAL = Set.of("SUCCEEDED", "FAILED", "CANCELED");
     private static final Set<String> IMAGE_FORMATS = Set.of("jpg", "jpeg", "png", "gif");
     private static final long STALE_SUBMISSION_MINUTES = 5;
@@ -42,6 +45,7 @@ public class MediaProcessingJobCoordinator {
     ) {
         if (!Set.of("DISPLAY_IMAGE_SLIM", "LIST_THUMBNAIL").contains(renditionType))
             throw new IllegalArgumentException("不支持的图片派生类型。");
+        if (projectMediaReferences != null) projectMediaReferences.requireAvailable(command.inputKey());
         RegisteredMediaObject rendition = mediaObjectRegistry.registerPendingRendition(
             command.identity(), renditionType, plan.objectKey(), plan.mimeType(),
             command.storageClass()
@@ -124,6 +128,7 @@ public class MediaProcessingJobCoordinator {
         if (TERMINAL.contains(entity.status)) return false;
         TencentCiJobDetail detail = single(callback);
         correlate(entity, detail);
+        requireRegisteredOutput(entity);
         TencentCiProcessResult result = detail.operation().picProcessResult() == null
             ? null : detail.operation().picProcessResult().processResult();
         return "Success".equalsIgnoreCase(detail.state()) && "Success".equalsIgnoreCase(detail.code())
@@ -137,6 +142,7 @@ public class MediaProcessingJobCoordinator {
         if (TERMINAL.contains(entity.status)) return;
         TencentCiJobDetail detail = single(callback);
         correlate(entity, detail);
+        requireRegisteredOutput(entity);
         if (blank(entity.providerJobId)) entity.providerJobId = detail.jobId();
 
         LocalDateTime now = LocalDateTime.now();
@@ -159,6 +165,17 @@ public class MediaProcessingJobCoordinator {
         }
         entity.updatedAt = now;
         jobs.update(entity);
+    }
+
+    private void requireRegisteredOutput(MediaProcessingJobEntity job) {
+        MediaObjectEntity output = mediaObjects.find(job.mediaObjectId);
+        if (output == null || !Objects.equals(output.tenantId, job.tenantId)
+            || !Objects.equals(output.projectId, job.projectId)
+            || !Objects.equals(output.objectKey, job.outputKey)
+            || !Objects.equals(output.renditionType, job.operation)) {
+            throw new IllegalStateException("万象输出与登记媒体对象不匹配。");
+        }
+        mediaObjectRegistry.requireMatchingProfile(output);
     }
 
     private void correlate(MediaProcessingJobEntity entity, TencentCiJobDetail detail) {

@@ -14,7 +14,7 @@ public final class EpisodeFanoutCommitEvidence {
         Integer attemptNo = context.runState().get("fanoutUnitAttemptNo", Integer.class);
         if (snapshotId == null && attemptNo == null) return;
         int updated = jdbc.update("""
-            update script_analysis_fanout_unit
+            update /*+ JOIN_INDEX(script_analysis_fanout_unit uk_script_analysis_fanout_unit) */ script_analysis_fanout_unit
                set child_run_id = ?, updated_at = now()
              where snapshot_id = ? and episode_id = ? and attempt_no = ? and status = 'RUNNING'
                and content_fingerprint = ?

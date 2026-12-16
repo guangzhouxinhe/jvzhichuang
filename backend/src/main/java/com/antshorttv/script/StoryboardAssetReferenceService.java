@@ -2,6 +2,7 @@ package com.antshorttv.script;
 
 import com.antshorttv.common.BusinessException;
 import com.antshorttv.common.ErrorCode;
+import com.antshorttv.project.ProjectProductionAdmission;
 import com.antshorttv.rbac.ProjectPermissionGuard;
 import com.antshorttv.security.TenantContext;
 import java.time.LocalDateTime;
@@ -40,7 +41,16 @@ public class StoryboardAssetReferenceService {
         Long storyboardId,
         ReplaceStoryboardAssetReferencesRequest request
     ) {
+        return replace(tenantId, projectId, storyboardId, request, null).references();
+    }
+
+    public record SavedReferences(List<StoryboardAssetReferenceResponse> references, String editVersion) {}
+
+    @Transactional
+    public SavedReferences replace(Long tenantId, Long projectId, Long storyboardId,
+        ReplaceStoryboardAssetReferencesRequest request, String expectedVersion) {
         TenantContext context = permissionGuard.require(tenantId, projectId, "STORYBOARD:EDIT");
+        ProjectProductionAdmission.lockWritable(jdbc, tenantId, projectId);
         if(propProduction!=null) propProduction.lockProject(tenantId,projectId);
         StoryboardScope storyboard = requireStoryboard(tenantId, projectId, storyboardId);
         List<StoryboardAssetReferenceCommand> commands = request == null || request.references() == null
@@ -75,11 +85,25 @@ public class StoryboardAssetReferenceService {
             entity.createdBy = context.userId();
             entities.add(entity);
         }
+        if (expectedVersion != null) {
+            StoryboardEditVersion.check(expectedVersion, lockEditVersion(tenantId, projectId, storyboardId));
+        }
         repository.replace(tenantId, projectId, storyboardId, entities, now);
         synchronizeLegacyFields(tenantId, projectId, storyboardId, resolved);
-        return repository.listActive(tenantId, projectId, storyboardId).stream()
+        var saved = repository.listActive(tenantId, projectId, storyboardId).stream()
             .map(entity -> responseForPersisted(tenantId, projectId, entity))
             .toList();
+        return new SavedReferences(saved, lockEditVersion(tenantId, projectId, storyboardId));
+    }
+
+    private String lockEditVersion(Long tenantId, Long projectId, Long storyboardId) {
+        var versions = jdbc.query("""
+            select episode_no,shot_no,visual_description,characters,scene,props,dialogue,duration_seconds,
+                   image_prompt,video_prompt,prompt_document_json from storyboard
+             where tenant_id=? and project_id=? and id=? and deleted_at is null for update
+            """, (row, index) -> StoryboardEditVersion.read(row), tenantId, projectId, storyboardId);
+        if (versions.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "分镜不存在。");
+        return versions.get(0);
     }
 
     public List<StoryboardAssetReferenceResponse> list(

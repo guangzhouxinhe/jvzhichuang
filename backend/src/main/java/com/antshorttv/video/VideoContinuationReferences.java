@@ -52,7 +52,8 @@ class VideoContinuationReferences {
             "Previous shot tail", existing.size(), "CONTINUATION", false);
         var references = new ArrayList<>(existing);
         for(var r:resolver.resolve(tenantId, projectId, List.of(reference))) {
-            references.add(tailAssets==null?r:new VideoTaskReferenceResolver.ResolvedReference(r.reference(),r.displayName(),r.objectStoragePath(),r.providerUrl(),r.format(),r.fileSize(),r.width(),r.height(),r.durationSeconds(),r.fps(),r.browserDisplayUrl(),tailAssets.require(tenantId,projectId,clip)));
+            var tail=tailAssets==null?null:tailAssets.require(tenantId,projectId,clip);
+            references.add(tail==null?r:new VideoTaskReferenceResolver.ResolvedReference(r.reference(),r.displayName(),r.objectStoragePath(),r.providerUrl(),r.format(),r.fileSize(),r.width(),r.height(),r.durationSeconds(),r.fps(),r.browserDisplayUrl(),tail.providerId(),tail.id(),tail.generation(),tail.providerProject(),tail.scope()));
         }
         return new Augmentation(List.copyOf(references), clip);
     }

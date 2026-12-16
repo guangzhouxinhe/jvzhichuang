@@ -15,6 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class VideoFrameCaptureService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.project.ProjectMediaReferenceGuard mediaReferences;
     private static final int MAX_BYTES = 20 * 1024 * 1024;
     private final JdbcTemplate jdbc;
     private final MediaUploadSessionService uploads;
@@ -68,6 +70,7 @@ public class VideoFrameCaptureService {
     public FrameResponse save(Long tenantId, Long projectId, Long resultId, Long userId,
         String sessionToken, double timeSeconds) {
         Source source=source(tenantId,projectId,resultId);
+        if (mediaReferences != null) mediaReferences.requireAvailable(source.storagePath());
         if(!Double.isFinite(timeSeconds) || timeSeconds<0 || source.durationSeconds()==null
             || !Double.isFinite(source.durationSeconds()) || source.durationSeconds()<=0
             || timeSeconds>source.durationSeconds())

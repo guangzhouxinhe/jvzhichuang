@@ -28,7 +28,6 @@ import java.util.Map;
 import org.springframework.stereotype.Component;
 
 @Component
-@org.springframework.context.annotation.Primary
 public class SeedanceArkVideoProviderAdapter extends AiProviderAdapter {
     private static final String TASKS_PATH = "/contents/generations/tasks";
 
@@ -101,8 +100,14 @@ public class SeedanceArkVideoProviderAdapter extends AiProviderAdapter {
             throw new IllegalArgumentException("火山方舟任务 ID 不能为空。");
         }
         JsonNode body = get(providerConfig, TASKS_PATH + "/" + externalTaskId, idempotencyKey);
+        String returnedTaskId = firstText(body, "id", "task_id", "taskId");
+        if (returnedTaskId != null && !returnedTaskId.equals(externalTaskId)) {
+            throw new IllegalStateException("Video query response changed the original task ID.");
+        }
         String status = normalizeStatus(firstText(body, "status", "task_status"));
-        if (SandAiVideoProviderAdapter.CODE.equals(providerCode()) && "CANCELED".equals(status)) status = "FAILED";
+        if ("SAND_AI".equals(providerCode()) && "CANCELED".equals(status)) {
+            status = "FAILED";
+        }
         String requestId = firstText(body, "request_id", "requestId");
         if ("RUNNING".equals(status)) {
             return AiProviderExecutionOutcome.accepted(
@@ -127,6 +132,37 @@ public class SeedanceArkVideoProviderAdapter extends AiProviderAdapter {
         return AiProviderExecutionOutcome.completed(
             videoResult(status, videoUrl, error, body), requestId
         );
+    }
+
+    public String queryTerminalFailure(AiProviderConfigEntity providerConfig, AiModelEntity model,
+        String externalTaskId, String idempotencyKey) throws Exception {
+        requireEndpointId(model);
+        if (externalTaskId == null || !externalTaskId.matches("[A-Za-z0-9_-]+")) {
+            throw new IllegalArgumentException("Invalid Ark video task ID.");
+        }
+        HttpRequest request = baseRequest(providerConfig, TASKS_PATH + "/" + externalTaskId, idempotencyKey)
+            .timeout(Duration.ofSeconds(15)).GET().build();
+        JsonNode body = response(httpClient.send(request, HttpResponse.BodyHandlers.ofString()));
+        if (body == null || !body.isObject()) return null;
+        if (!externalTaskId.equals(firstText(body, "id", "task_id", "taskId"))) return null;
+        for (String field : new String[]{"id", "task_id", "taskId"}) {
+            if (body.has(field) && !externalTaskId.equals(body.path(field).asText())) return null;
+        }
+        String status = terminalFailure(firstText(body, "status", "task_status"));
+        if (status == null) return null;
+        for (String field : new String[]{"status", "task_status"}) {
+            if (body.has(field) && !status.equals(terminalFailure(body.path(field).asText()))) return null;
+        }
+        return status;
+    }
+
+    private static String terminalFailure(String status) {
+        if (status == null) return null;
+        return switch (status.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "failed" -> "FAILED";
+            case "canceled", "cancelled" -> "CANCELED";
+            default -> null;
+        };
     }
 
     public void cancel(
@@ -251,10 +287,12 @@ public class SeedanceArkVideoProviderAdapter extends AiProviderAdapter {
                     Map<String, Object> media = new LinkedHashMap<>();
                     media.put("type", field);
                     String providerAssetId = item.path("providerAssetId").asText("");
-                    if (SandAiVideoProviderAdapter.CODE.equals(providerCode())) providerAssetId = "";
+                    if ("SAND_AI".equals(providerCode())) {
+                        providerAssetId = "";
+                    }
                     String providerReference = providerAssetId.isBlank()
                         ? item.path("providerUrl").asText() : providerAssetId.startsWith("asset://") ? providerAssetId : "asset://" + providerAssetId;
-                    if (SandAiVideoProviderAdapter.CODE.equals(providerCode()) && !providerReference.startsWith("https://")) {
+                    if ("SAND_AI".equals(providerCode()) && !providerReference.startsWith("https://")) {
                         throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "Magi-2 参考素材需要可访问的 HTTPS 链接。");
                     }
                     media.put(field, Map.of("url", providerReference));
@@ -298,10 +336,12 @@ public class SeedanceArkVideoProviderAdapter extends AiProviderAdapter {
     }
 
     private HttpRequest.Builder baseRequest(AiProviderConfigEntity config, String path, String idempotencyKey) {
-        var request = HttpRequest.newBuilder(uri(config.getBaseUrl(), path))
+        HttpRequest.Builder request = HttpRequest.newBuilder(uri(config.getBaseUrl(), path))
             .header("Authorization", "Bearer " + secretCodec.requireDecrypted(config.getApiKeyCipher()))
             .header("Content-Type", "application/json");
-        if (SandAiVideoProviderAdapter.CODE.equals(providerCode())) return request.timeout(Duration.ofSeconds(30));
+        if ("SAND_AI".equals(providerCode())) {
+            return request.timeout(Duration.ofSeconds(30));
+        }
         return request.header("Idempotency-Key", idempotencyKey);
     }
 

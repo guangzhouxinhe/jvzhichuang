@@ -31,6 +31,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -49,6 +50,10 @@ public class ProjectService {
     private com.antshorttv.style.AssetArtStyleService artStyles;
     @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.workflowagent.skill.AssetExtractionSkillService assetSkills;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ProjectCosCleanup cosCleanup;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ProjectMediaReferenceGuard mediaReferences;
     private final ProjectMapper projectMapper;
     private final ProjectMemberMapper projectMemberMapper;
     private final ProjectRoleMapper projectRoleMapper;
@@ -144,6 +149,7 @@ public class ProjectService {
         project.name = validateName(request.name());
         project.code = code;
         project.description = request.description();
+        if (mediaReferences != null) mediaReferences.requireAvailable(request.coverUrl());
         coverImages.assign(project, request.coverUrl());
         project.coverSource = request.coverSource();
         project.ownerId = request.ownerId();
@@ -234,7 +240,9 @@ public class ProjectService {
             coverImages.assign(project, null);
             project.coverSource = null;
         } else if (request.coverUrl() != null) {
-            coverImages.assign(project, ProjectCoverImageService.source(project, request.coverUrl()));
+            String source = ProjectCoverImageService.source(project, request.coverUrl());
+            if (mediaReferences != null) mediaReferences.requireAvailable(source);
+            coverImages.assign(project, source);
             if (project.coverUrl == null) project.coverSource = null;
             else if (request.coverSource() != null) project.coverSource = request.coverSource();
         }
@@ -263,42 +271,52 @@ public class ProjectService {
         return toProjectResponse(project, tenantId);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void delete(Long tenantId, Long id, HttpServletRequest servletRequest) {
         TenantContext context = tenantContextResolver.requireActiveMember(tenantId);
-        ProjectEntity project = requireProject(tenantId, id);
+        ProjectEntity project = lockProjectLifecycle(tenantId, id);
         if (!ProjectStatus.ARCHIVED.name().equals(project.status)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请先归档项目，再执行删除。");
-        }
-        if (projectMapper.countActiveLibraryEpisodes(tenantId, id) > 0) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
-                "项目成片已导入剧库，请先移除关联单集后再删除。");
         }
         if (projectMapper.countActiveExecutions(tenantId, id) > 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR,
                 "项目仍有 AI 任务正在排队或执行，请等待完成或先取消任务后再删除。");
         }
         project.deletedAt = LocalDateTime.now();
-        project.updatedAt = project.deletedAt;
-        projectMapper.updateById(project);
+        advanceLifecycle(project, "SOFT_DELETE");
+        cosCleanup.enqueue(project);
         recordProjectLog(tenantId, id, context.userId(), "PROJECT_DELETE", "PROJECT", id, null, project.name, servletRequest);
     }
 
     @Transactional
     public ProjectResponse updateStatus(Long tenantId, Long id, UpdateProjectStatusRequest request, HttpServletRequest servletRequest) {
         TenantContext context = tenantContextResolver.requireActiveMember(tenantId);
-        ProjectEntity project = requireProject(tenantId, id);
+        ProjectEntity project = lockProjectLifecycle(tenantId, id);
         ProjectStatus nextStatus = validateProjectStatus(request.status());
         if (ProjectStatus.ARCHIVED.name().equals(project.status)
             && nextStatus != ProjectStatus.ARCHIVED
             && !rbacPermissionService.hasPermission(context, "PROJECT:EDIT")) {
             throw new BusinessException(ErrorCode.PROJECT_ARCHIVED, "归档项目只能由租户级项目管理员恢复。");
         }
+        if (nextStatus.name().equals(project.status)) return toProjectResponse(project, tenantId);
         project.status = nextStatus.name();
-        project.updatedAt = LocalDateTime.now();
-        projectMapper.updateById(project);
+        advanceLifecycle(project, nextStatus == ProjectStatus.ARCHIVED ? "ARCHIVE" : null);
         recordProjectLog(tenantId, id, context.userId(), "PROJECT_STATUS_UPDATE", "PROJECT", id, null, project.status, servletRequest);
         return toProjectResponse(project, tenantId);
+    }
+
+    private ProjectEntity lockProjectLifecycle(Long tenantId, Long id) {
+        ProjectEntity project = projectMapper.lockLifecycle(tenantId, id);
+        if (project == null) throw new BusinessException(ErrorCode.PROJECT_NOT_FOUND, "项目不存在。");
+        return project;
+    }
+
+    private void advanceLifecycle(ProjectEntity project, String cleanupReason) {
+        project.updatedAt = LocalDateTime.now();
+        project.lifecycleVersion++;
+        if (projectMapper.updateLifecycle(project) != 1) throw new IllegalStateException("Project lifecycle update lost.");
+        projectMapper.supersedeCleanupIntents(project);
+        if (cleanupReason != null) projectMapper.insertCleanupIntent(project, cleanupReason);
     }
 
     @Transactional

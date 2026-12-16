@@ -29,9 +29,11 @@ public class OperationsController {
     private final OperationsSettingsService settings;
     private final OperationsAlertService alerts;
     private final OperationLogService audit;
+    private final VideoSubmissionReviewService videoReviews;
     public OperationsController(CurrentPrincipal principal,PlatformPermissionGuard permissions,OperationsQueryService queries,
-        OperationsSettingsService settings,OperationsAlertService alerts,OperationLogService audit) {
+        OperationsSettingsService settings,OperationsAlertService alerts,OperationLogService audit,VideoSubmissionReviewService videoReviews) {
         this.principal=principal;this.permissions=permissions;this.queries=queries;this.settings=settings;this.alerts=alerts;this.audit=audit;
+        this.videoReviews=videoReviews;
     }
     private AuthenticatedUser require(String extra) {
         var user=principal.require();
@@ -52,7 +54,20 @@ public class OperationsController {
         return ApiResponse.success(page);
     }
     @GetMapping("/events/{id}") public ApiResponse<?> event(@PathVariable long id){require("LOG_VIEW");return ApiResponse.success(queries.event(id));}
-    @GetMapping("/executions/{executionId}") public ApiResponse<?> execution(@PathVariable long executionId,@RequestParam Map<String,String> parameters){require("LOG_VIEW");return ApiResponse.success(queries.execution(executionId,query(parameters)));}
+    @GetMapping("/executions/{executionId}")
+    public ApiResponse<?> execution(@PathVariable long executionId,@RequestParam Map<String,String> parameters){
+        require("LOG_VIEW");
+        var timeline=queries.execution(executionId,query(parameters));
+        try {permissions.require(VideoSubmissionReviewController.REVIEW_PERMISSION);}
+        catch(BusinessException denied){if(denied.getErrorCode()==ErrorCode.FORBIDDEN)return ApiResponse.success(timeline);throw denied;}
+        var candidate=videoReviews.candidate(executionId);
+        if(candidate!=null && timeline.get("versions") instanceof java.util.List<?> versions
+            && versions.stream().anyMatch(row->row instanceof Map<?,?> version
+                && version.get("executionVersion") instanceof Number n && n.intValue()==candidate.executionVersion())) {
+            timeline.put("videoSubmissionReview",candidate);
+        }
+        return ApiResponse.success(timeline);
+    }
     @GetMapping("/alerts/{id}/actions") public ApiResponse<?> actions(@PathVariable long id,@RequestParam Map<String,String> parameters){require(null);return ApiResponse.success(queries.list("actions",query(parameters),id));}
     @GetMapping("/rules") public ApiResponse<?> rules(){require(null);var rules=alerts.rules();return ApiResponse.success(OperationsQueryService.map("items",rules,"total",rules.size(),"nextCursor",null));}
     @PostMapping("/rules") public ApiResponse<?> createRule(@RequestBody Map<String,Object> body,HttpServletRequest request){

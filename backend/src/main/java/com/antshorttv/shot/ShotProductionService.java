@@ -44,6 +44,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ShotProductionService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.project.ProjectMediaReferenceGuard projectMediaReferences;
     private static final BigDecimal DEFAULT_NUMBER = BigDecimal.ONE;
 
     public MediaPage<AiVoiceTaskResponse> voiceTasks(
@@ -687,6 +689,7 @@ public class ShotProductionService {
         }
         LocalDateTime now = LocalDateTime.now();
         List<StoryboardEntity> storyboards = storyboardsByEpisode(tenantId, projectId, episodeNo);
+        for (var storyboard : storyboards) requireAvailableComposeMedia(storyboard);
 
         EpisodeComposeTaskEntity task = new EpisodeComposeTaskEntity();
         task.tenantId = tenantId;
@@ -836,6 +839,7 @@ public class ShotProductionService {
     public ShotComposeTaskResponse createComposeTask(Long tenantId, Long projectId, CreateShotComposeTaskRequest request, HttpServletRequest servletRequest) {
         TenantContext context = requireContext(tenantId, projectId);
         StoryboardEntity storyboard = requireStoryboard(tenantId, projectId, request.storyboardId());
+        requireAvailableComposeMedia(storyboard);
         if (blankToNull(storyboard.currentVideoUrl) == null) {
             throw new BusinessException(ErrorCode.SHOT_COMPOSE_STORYBOARD_VIDEO_REQUIRED, "请先生成或上传分镜视频。");
         }
@@ -942,6 +946,12 @@ public class ShotProductionService {
         result.updatedAt = now;
         aiVoiceResultMapper.insert(result);
         return result;
+    }
+
+    private void requireAvailableComposeMedia(StoryboardEntity storyboard) {
+        if (projectMediaReferences != null) {
+            projectMediaReferences.requireAvailable(storyboard.firstFrameUrl, storyboard.currentVideoUrl, storyboard.currentShotVideoUrl);
+        }
     }
 
     private ShotComposeResultEntity createComposeResult(ShotComposeTaskEntity task, StoryboardEntity storyboard, LocalDateTime now) {

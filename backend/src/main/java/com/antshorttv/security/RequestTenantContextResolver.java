@@ -36,25 +36,25 @@ public class RequestTenantContextResolver {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "缺少团队上下文。");
         }
         Long tenantId = parse(header);
-        TenantSelectionResult result = resolve(tenantId);
+        TenantSelectionResult result = resolve(tenantId, false);
         if (result.context() == null) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问该创作团队。");
         }
         return result.context();
     }
 
-    public TenantSelectionResult resolveHeader(String header) {
+    public TenantSelectionResult resolveHeader(String header, boolean platformReader) {
         if (header == null || header.isBlank()) {
             return TenantSelectionResult.unavailable("MISSING_SELECTION");
         }
         try {
-            return resolve(Long.valueOf(header));
+            return resolve(Long.valueOf(header), platformReader);
         } catch (NumberFormatException exception) {
             return TenantSelectionResult.unavailable("INVALID_TENANT_ID");
         }
     }
 
-    public TenantSelectionResult resolve(Long tenantId) {
+    public TenantSelectionResult resolve(Long tenantId, boolean platformReader) {
         Long userId = currentPrincipal.require().userId();
         TenantEntity tenant = tenantMapper.selectById(tenantId);
         if (tenant == null || tenant.getDeletedAt() != null) {
@@ -64,6 +64,9 @@ public class RequestTenantContextResolver {
             return TenantSelectionResult.unavailable("TENANT_DISABLED");
         }
         TenantMemberEntity member = tenantMemberMapper.selectByTenantIdAndUserId(tenantId, userId);
+        if (platformReader && (member == null || !MemberStatus.ACTIVE.name().equals(member.getStatus()))) {
+            return TenantSelectionResult.available(TenantContext.platformReader(userId, tenantId));
+        }
         if (member == null) {
             return TenantSelectionResult.unavailable("TENANT_UNAVAILABLE");
         }

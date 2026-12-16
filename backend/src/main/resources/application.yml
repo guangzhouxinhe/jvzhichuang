@@ -85,6 +85,7 @@ object-storage:
   cos-video-renewal-threshold-seconds: ${OBJECT_STORAGE_COS_VIDEO_RENEWAL_THRESHOLD_SECONDS:60}
   bucket: ${OBJECT_STORAGE_BUCKET:antv-1418200553}
   region: ${OBJECT_STORAGE_REGION:ap-guangzhou}
+  confirmed-profile: ${OBJECT_STORAGE_CONFIRMED_PROFILE:}
   storage-class: ${OBJECT_STORAGE_CLASS:INTELLIGENT_TIERING}
   cdn-domain: ${OBJECT_STORAGE_CDN_DOMAIN:https://antvcdn.aixmax.cn}
   cdn-type-d-key: ${OBJECT_STORAGE_CDN_TYPE_D_KEY:}

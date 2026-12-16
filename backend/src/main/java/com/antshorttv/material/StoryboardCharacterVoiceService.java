@@ -36,6 +36,7 @@ public class StoryboardCharacterVoiceService {
         var user = permissions.require(tenant, project, "STORYBOARD:EDIT");
         requireBinding(tenant, project, storyboard, character, variant, "STORYBOARD:EDIT");
         var reference = audio.reference(tenant, sourceProject, type, resourceId);
+        com.antshorttv.video.ReferenceAudioPlan.requireSource(reference.durationSeconds(), reference.name());
         jdbc.update("""
             insert into storyboard_character_voice
               (tenant_id,project_id,storyboard_id,character_id,variant_id,source_project_id,resource_type,resource_id,updated_by,created_at,updated_at)

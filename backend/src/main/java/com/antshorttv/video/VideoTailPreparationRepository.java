@@ -1,8 +1,10 @@
 package com.antshorttv.video;
 
+import com.antshorttv.project.ProjectProductionAdmission;
 import java.time.LocalDateTime;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 class VideoTailPreparationRepository {
@@ -14,8 +16,9 @@ class VideoTailPreparationRepository {
 
     java.util.List<Long> available(LocalDateTime now) {
         return jdbc.query("""
-            select id from video_tail_preparation where status in ('PENDING','PROBING')
-                and (lease_until is null or lease_until<=?) order by created_at,id limit 4
+            select w.id from video_tail_preparation w join project p on p.id=w.project_id and p.tenant_id=w.tenant_id
+            where w.status in ('PENDING','PROBING') and p.status<>'ARCHIVED' and p.deleted_at is null
+                and (w.lease_until is null or w.lease_until<=?) order by w.created_at,w.id limit 4
             """, (rs, index) -> rs.getLong("id"), now);
     }
 
@@ -27,15 +30,23 @@ class VideoTailPreparationRepository {
             """, now, id, token, now) == 1;
     }
 
-    boolean retry(long tenantId, long projectId, long storyboardId, long id, LocalDateTime now) {
+    @Transactional
+    public boolean retry(long tenantId, long projectId, long storyboardId, long id, LocalDateTime now) {
+        ProjectProductionAdmission.lockWritable(jdbc, tenantId, projectId);
         return jdbc.update("""
             update video_tail_preparation set status='PENDING',error_message=null,updated_at=?
             where tenant_id=? and project_id=? and storyboard_id=? and id=? and status='FAILED'
             """, now, tenantId, projectId, storyboardId, id) == 1;
     }
 
-    boolean claim(long id, String token, LocalDateTime now) {
+    @Transactional
+    public boolean claim(long id, String token, LocalDateTime now) {
         if (token == null || token.isBlank()) throw new IllegalArgumentException("Invalid preparation claim");
+        var scopes = jdbc.query("select tenant_id,project_id from video_tail_preparation where id=?",
+            (rs, index) -> new long[]{rs.getLong(1), rs.getLong(2)}, id);
+        if (scopes.isEmpty()) return false;
+        var scope = scopes.get(0);
+        if (!ProjectProductionAdmission.lockAndCheckWritable(jdbc, scope[0], scope[1])) return false;
         return jdbc.update("""
             update video_tail_preparation set status='PROBING',claim_token=?,lease_until=?,updated_at=?
             where id=? and status in ('PENDING','PROBING') and (lease_until is null or lease_until<=?)
@@ -67,10 +78,12 @@ class VideoTailPreparationRepository {
     record Work(long id, long tenantId, long projectId, long storyboardId, long sourceResultId,
         boolean keepAudio, long createdBy) {}
 
-    long enqueue(long tenantId, long projectId, long storyboardId, long sourceResultId,
+    @Transactional
+    public long enqueue(long tenantId, long projectId, long storyboardId, long sourceResultId,
         boolean keepAudio, long createdBy, LocalDateTime now) {
         if (tenantId <= 0 || projectId <= 0 || storyboardId <= 0 || sourceResultId <= 0 || createdBy <= 0)
             throw new IllegalArgumentException("Invalid preparation identity");
+        ProjectProductionAdmission.lockWritable(jdbc, tenantId, projectId);
         jdbc.update("""
             insert into video_tail_preparation (tenant_id,project_id,storyboard_id,source_result_id,
                 keep_audio,status,created_by,created_at,updated_at)

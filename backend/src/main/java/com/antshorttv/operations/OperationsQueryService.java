@@ -212,8 +212,23 @@ public class OperationsQueryService implements OperationsMetricSource {
         if(provider!=null){callWhere+=" and provider_id=?";callArgs.add(provider);}
         var calls=database.jdbc().queryForList("select "+SOURCES.get("ai").fields()+" from ops_ai_call_projection"+callWhere+" order by occurred_at desc,call_log_id desc limit 101",callArgs.toArray());
         boolean truncated=versions.size()>100||attempts.size()>100||calls.size()>100;
-        return map("executionId",executionId,"from",query.from(),"to",query.to(),"coverage","PARTIAL","versionScope","LATEST_RETAINED_CONTEXT","truncated",truncated,
+        var timeline=map("executionId",executionId,"from",query.from(),"to",query.to(),"coverage","PARTIAL","versionScope","LATEST_RETAINED_CONTEXT","truncated",truncated,
             "versions",versions.stream().limit(100).map(this::camel).toList(),"attempts",attempts.stream().limit(100).map(this::camel).toList(),"calls",calls.stream().limit(100).map(this::camel).toList());
+        var latest=versions.get(0);
+        if("ai_video_generate".equals(latest.get("scene"))) {
+            var reasons=database.jdbc().queryForList("""
+                select v.external_status from ai_execution_task e
+                join ai_video_task v on v.execution_id=e.id and v.id=e.business_id
+                    and v.tenant_id=e.tenant_id and v.project_id=e.project_id
+                where e.id=? and e.execution_version=? and e.tenant_id=? and e.project_id=?
+                    and e.business_type='AI_VIDEO_TASK' and v.external_status in ('SUBMIT_UNKNOWN','QUERY_UNKNOWN')
+                    and exists (select 1 from ark_asset_consumer c
+                        join ark_managed_resource r on r.id=c.resource_id
+                        where c.video_task_id=v.id and r.provider_id is not null and r.status<>'EVICTED')
+                """,String.class,executionId,latest.get("execution_version"),latest.get("tenant_id"),latest.get("project_id"));
+            if(!reasons.isEmpty())timeline.put("videoAssetProtectionReason",reasons.get(0));
+        }
+        return timeline;
     }
     private void appendFilters(StringBuilder sql,List<Object> args,Map<String,Object> dimensions,Set<String> allowed,String prefix){
         if(!allowed.containsAll(dimensions.keySet()))invalid("此数据源不支持所选维度");

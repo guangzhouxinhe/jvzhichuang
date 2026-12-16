@@ -72,6 +72,7 @@ public class RbacPermissionService {
     // Team projects are shared; independent personal drafts retain their existing scope.
     public boolean canAccessTeamProjects(TenantContext context) {
         if (context == null) return false;
+        if (context.isPlatformReader()) return true;
         var member = tenantMemberMapper.selectByTenantIdAndUserId(context.tenantId(), context.userId());
         return member != null && MemberStatus.ACTIVE.name().equals(member.getStatus());
     }
@@ -98,6 +99,7 @@ public class RbacPermissionService {
 
     public Set<String> permissionCodes(TenantContext context) {
         if (context == null) return Set.of();
+        if (context.isPlatformReader()) return Set.of(MenuAuthorization.PLATFORM_TEAM_READ);
         if (MemberType.OWNER.name().equals(context.memberType())) {
             return RbacPermissions.ALL.stream()
                 .map(RbacPermissionDefinition::code)
@@ -138,7 +140,7 @@ public class RbacPermissionService {
     }
 
     public boolean canAccessAllProjects(TenantContext context) {
-        if (context == null) return false;
+        if (context == null || context.isPlatformReader()) return false;
         if (MemberType.OWNER.name().equals(context.memberType())) return true;
         List<Long> roleIds = memberRoleMapper.selectByMemberId(context.memberId()).stream()
             .map(MemberRoleEntity::getRoleId).toList();

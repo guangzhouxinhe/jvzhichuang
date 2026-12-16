@@ -1,5 +1,6 @@
 package com.antshorttv.storage;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -16,6 +17,8 @@ public class FailedDisplayOutputCleanupScheduler {
     private final FailedDisplayOutputCleanupStore store;
     private final FailedDisplayOutputCleanupService cleanup;
     private final Clock clock;
+    @Autowired(required = false)
+    private MeterRegistry metrics;
     private long afterId;
     private long passUpperId;
 
@@ -60,11 +63,16 @@ public class FailedDisplayOutputCleanupScheduler {
         int cleaned = 0;
         for (Long jobId : candidates) {
             afterId = jobId;
+            String outcome;
             try {
-                if (cleanup.clean(jobId, cutoff)) cleaned++;
+                boolean removed = cleanup.clean(jobId, cutoff);
+                if (removed) cleaned++;
+                outcome = removed ? "cleaned" : "skipped";
             } catch (RuntimeException failure) {
+                outcome = "deferred";
                 log.warn("Failed display cleanup deferred: jobId={}", jobId);
             }
+            if (metrics != null) metrics.counter("antv.media.failed.display.cleanup.jobs", "outcome", outcome).increment();
         }
         if (afterId >= passUpperId || candidates.size() < limit) passUpperId = 0L;
         return cleaned;

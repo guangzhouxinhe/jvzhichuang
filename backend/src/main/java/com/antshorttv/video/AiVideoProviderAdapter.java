@@ -75,6 +75,10 @@ public class AiVideoProviderAdapter {
             objectMapper.writeValueAsString(Map.of("externalTaskId", externalTaskId)),
             idempotencyKey
         );
+        String returnedTaskId = firstText(body, "externalTaskId", "external_task_id", "taskId", "task_id", "id");
+        if (returnedTaskId != null && !returnedTaskId.equals(externalTaskId)) {
+            throw new IllegalStateException("Video query response changed the original task ID.");
+        }
         String status = normalizeStatus(firstText(body, "status", "externalStatus", "external_status"));
         String videoUrl = firstText(body, "videoUrl", "video_url", "url");
         String errorMessage = firstText(body, "errorMessage", "error_message", "message");

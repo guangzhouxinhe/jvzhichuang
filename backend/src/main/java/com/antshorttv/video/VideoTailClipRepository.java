@@ -1,5 +1,6 @@
 package com.antshorttv.video;
 
+import com.antshorttv.project.ProjectProductionAdmission;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -60,10 +61,13 @@ class VideoTailClipRepository {
     java.util.List<Long> available(LocalDateTime now, int limit) {
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("Invalid clip batch size");
         return jdbc.query("""
-            select id from video_tail_clip
-            where status in ('PENDING','CUTTING','UPLOADED','COPYING')
-                and (lease_until is null or lease_until<=?)
-            order by created_at,id limit ?
+            select c.id from video_tail_clip c
+            where c.status in ('PENDING','CUTTING','UPLOADED','COPYING')
+                and (c.lease_until is null or c.lease_until<=?)
+                and ((c.status in ('UPLOADED','COPYING') and c.staging_key is not null) or exists (
+                    select 1 from project p where p.id=c.project_id and p.tenant_id=c.tenant_id
+                        and p.status<>'ARCHIVED' and p.deleted_at is null))
+            order by c.created_at,c.id limit ?
             """, (rs, index) -> rs.getLong("id"), now, limit);
     }
 
@@ -104,23 +108,36 @@ class VideoTailClipRepository {
         return ((Number) row.get("id")).longValue();
     }
 
-    boolean claim(long id, String token, LocalDateTime now, Duration lease) {
+    @Transactional
+    public boolean claim(long id, String token, LocalDateTime now, Duration lease) {
         if (token == null || token.isBlank() || lease == null || lease.isNegative() || lease.isZero()) {
             throw new IllegalArgumentException("Invalid tail clip lease");
         }
+        boolean writable = lockClipProject(id);
         return jdbc.update("""
             update video_tail_clip set claim_token=?,lease_until=?,updated_at=?,
                 status=case when status='PENDING' then 'CUTTING' else status end
             where id=? and status in ('PENDING','CUTTING','UPLOADED','COPYING')
                 and (lease_until is null or lease_until<=?)
-            """, token, now.plus(lease), now, id, now) == 1;
+                and (? or (status in ('UPLOADED','COPYING') and staging_key is not null))
+            """, token, now.plus(lease), now, id, now, writable) == 1;
     }
 
-    boolean resetMissingUpload(long id, String token, LocalDateTime now) {
+    @Transactional
+    public boolean resetMissingUpload(long id, String token, LocalDateTime now) {
+        if (!lockClipProject(id)) return false;
         return jdbc.update("""
             update video_tail_clip set staging_key=null,staging_etag=null,status='CUTTING',updated_at=?
             where id=? and claim_token=? and lease_until>? and status in ('UPLOADED','COPYING')
             """, now, id, token, now) == 1;
+    }
+
+    private boolean lockClipProject(long id) {
+        var scopes = jdbc.query("select tenant_id,project_id from video_tail_clip where id=?",
+            (rs, index) -> new long[]{rs.getLong(1), rs.getLong(2)}, id);
+        if (scopes.isEmpty()) return false;
+        var scope = scopes.get(0);
+        return ProjectProductionAdmission.lockAndCheckWritable(jdbc, scope[0], scope[1]);
     }
 
     boolean renew(long id, String token, LocalDateTime now, Duration lease) {
@@ -168,7 +185,12 @@ class VideoTailClipRepository {
             media.height(), media.frameRate(), media.durationSeconds(), now, id, token, now) == 1;
     }
 
-    boolean retry(long tenantId, long projectId, long id, LocalDateTime now) {
+    @Transactional
+    public boolean retry(long tenantId, long projectId, long id, LocalDateTime now) {
+        var scoped = jdbc.queryForList("select id from video_tail_clip where id=? and tenant_id=? and project_id=? and status='FAILED'",
+            Long.class, id, tenantId, projectId);
+        if (scoped.isEmpty()) return false;
+        ProjectProductionAdmission.lockWritable(jdbc, tenantId, projectId);
         return jdbc.update("""
             update video_tail_clip set status=case when staging_key is null then 'PENDING' else 'UPLOADED' end,
                 error_message=null,claim_token=null,lease_until=null,updated_at=?

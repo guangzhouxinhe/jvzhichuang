@@ -124,6 +124,29 @@ public interface ProjectMapper extends BaseMapper<ProjectEntity> {
     @Select("select id, tenant_id, deleted_at from project where id = #{id}")
     ProjectEntity selectIdentityById(@Param("id") Long id);
 
+    @Select("select * from project where tenant_id=#{tenantId} and id=#{id} and deleted_at is null for update")
+    ProjectEntity lockLifecycle(@Param("tenantId") Long tenantId, @Param("id") Long id);
+
+    @Update("""
+        update project set status=#{p.status}, deleted_at=#{p.deletedAt}, updated_at=#{p.updatedAt},
+            lifecycle_version=#{p.lifecycleVersion}
+        where tenant_id=#{p.tenantId} and id=#{p.id} and deleted_at is null
+        """)
+    int updateLifecycle(@Param("p") ProjectEntity project);
+
+    @Update("""
+        update project_asset_cleanup_intent set status='SUPERSEDED', updated_at=#{p.updatedAt}
+        where tenant_id=#{p.tenantId} and project_id=#{p.id}
+          and lifecycle_version < #{p.lifecycleVersion} and status='PENDING'
+        """)
+    void supersedeCleanupIntents(@Param("p") ProjectEntity project);
+
+    @org.apache.ibatis.annotations.Insert("""
+        insert into project_asset_cleanup_intent(tenant_id,project_id,lifecycle_version,reason,status,created_at,updated_at)
+        values(#{p.tenantId},#{p.id},#{p.lifecycleVersion},#{reason},'PENDING',#{p.updatedAt},#{p.updatedAt})
+        """)
+    void insertCleanupIntent(@Param("p") ProjectEntity project, @Param("reason") String reason);
+
     default ProjectEntity selectMetadataByTenantIdAndId(Long tenantId, Long id) {
         return selectOne(new QueryWrapper<ProjectEntity>()
             .select(ProjectEntity.class, field -> !"initialScriptContent".equals(field.getProperty()))
@@ -145,19 +168,6 @@ public interface ProjectMapper extends BaseMapper<ProjectEntity> {
             .eq("code", code)
             .isNull("deleted_at"));
     }
-
-    @Select("""
-        select count(*) from library_episode
-         where tenant_id = #{tenantId} and source_project_id = #{projectId} and deleted_at is null
-        """)
-    long countActiveLibraryEpisodes(@Param("tenantId") Long tenantId, @Param("projectId") Long projectId);
-
-    @Select("""
-        select count(*) from ai_execution_task
-         where tenant_id = #{tenantId} and project_id = #{projectId}
-           and status in ('PENDING', 'RUNNING')
-        """)
-    long countActiveExecutions(@Param("tenantId") Long tenantId, @Param("projectId") Long projectId);
 
     default List<ProjectEntity> selectByTenantId(Long tenantId) {
         return selectList(new QueryWrapper<ProjectEntity>()
@@ -197,4 +207,11 @@ public interface ProjectMapper extends BaseMapper<ProjectEntity> {
         @Param("tenantId") Long tenantId,
         @Param("userId") Long userId
     );
+
+    @Select("""
+        select count(*) from ai_execution_task
+         where tenant_id = #{tenantId} and project_id = #{projectId}
+           and status in ('PENDING', 'RUNNING')
+        """)
+    long countActiveExecutions(@Param("tenantId") Long tenantId, @Param("projectId") Long projectId);
 }

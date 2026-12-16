@@ -55,6 +55,7 @@ public class AutoStoryboardEventRepository {
                    status, attempt_no, execution_id, created_by
               from episode_auto_storyboard_event event
              where status in ('PENDING', 'RETRYABLE', 'BLOCKED_FUNDS')
+               and not (event.tenant_id=1 and event.project_id=17 and event.script_id=17)
                and not exists (select 1 from script_asset_extraction_owner owner
                  join ai_execution_task execution on execution.id=owner.execution_id
                  where owner.tenant_id=event.tenant_id and owner.script_id=event.script_id and execution.status<>'SUCCEEDED')

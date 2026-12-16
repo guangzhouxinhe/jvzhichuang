@@ -16,7 +16,7 @@ public class AiExecutionClaimService {
     private com.antshorttv.querycache.QueryResultCache queryCache = com.antshorttv.querycache.QueryResultCache.disabled();
     // Accepted remote videos remain in flight while the local worker waits for the next poll.
     private static final String OCCUPIES_CAPACITY = """
-        (status='RUNNING' or (status='PENDING' and business_type='FREE_CREATION'
+        ((status='RUNNING' and coalesce(phase,'')<>'AUDIO_PREPARE') or (status='PENDING' and business_type='FREE_CREATION'
           and exists (select 1 from free_creation f where f.execution_id=ai_execution_task.id
             and f.external_task_id is not null)) or (status='PENDING' and business_type='SUBTITLE_ERASE'
           and exists (select 1 from subtitle_erase_task se where se.execution_id=ai_execution_task.id
@@ -59,7 +59,7 @@ public class AiExecutionClaimService {
         // Async image polling resumes existing paid work even when admission limits have changed.
         remoteContinuation |= jdbc.queryForObject("select count(*) from ai_async_image_task where execution_id=?",
             Long.class, executionId) == 1L;
-        if (!publication && !remoteContinuation) {
+        if (!publication && !remoteContinuation && !"AUDIO_PREPARE".equals(candidate.phase)) {
             String type = candidate.taskType == null
                 ? AiExecutionTaskType.classify(candidate.capability, candidate.scene, candidate.businessType).name()
                 : candidate.taskType;
@@ -95,6 +95,7 @@ public class AiExecutionClaimService {
             .set("updated_at", now)
             .eq("id", executionId)
             .eq("status", AiExecutionStatus.PENDING.name())
+            .eq(candidate.phase != null, "phase", candidate.phase)
             .isNull("claim_token")
             .and(wrapper -> wrapper.isNull("next_run_at").or().le("next_run_at", now)));
         if (updated == 0) {
@@ -186,6 +187,41 @@ public class AiExecutionClaimService {
         if (activeTask != 1L || activeAttempt != 1L) {
             throw new AiExecutionClaimLostException(claim.executionId());
         }
+    }
+
+    @Transactional
+    public void writeWithActiveClaim(AiExecutionClaim claim, Runnable write) {
+        var current = taskMapper.lockActiveClaim(claim.executionId(), claim.claimToken());
+        if (current == null || !java.util.Objects.equals(current.executionVersion, claim.executionVersion())) {
+            throw new AiExecutionClaimLostException(claim.executionId());
+        }
+        write.run();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void declareProjectImageSend(AiExecutionContext context) {
+        AiExecutionClaim claim = context.claim();
+        AiExecutionTaskEntity task = context.task();
+        boolean writable = com.antshorttv.project.ProjectProductionAdmission.lockAndCheckWritable(jdbc, task.tenantId, task.projectId);
+        AiExecutionTaskEntity execution = taskMapper.selectOne(new QueryWrapper<AiExecutionTaskEntity>()
+            .eq("id", claim.executionId()).eq("execution_version", claim.executionVersion())
+            .eq("status", "RUNNING").eq("claim_token", claim.claimToken()).last("for update"));
+        if (execution == null) throw new AiExecutionClaimLostException(claim.executionId());
+        if (attemptMapper.selectCount(new QueryWrapper<AiExecutionAttemptEntity>()
+            .eq("execution_id", claim.executionId()).eq("execution_version", claim.executionVersion()).and(evidence -> {
+                evidence.eq("transport_outcome", "SUBMITTING");
+                if (!writable) evidence.or().eq("provider_contacted", true);
+            })) > 0) {
+            throw new com.antshorttv.ai.AiGatewayException(com.antshorttv.common.ErrorCode.AI_EXECUTION_STATUS_INVALID,
+                "已有同步生图发送记录，已暂停重提，请核对供应商结果与费用。");
+        }
+        if (!writable) {
+            throw new com.antshorttv.ai.AiGatewayException(com.antshorttv.common.ErrorCode.PROJECT_ARCHIVED,
+                "项目已归档或删除，未提交同步生图。");
+        }
+        if (attemptMapper.update(null, new UpdateWrapper<AiExecutionAttemptEntity>().set("transport_outcome", "SUBMITTING")
+            .eq("id", claim.attemptId()).eq("execution_id", claim.executionId()).eq("execution_version", claim.executionVersion())
+            .eq("status", "STARTED")) != 1) throw new AiExecutionClaimLostException(claim.executionId());
     }
 
     @Transactional

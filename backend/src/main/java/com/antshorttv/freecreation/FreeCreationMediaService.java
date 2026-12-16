@@ -23,9 +23,19 @@ import org.springframework.stereotype.Service;
 @Service
 public class FreeCreationMediaService {
     @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.project.ProjectMediaReferenceGuard projectMediaReferences;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.avatar.ArkImageSourceIdentity imageSources;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.fasterxml.jackson.databind.ObjectMapper json;
+    @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.ai.AsyncImageCoordinator asyncImages;
     @org.springframework.beans.factory.annotation.Autowired
     private AsyncImageCopyService asyncCopies;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.ai.AsyncImageStorageRecoveryService storageRecovery;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.ai.VideoQueryRecoveryService videoQueryRecovery;
     private static final org.slf4j.Logger LOG=org.slf4j.LoggerFactory.getLogger(FreeCreationMediaService.class);
     private final FreeCreationMediaMapper media;
     private final FreeCreationMapper creations;
@@ -106,6 +116,18 @@ public class FreeCreationMediaService {
             }
             // MyBatis may return the same instance again in this read transaction.
             result=copyReference(result);
+            try {
+                if ("IMAGE".equals(result.kind) && "OUTPUT".equals(result.role) && imageSources!=null) {
+                    var source=imageSources.resolve(result.tenantId,null,"FREE_CREATION:"+result.creationId,result.objectKey,"IMAGE_REFERENCE");
+                    if(source.isPresent()) {
+                        result.sourceCreationId=result.creationId;
+                        result.sourceDescriptorJson=json.valueToTree(source.get()).toString();
+                    }
+                }
+                requireReferenceSource(result);
+            } catch (IllegalArgumentException | IllegalStateException changed) {
+                throw invalid("参考图片来源或存储配置已变化，请重新选择素材。");
+            }
         }
         if (inspectMetadata && "OUTPUT".equals(result.role) && "IMAGE".equals(result.kind)) {
             var display=images.display(identity(result));
@@ -119,9 +141,20 @@ public class FreeCreationMediaService {
         var copy=new FreeCreationMediaEntity();
         copy.id=source.id;copy.tenantId=source.tenantId;copy.creationId=source.creationId;copy.role=source.role;copy.position=source.position;
         copy.kind=source.kind;copy.fileName=source.fileName;copy.objectKey=source.objectKey;copy.thumbnailKey=source.thumbnailKey;
+        copy.sourceCreationId=source.sourceCreationId;copy.sourceDescriptorJson=source.sourceDescriptorJson;
         copy.mimeType=source.mimeType;copy.format=source.format;copy.fileSize=source.fileSize;
         copy.width=source.width;copy.height=source.height;copy.durationSeconds=source.durationSeconds;copy.fps=source.fps;
         return copy;
+    }
+
+    void requireReferenceSource(FreeCreationMediaEntity item) {
+        if(item.sourceCreationId==null && item.sourceDescriptorJson==null)return;
+        if(imageSources==null || item.sourceCreationId==null || item.sourceDescriptorJson==null || !"IMAGE".equals(item.kind)
+            || jdbc.queryForObject("select count(*) from free_creation_media m join free_creation f on f.id=m.creation_id and f.tenant_id=m.tenant_id join ai_execution_task e on e.id=f.execution_id and e.tenant_id=f.tenant_id where m.tenant_id=? and m.creation_id=? and m.role='OUTPUT' and m.kind='IMAGE' and m.object_key=? and e.status='SUCCEEDED'",
+                Long.class,item.tenantId,item.sourceCreationId,item.objectKey)!=1L)
+            throw new com.antshorttv.avatar.ArkImageSourceIdentity.SourceChanged();
+        imageSources.requireCurrent(item.tenantId,null,"FREE_CREATION:"+item.sourceCreationId,item.objectKey,item.sourceDescriptorJson);
+        imageSources.requireDescriptor(item.tenantId,null,item.objectKey,item.sourceDescriptorJson);
     }
 
     private void probe(FreeCreationMediaEntity item) {
@@ -178,32 +211,49 @@ public class FreeCreationMediaService {
     }
 
     public void attach(Long creationId,List<FreeCreationMediaEntity> references) {
+        if (projectMediaReferences != null) {
+            for (var reference : references) {
+                projectMediaReferences.requireAvailable(reference.objectKey, reference.thumbnailKey);
+            }
+        }
         for(int i=0;i<references.size();i++) { var ref=references.get(i); ref.creationId=creationId; ref.position=i; media.insert(ref); }
     }
 
     public FreeCreationMediaEntity store(FreeCreationEntity creation,int index,String url,BigDecimal duration,AiExecutionContext context) {
+        if(videoQueryRecovery!=null && context!=null && videoQueryRecovery.active(context.task()))owned(context,()->{});
+        var async=context!=null&&context.task().storageRecoveryJson!=null?storageRecovery.requireCompleted(context.task())
+            :asyncImages==null?null:asyncImages.state(creation.executionId);
         var prior=media.selectOne(new QueryWrapper<FreeCreationMediaEntity>().eq("creation_id",creation.id).eq("role","OUTPUT").eq("position",index));
-        if(prior!=null) { completeRenditions(creation,prior,context); return prior; }
-        var async=asyncImages==null?null:asyncImages.state(creation.executionId);
+        if(prior!=null) {
+            owned(context,()->{});
+            StoredObject copied=null;
+            if("IMAGE".equals(prior.kind) && images.originalDetails(identity(prior))==null) {
+                if(async!=null)copied=asyncCopies.copy(new AsyncImageCopyEvidenceStore.CopyOwner(creation.executionId,index,identity(prior)),
+                    async.snapshot().source(),url,async.taskId(),prior.objectKey);
+            }
+            completeRenditions(creation,prior,context,copied);return prior;
+        }
         if("IMAGE".equals(creation.mediaType) && async!=null) {
             // Reuse immutable upstream outputs; storage failures must not regenerate a paid image.
             String sourceKey=async.snapshot().source().key(url,async.taskId(),index);
             String extension=sourceKey.substring(sourceKey.lastIndexOf('.')+1);
             String key=keys.tenantOriginal(creation.tenantId,"free-creations",creation.id,"output-"+index,creation.createdAt.toLocalDate(),extension);
-            StoredObject copied=asyncCopies.copy(async.snapshot().source(),url,async.taskId(),index,key);
+            var identity=new MediaObjectIdentity(creation.tenantId,null,"FREE_CREATION_OUTPUT",creation.id,"output-"+index);
+            StoredObject copied=asyncCopies.copy(new AsyncImageCopyEvidenceStore.CopyOwner(creation.executionId,index,identity),
+                async.snapshot().source(),url,async.taskId(),key);
             var item=new FreeCreationMediaEntity();item.tenantId=creation.tenantId;item.creationId=creation.id;
             item.role="OUTPUT";item.position=index;item.kind="IMAGE";item.objectKey=key;
             item.mimeType=copied.contentType();item.format=extension;item.fileSize=copied.size();
             item.fileName="free-creation-"+creation.id+"-"+(index+1)+"."+extension;item.createdAt=LocalDateTime.now();
-            try(var stream=storage.resource(key).getInputStream();var input=ImageIO.createImageInputStream(stream)) {
+            try(var stream=storage.verifiedResource(copied).getInputStream();var input=ImageIO.createImageInputStream(stream)) {
                 var readers=ImageIO.getImageReaders(input);
                 if(!readers.hasNext()) throw invalid("复制后的图片无法解码。");
                 var reader=readers.next();
                 try {reader.setInput(input);item.width=reader.getWidth(0);item.height=reader.getHeight(0);}
                 finally {reader.dispose();}
             } catch(IOException failure) {throw new IllegalStateException("复制后的图片读取失败。",failure);}
-            owned(context,()->media.insert(item));
-            completeRenditions(creation,item,context);return item;
+            owned(context,()->{copied.requireConfiguration(properties);media.insert(item);});
+            completeRenditions(creation,item,context,copied);return item;
         }
         Path file=null;
         try {
@@ -240,6 +290,7 @@ public class FreeCreationMediaService {
             item.fileName="free-creation-"+creation.id+"-"+(index+1)+"."+item.format;
             item.objectKey=keys.tenantOriginal(creation.tenantId,"free-creations",creation.id,"output-"+index,creation.createdAt.toLocalDate(),item.format);
             StoredObject stored;
+            if(videoQueryRecovery!=null && videoQueryRecovery.active(context.task()))owned(context,()->{});
             try { stored=storage.metadata(item.objectKey); }
             catch(BusinessException missing) { stored=storage.uploadOriginal(item.objectKey,file,item.mimeType); }
             if(stored.size()!=Files.size(file) || !item.mimeType.equals(stored.contentType())) throw invalid("已保存作品与供应商结果不一致。");
@@ -255,17 +306,22 @@ public class FreeCreationMediaService {
         transactions.executeWithoutResult(transaction->{
             var task=executions.requireTaskForUpdate(context.task().id);
             if(!"RUNNING".equals(task.status) || !Objects.equals(task.claimToken,context.claim().claimToken())) throw new AiExecutionClaimLostException(task.id);
+            if(videoQueryRecovery!=null && videoQueryRecovery.active(context.task()))videoQueryRecovery.requireCurrentForUpdate(context.task());
             work.run();
         });
     }
 
     private void completeRenditions(FreeCreationEntity creation,FreeCreationMediaEntity item,AiExecutionContext context) {
+        completeRenditions(creation,item,context,null);
+    }
+
+    private void completeRenditions(FreeCreationEntity creation,FreeCreationMediaEntity item,AiExecutionContext context,StoredObject copied) {
         owned(context,()->{});
         if("IMAGE".equals(item.kind)) {
             var original=images.originalDetails(identity(item));
             var display=images.display(identity(item));
             if(original==null) {
-                var registered=images.registerOriginalAndSubmit(identity(item),storage.metadata(item.objectKey),item.width,item.height,"free-creation:"+creation.id+":"+item.position);
+                var registered=images.registerOriginalAndSubmit(identity(item),copied==null?storage.metadata(item.objectKey):copied,item.width,item.height,"free-creation:"+creation.id+":"+item.position,registration->owned(context,registration));
                 item.thumbnailKey=registered.displayKey();
             } else if(display==null || "FAILED".equals(display.status())) {
                 item.thumbnailKey=images.retryFailedDisplay(identity(item),"free-creation:"+creation.id+":"+item.position).displayKey();

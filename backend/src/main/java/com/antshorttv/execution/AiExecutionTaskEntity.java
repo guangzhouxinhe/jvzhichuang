@@ -28,6 +28,8 @@ public class AiExecutionTaskEntity {
     public BigDecimal discountRate;
     public BigDecimal finalPoints;
     public String redactedInputJson;
+    public String storageRecoveryJson;
+    public String videoQueryRecoveryJson;
     public String status;
     public String phase;
     public Integer progress;

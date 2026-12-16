@@ -14,39 +14,68 @@ public class AsyncImageCopyService {
     private final COS cos;
     private final ObjectStorageProperties properties;
     private final ObjectStorageKeyFactory keys;
-    public AsyncImageCopyService(COS cos, ObjectStorageProperties properties, ObjectStorageKeyFactory keys) {
-        this.cos=cos; this.properties=properties; this.keys=keys;
+    private final AsyncImageCopyEvidenceStore evidence;
+    public AsyncImageCopyService(COS cos,ObjectStorageProperties properties,ObjectStorageKeyFactory keys,AsyncImageCopyEvidenceStore evidence) {
+        this.cos=cos;this.properties=properties;this.keys=keys;this.evidence=evidence;
     }
 
-    public StoredObject copy(AsyncImageSource source, String url, String taskId, int index, String targetPath) {
-        if (!source.region().equals(properties.getRegion())) throw new IllegalArgumentException("源桶与业务桶必须位于相同地域。");
-        String sourceKey=source.key(url,taskId,index);
-        String target=keys.objectKey(targetPath);
-        if (!target.startsWith("materials/") || !target.matches(".+/original\\.(png|jpg|jpeg|webp)$")
-            || source.bucket().equals(properties.getBucket()) && sourceKey.equals(target))
-            throw new IllegalArgumentException("复制目标必须是独立业务原图路径。");
-        String extension=sourceKey.substring(sourceKey.lastIndexOf('.')+1);
-        String mime="image/"+(extension.equals("jpg")?"jpeg":extension);
-        ObjectMetadata original=cos.getObjectMetadata(source.bucket(),sourceKey);
-        if (original.getContentLength()<=0 || original.getContentLength()>64L*1024*1024
-            || !mime.equalsIgnoreCase(original.getContentType()) || original.getETag()==null || original.getETag().isBlank())
-            throw new IllegalStateException("源图片大小、格式或 ETag 无效。");
-        CopyObjectRequest request=new CopyObjectRequest(source.bucket(),sourceKey,properties.getBucket(),target);
-        request.withMatchingETagConstraint(original.getETag());
-        request.setStorageClass(StorageClass.fromValue(properties.getStorageClass()));
-        request.putCustomRequestHeader("x-cos-forbid-overwrite","true");
-        try { cos.copyObject(request); }
-        catch (CosServiceException exception) {
-            // A conflict is a replay only after verifying actual content identity below.
-            if (exception.getStatusCode()!=409) throw exception;
+    public StoredObject copy(AsyncImageCopyEvidenceStore.CopyOwner owner,AsyncImageSource source,
+        String url,String taskId,String targetPath) {
+        String sourceKey=source.key(url,taskId,owner.outputIndex());
+        var intent=new AsyncImageCopyEvidenceStore.CopyIntent(owner,taskId,source.bucket(),source.region(),sourceKey,
+            properties.getBucket(),properties.getRegion(),keys.objectKey(targetPath),properties.getStorageClass());
+        var prior=evidence.find(owner);
+        if(prior!=null) {
+            if(!prior.intent().equals(intent))throw new IllegalStateException("Copy source or storage configuration changed.");
+            try {return verifiedTarget(prior);}
+            catch(CosServiceException absent) {
+                if(absent.getStatusCode()!=404||!"NoSuchKey".equals(absent.getErrorCode())||!"PREPARED".equals(prior.status()))throw absent;
+            }
         }
-        ObjectMetadata stored=cos.getObjectMetadata(properties.getBucket(),target);
-        String storageClass=stored.getStorageClass()==null || stored.getStorageClass().isBlank()?"STANDARD":stored.getStorageClass();
-        boolean sameContent=original.getETag().equals(stored.getETag())
-            || original.getCrc64Ecma()!=null && !original.getCrc64Ecma().isBlank() && original.getCrc64Ecma().equals(stored.getCrc64Ecma());
-        if (!sameContent || original.getContentLength()!=stored.getContentLength()
-            || !mime.equalsIgnoreCase(stored.getContentType()) || !properties.getStorageClass().equals(storageClass)
-            || stored.getETag()==null || stored.getETag().isBlank()) throw new IllegalStateException("复制目标内容或元数据不匹配。");
-        return new StoredObject(target,stored.getContentLength(),stored.getContentType(),stored.getETag(),storageClass);
+        if(!intent.sourceRegion().equals(intent.targetRegion()))throw new IllegalArgumentException("源桶与业务桶必须位于相同地域。");
+        requireConfiguration(intent);
+        ObjectMetadata original=cos.getObjectMetadata(intent.sourceBucket(),intent.sourceKey());
+        var sourceEvidence=new AsyncImageCopyEvidenceStore.SourceEvidence(original.getETag(),original.getCrc64Ecma(),
+            original.getContentLength(),original.getContentType());
+        requireConfiguration(intent);
+        var prepared=evidence.prepare(intent,sourceEvidence);
+        CopyObjectRequest request=new CopyObjectRequest(intent.sourceBucket(),intent.sourceKey(),intent.targetBucket(),intent.targetKey());
+        request.withMatchingETagConstraint(prepared.source().etag());
+        request.setStorageClass(StorageClass.fromValue(intent.storageClass()));
+        request.putCustomRequestHeader("x-cos-forbid-overwrite","true");
+        requireConfiguration(intent);
+        if(!evidence.declareDispatch(prepared))return verifiedTarget(prepared);
+        requireConfiguration(intent);
+        try {cos.copyObject(request);}
+        catch(com.qcloud.cos.exception.CosClientException uncertain) {
+            try {return verifiedTarget(prepared);}
+            catch(RuntimeException unresolved) {uncertain.addSuppressed(unresolved);throw uncertain;}
+        }
+        return verifiedTarget(prepared);
     }
+
+    private StoredObject verifiedTarget(AsyncImageCopyEvidenceStore.CopyEvidence expected) {
+        var intent=expected.intent();var source=expected.source();
+        requireConfiguration(intent);
+        ObjectMetadata stored=cos.getObjectMetadata(intent.targetBucket(),intent.targetKey());
+        requireConfiguration(intent);
+        String storageClass=stored.getStorageClass()==null||stored.getStorageClass().isBlank()?"STANDARD":stored.getStorageClass();
+        boolean sameContent=source.etag().equals(stored.getETag())
+            ||source.crc64()!=null&&!source.crc64().isBlank()&&source.crc64().equals(stored.getCrc64Ecma());
+        if(!sameContent||source.size()!=stored.getContentLength()||!source.mime().equalsIgnoreCase(stored.getContentType())
+            ||!intent.storageClass().equals(storageClass)||stored.getETag()==null||stored.getETag().isBlank())
+            throw new IllegalStateException("Copied image does not match the recorded content and metadata.");
+        evidence.verified(expected);
+        requireConfiguration(intent);
+        return new StoredObject(intent.targetKey(),stored.getContentLength(),stored.getContentType(),stored.getETag(),storageClass,
+            new StoredObject.Location(intent.targetBucket(),intent.targetRegion()));
+    }
+
+    private void requireConfiguration(AsyncImageCopyEvidenceStore.CopyIntent intent) {
+        if(!java.util.Objects.equals(intent.targetBucket(),properties.getBucket())
+            ||!java.util.Objects.equals(intent.targetRegion(),properties.getRegion())
+            ||!java.util.Objects.equals(intent.storageClass(),properties.getStorageClass()))
+            throw new IllegalStateException("Copy storage configuration changed.");
+    }
+
 }

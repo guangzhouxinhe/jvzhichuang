@@ -41,6 +41,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AiImageTaskService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.project.ProjectMediaReferenceGuard projectMediaReferences;
     @org.springframework.beans.factory.annotation.Autowired private com.antshorttv.script.AssetGenerationSpecService generationSpecs;
     @org.springframework.beans.factory.annotation.Autowired private com.antshorttv.script.AssetNormalizationGuard normalizationGuard;
     private static final List<String> VIDEO_COVER_TABLES = List.of("ai_video_result", "material", "shot_compose_result", "episode_video_version");
@@ -255,6 +257,7 @@ public class AiImageTaskService {
         task.setNegativePrompt(blankToNull(request.negativePrompt()));
         task.setReferenceImages(ReferenceImagesCodec.encode(variantInput == null
             ? resolveReferenceImages(tenantId, projectId, request) : variantInput.referenceImages()));
+        requireAvailableReferences(task);
         task.setAspectRatio(request.aspectRatio().trim());
         task.setImageCount(request.imageCount());
         task.setStyle(generationSpec.complete() ? blankToNull(request.style()) : resolveStyle(tenantId, projectId, request.style()));
@@ -325,6 +328,7 @@ public class AiImageTaskService {
         task.setPrompt(source.getPrompt());
         task.setNegativePrompt(source.getNegativePrompt());
         task.setReferenceImages(source.getReferenceImages());
+        requireAvailableReferences(task);
         task.setAspectRatio(source.getAspectRatio());
         task.setImageCount(source.getImageCount());
         var sourceSpec = generationSpecs == null ? new com.antshorttv.script.AssetGenerationSpecService.Spec(null,null,null)
@@ -363,6 +367,12 @@ public class AiImageTaskService {
 
         operationLogService.record(context.userId(), tenantId, "REGENERATE_AI_IMAGE_TASK", task.getId(), OperationResult.SUCCESS, servletRequest);
         return toResponse(task);
+    }
+
+    private void requireAvailableReferences(AiImageTaskEntity task) {
+        if (projectMediaReferences != null) {
+            projectMediaReferences.requireAvailable(ReferenceImagesCodec.decode(task.getReferenceImages()).toArray(String[]::new));
+        }
     }
 
     private void supersedeVisualVariantTask(Long taskId) {

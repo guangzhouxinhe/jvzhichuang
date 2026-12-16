@@ -8,6 +8,7 @@ class MyBatisMediaObjectStore extends MediaObjectStore {
 
     MyBatisMediaObjectStore(MediaObjectMapper mapper) { this.mapper = mapper; }
 
+    @Override MediaObjectEntity find(Long id) { return mapper.selectById(id); }
     @Override MediaObjectEntity find(MediaObjectIdentity identity, String renditionType) {
         return mapper.findForUpdate(identity, renditionType);
     }
