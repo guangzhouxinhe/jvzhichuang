@@ -1041,15 +1041,23 @@ export const replaceStoryboardAssetReferences = async (
   projectId: number,
   storyboardId: number,
   references: StoryboardAssetReferenceInput[],
-) =>
-  request<ApiResponse<StoryboardAssetReference[]>>(
+  editVersion?: string,
+) => {
+  const response = await request<{
+    data: ApiResponse<StoryboardAssetReference[]>;
+    headers: Record<string, string | undefined>;
+  }>(
     `/api/projects/${projectId}/storyboards/${storyboardId}/asset-references`,
     {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      getResponse: true,
+      headers: { 'Content-Type': 'application/json', ...(editVersion ? { 'X-Storyboard-Edit-Version': editVersion } : {}) },
       data: { references },
     },
   );
+  const version = response.headers['x-storyboard-edit-version'];
+  return { ...response.data, editVersion: typeof version === 'string' ? version : undefined };
+};
 
 export const createStoryboardBatch = async (
   projectId: number,
@@ -1395,10 +1403,10 @@ export type AiVideoTaskStatus =
   | 'CANCELED';
 
 export type AiVideoResult = {
-  processingType?: 'SUBTITLE_ERASE' | null;
+  processingType?: 'SUBTITLE_ERASE' | 'VIDEO_ENHANCE' | null;
   sourceResultId?: number | null;
-  processingMethod?: 'AUTO' | 'REGION' | null;
-  processingQuality?: 'PRO' | 'STANDARD' | null;
+  processingMethod?: 'AUTO' | 'REGION' | 'ENHANCE' | 'ENHANCE_SR' | null;
+  processingQuality?: 'PRO' | 'STANDARD' | '1080p' | null;
   id: number;
   taskId: number;
   storyboardId: number;

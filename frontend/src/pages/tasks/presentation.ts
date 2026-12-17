@@ -26,7 +26,7 @@ const sourceTypes: Record<string, string> = {
   IMAGE: '图片生成', VIDEO: '视频生成', REVIEW: '剧本审核', SCRIPT_ANALYSIS: '剧本分析',
   SCRIPT_OPERATION: '剧本与资产处理', STORYBOARD_BATCH: '分镜批次', STORYBOARD_ITEM: '分镜任务',
   VIDEO_DECOMPOSITION: '视频拆剧', VIDEO_EPISODE: '拆剧分集', FREE_CREATION: '自由创作',
-  VIRTUAL_AVATAR: '虚拟人像', SUBTITLE_ERASE: '字幕擦除',
+  VIRTUAL_AVATAR: '虚拟人像', SUBTITLE_ERASE: '字幕擦除', VIDEO_ENHANCE: '画质增强',
 };
 
 export function displayEnum(value: unknown): string {

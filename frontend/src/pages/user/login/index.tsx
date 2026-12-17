@@ -122,15 +122,15 @@ const Login: React.FC = () => {
           width: '100%',
           minHeight: 86,
           padding: '18px 22px',
-          border: active ? '1px solid transparent' : '1px solid #e5e7f0',
+          border: active ? '1px solid var(--app-color-primary)' : '1px solid var(--app-color-border)',
           borderRadius: 8,
           background: active
-            ? 'linear-gradient(90deg, #8b10ff 0%, #b711f4 100%)'
-            : '#f8f9fd',
-          color: active ? '#fff' : '#252830',
+            ? 'var(--app-color-primary-bg)'
+            : 'var(--app-color-bg-container)',
+          color: active ? 'var(--app-color-primary)' : 'var(--app-color-text)',
           cursor: 'pointer',
           textAlign: 'left',
-          boxShadow: active ? '0 8px 20px rgba(142, 30, 246, 0.16)' : 'none',
+          boxShadow: active ? '0 8px 20px #3cded61a' : 'none',
         }}
       >
         <div
@@ -145,7 +145,7 @@ const Login: React.FC = () => {
         </div>
         <div
           style={{
-            color: active ? 'rgba(255, 255, 255, 0.82)' : '#777b86',
+            color: 'var(--app-color-text-secondary)',
             fontSize: 14,
             lineHeight: 1.2,
           }}
@@ -177,7 +177,7 @@ const Login: React.FC = () => {
             padding: 0,
             border: 0,
             background: 'transparent',
-            color: '#40424a',
+            color: 'var(--app-color-text-secondary)',
             cursor: 'pointer',
             fontSize: 14,
             lineHeight: 1.5,
@@ -190,7 +190,7 @@ const Login: React.FC = () => {
         <h1
           style={{
             margin: '0 0 14px',
-            color: '#2b2d33',
+            color: 'var(--app-color-text)',
             fontSize: 20,
             fontWeight: 700,
             lineHeight: 1.4,
@@ -202,7 +202,7 @@ const Login: React.FC = () => {
         <p
           style={{
             margin: '0 0 28px',
-            color: '#7b7f8a',
+            color: 'var(--app-color-text-secondary)',
             fontSize: 14,
             lineHeight: 1.6,
           }}
@@ -216,7 +216,7 @@ const Login: React.FC = () => {
             marginBottom: 24,
             padding: 16,
             borderRadius: 8,
-            background: '#fff',
+            background: 'var(--app-color-bg-container)',
           }}
         >
           <div style={{ display: 'grid', gap: 12 }}>
@@ -234,7 +234,7 @@ const Login: React.FC = () => {
             height: 48,
             borderRadius: 8,
             border: 0,
-            background: 'linear-gradient(90deg, #b469f3 0%, #6548ef 100%)',
+            background: 'var(--flow-shine)',
             boxShadow: 'none',
             fontSize: 16,
             fontWeight: 700,
@@ -259,7 +259,7 @@ const Login: React.FC = () => {
         style={{
           margin: '0 0 28px',
           textAlign: 'center',
-          color: '#2b2d33',
+          color: 'var(--app-color-text)',
           fontSize: 28,
           fontWeight: 700,
           lineHeight: 1.35,
@@ -272,7 +272,7 @@ const Login: React.FC = () => {
       <div
         style={{
           marginBottom: 24,
-          color: '#1f2329',
+          color: 'var(--app-color-text)',
           fontSize: 16,
           lineHeight: 1.5,
           fontWeight: 500,
@@ -299,13 +299,13 @@ const Login: React.FC = () => {
             size="large"
             placeholder="请输入手机号"
             prefix={
-              <span style={{ color: '#202124', marginRight: 8 }}>手机号:</span>
+              <span style={{ color: 'var(--app-color-text)', marginRight: 8 }}>手机号:</span>
             }
             style={{
               height: 48,
               borderRadius: 8,
-              background: 'rgba(255, 255, 255, 0.72)',
-              borderColor: '#e3e5ee',
+              background: 'var(--app-color-bg-container)',
+              borderColor: 'var(--app-color-border)',
               boxShadow: 'none',
               fontSize: 14,
             }}
@@ -321,13 +321,13 @@ const Login: React.FC = () => {
             size="large"
             placeholder="请输入密码"
             prefix={
-              <span style={{ color: '#202124', marginRight: 8 }}>密码:</span>
+              <span style={{ color: 'var(--app-color-text)', marginRight: 8 }}>密码:</span>
             }
             style={{
               height: 48,
               borderRadius: 8,
-              background: 'rgba(255, 255, 255, 0.72)',
-              borderColor: '#e3e5ee',
+              background: 'var(--app-color-bg-container)',
+              borderColor: 'var(--app-color-border)',
               boxShadow: 'none',
               fontSize: 14,
             }}
@@ -343,7 +343,7 @@ const Login: React.FC = () => {
             height: 48,
             borderRadius: 8,
             border: 0,
-            background: 'linear-gradient(90deg, #c498f4 0%, #9c8bf1 100%)',
+            background: 'var(--flow-shine)',
             boxShadow: 'none',
             fontSize: 16,
             fontWeight: 600,
@@ -366,11 +366,11 @@ const Login: React.FC = () => {
         >
           <span>
             登录即代表已阅读并同意&nbsp;
-            <Link to="/docs/user-agreement" style={{ color: '#7a37ff' }}>
+            <Link to="/docs/user-agreement" style={{ color: 'var(--app-color-primary)' }}>
               《用户协议》
             </Link>
             &nbsp;和&nbsp;
-            <Link to="/docs/privacy-policy" style={{ color: '#7a37ff' }}>
+            <Link to="/docs/privacy-policy" style={{ color: 'var(--app-color-primary)' }}>
               《隐私政策》
             </Link>
           </span>

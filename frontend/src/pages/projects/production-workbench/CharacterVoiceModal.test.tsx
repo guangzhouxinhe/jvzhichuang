@@ -48,6 +48,9 @@ vi.mock('@/pages/system-audio/service', () => ({
   querySystemAudio: mocks.system,
 }));
 vi.mock('@/services/mediaUpload', () => ({ startMediaUpload: mocks.upload }));
+vi.mock('@/pages/free-creation/reference-metadata', () => ({
+  readReferenceMetadata: async () => ({ durationSeconds: 3 }),
+}));
 
 const project = {
   id: 1,
@@ -462,6 +465,7 @@ it('uploads local audio to the current project before saving the character refer
     'src',
     'blob:local-audio',
   );
+  await waitFor(() => expect(screen.getByRole('button', { name: '应用音色' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: '应用音色' }));
   await waitFor(() => expect(mocks.saved).toHaveBeenCalledWith(reference));
   expect(mocks.upload).toHaveBeenCalledWith(
@@ -489,6 +493,7 @@ it('rejects unsupported local files and cancels a pending upload when unmounted'
   fireEvent.change(screen.getByLabelText('上传参考音频'), {
     target: { files: [new File(['audio'], '参考.mp3')] },
   });
+  await waitFor(() => expect(screen.getByRole('button', { name: '应用音色' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: '应用音色' }));
   await waitFor(() => expect(mocks.upload).toHaveBeenCalledOnce());
   view.unmount();

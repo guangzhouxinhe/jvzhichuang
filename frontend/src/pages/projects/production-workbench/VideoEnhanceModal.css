@@ -1,0 +1,88 @@
+.subtitle-erase-version-tag.video-enhance-tag,
+.subtitle-erase-task.video-enhance-task {
+  background: var(--app-color-primary-bg);
+  border-color: var(--app-color-primary-border);
+  color: var(--app-color-primary);
+}
+.subtitle-erase-task.video-enhance-task.is-failed {
+  background: var(--app-color-error-bg);
+  border-color: var(--app-color-error-border);
+  color: var(--app-color-error);
+}
+.subtitle-erase-task.video-enhance-task p {
+  color: var(--app-color-text-secondary);
+}
+.video-enhance-modal .ant-modal-container {
+  border: 1px solid var(--app-color-border-secondary);
+  border-radius: 16px;
+}
+.video-enhance-modal .ant-modal-header {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--app-color-border-secondary);
+}
+.video-enhance-modal .ant-modal-footer {
+  padding-top: 16px;
+  border-top: 1px solid var(--app-color-border-secondary);
+}
+.video-enhance-modal .ant-modal-footer .ant-btn {
+  height: 36px;
+  min-width: 88px;
+}
+.video-enhance-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 24px;
+  padding: 12px 0;
+}
+.video-enhance-content .video-audio-stage {
+  height: clamp(220px, 36vh, 300px);
+  background: var(--app-color-bg-layout);
+}
+.video-enhance-settings {
+  color: var(--app-color-text-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.video-enhance-settings dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 16px 10px;
+  margin: 0;
+}
+.video-enhance-settings dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--app-color-text);
+}
+.video-enhance-settings dd:last-child {
+  color: var(--app-color-primary);
+}
+.video-enhance-settings p {
+  margin: 18px 0 0;
+  border-top: 1px solid var(--app-color-border-secondary);
+  padding-top: 12px;
+  font-size: 12px;
+  line-height: 1.8;
+}
+.video-enhance-settings p:first-child {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.video-enhance-settings [role="alert"] {
+  color: var(--app-color-error);
+}
+@media (max-width: 600px) {
+  .video-enhance-content {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .video-enhance-content .video-audio-stage {
+    height: clamp(140px, 25vh, 220px);
+  }
+  .video-enhance-settings dl {
+    row-gap: 10px;
+  }
+}

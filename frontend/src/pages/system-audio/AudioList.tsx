@@ -1,6 +1,7 @@
 import { PlayCircleOutlined } from '@ant-design/icons';
 import { Button, Empty, Input, Pagination } from 'antd';
 import { useEffect, useState } from 'react';
+import { audioSeconds, shortAudioError } from '@/utils/reference-audio';
 import styles from './index.module.css';
 import { querySystemAudio, type SystemAudio } from './service';
 
@@ -161,7 +162,7 @@ export default function SystemAudioList({
                     type="radio"
                     name="system-audio"
                     checked={selectedId === item.id}
-                    disabled={disabled}
+                    disabled={disabled || !!shortAudioError(item.durationSeconds)}
                     onChange={() => onSelect(item)}
                   />
                   <span>
@@ -189,8 +190,8 @@ export default function SystemAudioList({
                 </div>
               )}
               <span className={styles.duration}>
-                {Math.floor(item.durationSeconds / 60)}:
-                {String(Math.floor(item.durationSeconds % 60)).padStart(2, '0')}
+                {audioSeconds(item.durationSeconds)}
+                {onSelect && shortAudioError(item.durationSeconds) && ' · 不足 1.5 秒'}
               </span>
               <Button
                 type="text"

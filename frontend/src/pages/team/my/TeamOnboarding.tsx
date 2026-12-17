@@ -18,7 +18,7 @@ const TeamOnboarding = ({ createAction }: { createAction: ReactNode }) => {
         </div>
         <span className={styles.eyebrow}>你的创作，从这里开始</span>
         <h1 id="team-onboarding-title" className={styles.title}>
-          欢迎使用剧智创
+          欢迎使用剧小助
         </h1>
         <p className={styles.subtitle}>
           创建或加入一个创作团队，开始你的短剧创作

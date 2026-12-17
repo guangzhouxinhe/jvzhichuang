@@ -33,6 +33,8 @@ class SubtitleEraseWorkflowTest extends com.antshorttv.support.RegistrationTestS
     @Autowired ObjectMapper json;
     @Autowired AiExecutionWorker worker;
     @MockBean AiExecutionPools pools;
+    @MockBean MpsEnhanceClient enhancement;
+    @Autowired com.antshorttv.storage.ObjectStorageService storage;
     private static final AtomicInteger submissions=new AtomicInteger(), downloads=new AtomicInteger(), users=new AtomicInteger();
     private static final AtomicBoolean failDownload=new AtomicBoolean(), failProvider=new AtomicBoolean();
     private static final AtomicReference<JsonNode> lastBody=new AtomicReference<>();
@@ -90,6 +92,57 @@ class SubtitleEraseWorkflowTest extends com.antshorttv.support.RegistrationTestS
     }
     private void run(long execution){jdbc.update("update ai_execution_task set next_run_at=? where id=?",LocalDateTime.now().minusSeconds(1),execution);worker.run(execution);}
     private long number(MvcResult result,String path) throws Exception{return ((Number)JsonPath.read(result.getResponse().getContentAsString(),path)).longValue();}
+
+    @Test void enhancesOnceAndKeepsTheOriginalSelected() throws Exception {
+        var f=fixture();
+        var duration=java.math.BigDecimal.valueOf(4);
+        org.mockito.Mockito.when(enhancement.inspect(org.mockito.ArgumentMatchers.anyString())).thenAnswer(call ->
+            call.getArgument(0,String.class).contains("/enhance-") ? new MpsEnhanceClient.Media(1080,1920,duration,true)
+                : new MpsEnhanceClient.Media(720,1280,duration,true));
+        org.mockito.Mockito.when(enhancement.submit(org.mockito.ArgumentMatchers.any())).thenReturn("mps-1");
+        org.mockito.Mockito.when(enhancement.poll(org.mockito.ArgumentMatchers.any())).thenReturn(MpsEnhanceClient.State.SUCCEEDED);
+        org.mockito.Mockito.when(enhancement.size(org.mockito.ArgumentMatchers.anyString())).thenReturn(123456L);
+        var created=enhance(f,"first");
+        long id=number(created,"$.data.id"), exec=number(created,"$.data.executionId");
+        assertThat(number(enhance(f,"second-tab"),"$.data.id")).isEqualTo(id);
+        run(exec);
+        run(exec);
+        var task=jdbc.queryForMap("select * from video_enhance_task where id=?",id);
+        assertThat(task.get("definition")).isEqualTo(1879556L);
+        storage.upload((String)task.get("output_key"),"enhanced-video".getBytes(StandardCharsets.UTF_8),"video/mp4");
+        run(exec);
+        assertThat(jdbc.queryForObject("select status from ai_execution_task where id=?",String.class,exec))
+            .as("execution %s",jdbc.queryForMap("select status,phase,error_message from ai_execution_task where id=?",exec)).isEqualTo("SUCCEEDED");
+        var output=jdbc.queryForMap("select * from ai_video_result where id=?",task.get("result_id"));
+        assertThat(output).containsEntry("processing_type","VIDEO_ENHANCE").containsEntry("width",1080)
+            .containsEntry("height",1920).containsEntry("is_selected",false).containsEntry("status","ACTIVE");
+        assertThat(jdbc.queryForObject("select current_video_result_id from storyboard where id=?",Long.class,f.storyboard)).isEqualTo(f.video);
+        mvc.perform(get("/api/tenants/"+f.tenant+"/production-tasks/VIDEO_ENHANCE:"+id+"/content").with(authenticated(f.token)))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.sections[2].items[0].url").exists());
+        org.mockito.Mockito.verify(enhancement).submit(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test void usesMeasuredNativeSizeAndBlocksResubmissionOnUnknownOutcome() throws Exception {
+        var f=fixture();
+        org.mockito.Mockito.when(enhancement.inspect(org.mockito.ArgumentMatchers.anyString()))
+            .thenReturn(new MpsEnhanceClient.Media(1080,1920,java.math.BigDecimal.valueOf(4),true));
+        org.mockito.Mockito.when(enhancement.submit(org.mockito.ArgumentMatchers.any())).thenThrow(new IllegalStateException());
+        var created=enhance(f,"first");
+        long id=number(created,"$.data.id");
+        run(number(created,"$.data.executionId"));
+        assertThat(jdbc.queryForObject("select definition from video_enhance_task where id=?",Long.class,id)).isEqualTo(1879557L);
+        assertThat(number(enhance(f,"new-click"),"$.data.id")).isEqualTo(id);
+        mvc.perform(get("/api/projects/"+f.project+"/video-enhance-tasks").param("storyboardIds",String.valueOf(f.storyboard))
+            .header("X-Tenant-Id",f.tenant).with(authenticated(f.token))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data[0].status").value("FAILED")).andExpect(jsonPath("$.data[0].retryable").value(false));
+        org.mockito.Mockito.verify(enhancement).submit(org.mockito.ArgumentMatchers.any());
+    }
+
+    private MvcResult enhance(Fixture f,String key) throws Exception {
+        return mvc.perform(post("/api/projects/"+f.project+"/ai-video-results/"+f.video+"/enhancement")
+            .with(authenticated(f.token)).header("X-Tenant-Id",f.tenant).header("Idempotency-Key",key))
+            .andExpect(status().isOk()).andReturn();
+    }
     @Test void keepsOriginalAndPublishesOneNewVersionEvenAfterTransferFailureAndShowsItInTaskCenter() throws Exception {
         var f=fixture();String body="{\"method\":\"AUTO\",\"quality\":\"PRO\"}";
         var created=create(f,body,"request-1");long id=number(created,"$.data.id"), execution=number(created,"$.data.executionId");

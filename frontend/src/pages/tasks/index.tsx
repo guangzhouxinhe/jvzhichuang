@@ -34,6 +34,7 @@ import ClickToPlayVideo from '@/components/ClickToPlayVideo';
 import LazyMediaImage from '@/components/LazyMediaImage';
 import PointEstimateButton from '@/components/PointEstimateButton';
 import { isPointEstimateCancelled } from '@/services/point-estimate';
+import ScriptTaskRecovery from './ScriptTaskRecovery';
 import {
   type ContentSection,
   controlTask,
@@ -69,6 +70,7 @@ const types: Record<string, string> = {
   IMAGE: '图片生成',
   VIDEO: '视频生成',
   SUBTITLE_ERASE: '字幕擦除',
+  VIDEO_ENHANCE: '画质增强',
   FREE_CREATION: '自由创作',
   VIRTUAL_AVATAR: '虚拟人像',
 };
@@ -116,7 +118,7 @@ function TaskStatusView({ task }: { task: Task }) {
 }
 function TaskTypeIcon({ type }: { type: string }) {
   return <span className={styles.typeIcon} data-kind={type} title={types[type] || '分集任务'}>
-    {type === 'IMAGE' ? <PictureOutlined /> : ['VIDEO', 'VIDEO_DECOMPOSITION', 'SUBTITLE_ERASE', 'VIRTUAL_AVATAR'].includes(type) ? <VideoCameraOutlined /> : type === 'FREE_CREATION' ? <SoundOutlined /> : <FileTextOutlined />}
+    {type === 'IMAGE' ? <PictureOutlined /> : ['VIDEO', 'VIDEO_DECOMPOSITION', 'SUBTITLE_ERASE', 'VIDEO_ENHANCE', 'VIRTUAL_AVATAR'].includes(type) ? <VideoCameraOutlined /> : type === 'FREE_CREATION' ? <SoundOutlined /> : <FileTextOutlined />}
   </span>;
 }
 function TaskTime({ value }: { value?: string }) {
@@ -236,10 +238,10 @@ function ContentSectionView({ section, tenant, taskKey }: { section: ContentSect
     {!media && items.length > 0 && <List size="small" bordered dataSource={items} renderItem={(item) => <List.Item><Typography.Text>{Object.entries(item).filter(([key]) => !['id', 'url', 'thumbnailUrl', 'downloadUrl'].includes(key)).map(([key, value]) => `${resultLabels[key] ?? key}: ${displayField(resultLabels[key] ?? key, value)}`).join(' · ')}</Typography.Text></List.Item>} />}
   </Section>;
 }
-function queryFromUrl(): Query {
+function queryFromUrl(defaultScope = 'mine'): Query {
   const p = new URLSearchParams(window.location.search);
   return {
-    scope: p.get('scope') || 'mine',
+    scope: p.get('scope') || defaultScope,
     page: Math.max(1, Number(p.get('page')) || 1),
     pageSize: Math.min(100, Math.max(1, Number(p.get('pageSize')) || 20)),
     ...Object.fromEntries(
@@ -254,10 +256,10 @@ function queryFromUrl(): Query {
     ),
   };
 }
-function TasksForTeam({ tenant }: { tenant: number }) {
-  const [query, setQuery] = useState<Query>(queryFromUrl);
-  const [draftQuery, setDraftQuery] = useState<Query>(queryFromUrl);
-  const [advanced, setAdvanced] = useState(() => hasAdvancedFilters(queryFromUrl()));
+function TasksForTeam({ tenant, defaultScope }: { tenant: number; defaultScope: string }) {
+  const [query, setQuery] = useState<Query>(() => queryFromUrl(defaultScope));
+  const [draftQuery, setDraftQuery] = useState<Query>(() => queryFromUrl(defaultScope));
+  const [advanced, setAdvanced] = useState(() => hasAdvancedFilters(queryFromUrl(defaultScope)));
   const [selected, setSelected] = useState<string | null>(() =>
     new URLSearchParams(window.location.search).get('task'),
   );
@@ -301,7 +303,7 @@ function TasksForTeam({ tenant }: { tenant: number }) {
   }, [query, selected, parentTask, childPage]);
   useEffect(() => {
     const onPop = () => {
-      const next = queryFromUrl();
+      const next = queryFromUrl(defaultScope);
       setQuery(next);
       setDraftQuery(next);
       setAdvanced(hasAdvancedFilters(next));
@@ -311,7 +313,7 @@ function TasksForTeam({ tenant }: { tenant: number }) {
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  }, [defaultScope]);
   useEffect(() => {
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -386,7 +388,8 @@ function TasksForTeam({ tenant }: { tenant: number }) {
         }
         setDetailError('');
         if (previousStatus && ['QUEUED', 'RUNNING'].includes(previousStatus) && !active(next)) setRevision((value) => value + 1);
-        if (active(next)) timer = setTimeout(load, 5000);
+        if (active(next) || ['PENDING', 'BLOCKED_FUNDS'].includes(next.scriptRecovery?.dispatch.status ?? ''))
+          timer = setTimeout(load, 5000);
       } catch (e) {
         if (!abort.signal.aborted) {
           setDetail(undefined);
@@ -519,7 +522,8 @@ function TasksForTeam({ tenant }: { tenant: number }) {
           </div>
           {advanced && <div className={styles.advancedFilters} id="task-advanced-filters">
             <Select className={styles.stateFilter} variant="outlined" aria-label="任务状态" placeholder="全部状态" allowClear value={draftQuery.statusGroup}
-              options={Object.entries(statuses).map(([value, label]) => ({ value, label }))}
+              options={[...Object.entries(statuses).map(([value, label]) => ({ value, label })),
+                { value: 'SCRIPT_SETTLEMENT_REVIEW', label: '剧本积分待复核' }]}
               onChange={(statusGroup) => updateDraft({ statusGroup })} />
             {page?.canViewTeamTasks && query.scope === 'team' && <Input variant="outlined" aria-label="创建人编号" placeholder="创建人编号" type="number" min={1} className={styles.creatorFilter}
               value={draftQuery.creatorId || ''} onChange={(e) => updateDraft({ creatorId: e.target.value || undefined })} />}
@@ -562,7 +566,7 @@ function TasksForTeam({ tenant }: { tenant: number }) {
           {detail.destination && <Button type="primary" onClick={() => { if (detail.destination) history.push(detail.destination); }}>返回业务</Button>}
           {detail.allowedActions.filter((action) => actions[action]).map((action) => <PointEstimateButton
             tenantId={tenant}
-            operations={action === 'CANCEL' || ['VIRTUAL_AVATAR', 'SUBTITLE_ERASE'].includes(detail.type) ? [] : [{ url: `/api/tenants/${tenant}/production-tasks/${encodeURIComponent(detail.taskKey)}/${action.toLowerCase()}` }]}
+            operations={action === 'CANCEL' || ['VIRTUAL_AVATAR', 'SUBTITLE_ERASE', 'VIDEO_ENHANCE'].includes(detail.type) ? [] : [{ url: `/api/tenants/${tenant}/production-tasks/${encodeURIComponent(detail.taskKey)}/${action.toLowerCase()}` }]}
             key={action} loading={busy} onClick={() => void run(detail, action)}
           >{actions[action]}</PointEstimateButton>)}
         </div>}
@@ -590,6 +594,13 @@ function TasksForTeam({ tenant }: { tenant: number }) {
             </section>
             {detail.resultSummary && <Typography.Paragraph style={{ marginTop: 12 }}>{detail.resultSummary}</Typography.Paragraph>}
             {detail.warningSummary && <Alert type="warning" title={detail.warningSummary} />}
+            {detail.scriptRecovery && <ScriptTaskRecovery key={`${tenant}:${detail.taskKey}`} tenant={tenant}
+              task={detail.taskKey} recovery={detail.scriptRecovery} onUpdated={(updated) => {
+                if (mounted.current && updated.taskKey === selected) {
+                  setDetail(updated);
+                  setRevision((value) => value + 1);
+                }
+              }} />}
             {detail.restricted && <p>当前无项目访问权限，仅展示任务状态和时间。</p>}
             {detail.type === 'FREE_CREATION' && <p>重试和重新生成会按原参数新建任务并确认积分。取消后停止跟踪结果，供应商已产生的用量仍会结算。</p>}
             {contentError && <Alert type="warning" title={contentError} />}
@@ -633,7 +644,8 @@ export default function Tasks() {
     window.history.replaceState({}, '', window.location.pathname);
   }
   return tenant ? (
-    <TasksForTeam key={tenant} tenant={tenant} />
+    <TasksForTeam key={tenant} tenant={tenant}
+      defaultScope={initialState?.tenantPermissions?.includes('PLATFORM_TEAM_READ') ? 'team' : 'mine'} />
   ) : (
     <Alert type="info" title="请先选择创作团队" />
   );

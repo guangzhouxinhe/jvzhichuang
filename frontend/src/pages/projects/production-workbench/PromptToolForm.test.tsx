@@ -7,6 +7,22 @@ vi.mock('./CharacterVoiceModal', () => ({ default: ({ onSaved, onClose }: {
 }) => <div><button type="button" onClick={() => onSaved({ sourceProjectId: 2, resourceType: 'PROJECT_AUDIO_ASSET', resourceId: 50, name: '声音' })}>选用声音</button>
   <button type="button" onClick={onClose}>取消声音选择</button></div> }));
 
+it('estimates dialogue at six characters per second without changing saved text', () => {
+  const save = vi.fn();
+  render(<PromptToolForm type="dialogue" shotId="a" characters={[]}
+    initial={{ type: 'dialogue', shotId: 'a', kind: 'DIALOGUE', text: '“那是当然！恒远发展得不错，不像某些人把公司开倒了。”' }}
+    onSave={save} onCancel={vi.fn()} />);
+  expect(screen.getByText('约 4.5 秒 · 27/300 字')).toBeVisible();
+  const input = screen.getByLabelText('台词内容');
+  fireEvent.change(input, { target: { value: ' 妈，\n您听我说' } });
+  expect(screen.getByText('约 1.0 秒 · 6/300 字')).toBeVisible();
+  const text = '好'.repeat(301);
+  fireEvent.change(input, { target: { value: text } });
+  expect(screen.getByText(/超出建议字数/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '确定' }));
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ text }));
+});
+
 it('selects a dialogue voice and can explicitly disable inheritance', async () => {
   const save = vi.fn();
   render(<PromptToolForm type="dialogue" shotId="a" projectId={2} characters={[{ id: 7, name: '沈念' }]}

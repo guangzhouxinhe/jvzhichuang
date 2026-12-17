@@ -27,7 +27,7 @@ export type SubtitleEraseTask = {
   createdAt?: string;
   result?: AiVideoResult | null;
 };
-export const isEraseActive = (task: SubtitleEraseTask) =>
+export const isEraseActive = (task: Pick<SubtitleEraseTask, 'status'>) =>
   ['PENDING', 'RUNNING'].includes(task.status);
 export const subtitleEraseSource = (projectId: number, resultId: number) =>
   `/api/projects/${projectId}/ai-video-results/${resultId}/playback`;

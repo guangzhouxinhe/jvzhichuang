@@ -1,4 +1,5 @@
 import type { ReferenceConstraint } from './service';
+import { MIN_REFERENCE_SECONDS, shortAudioError } from '@/utils/reference-audio';
 export type ReferenceMetadata = {
   width?: number;
   height?: number;
@@ -53,6 +54,8 @@ export function readReferenceMetadata(
   rule: ReferenceConstraint | undefined,
   signal: AbortSignal,
 ): Promise<ReferenceMetadata> {
+  // Model duration limits apply to the adapted copy, not the uploaded source.
+  if (kind === 'audio') rule = { ...rule, minDurationSeconds: MIN_REFERENCE_SECONDS, maxDurationSeconds: undefined };
   if (
     !rule ||
     ![
@@ -97,7 +100,8 @@ export function readReferenceMetadata(
                 ? { width: element.videoWidth, height: element.videoHeight }
                 : {}),
             };
-      const invalid = referenceMetadataError(metadata, rule);
+      const invalid = (kind === 'audio' && shortAudioError(metadata.durationSeconds))
+        || referenceMetadataError(metadata, rule);
       cleanup();
       if (invalid) reject(new Error(invalid));
       else resolve(metadata);

@@ -471,7 +471,7 @@
   font-size: 11px;
 }
 .statusBadge[data-status="COMPLETED"] {
-  color: #27866b;
+  color: var(--app-color-success);
   background: #eef8f3;
 }
 .statusBadge[data-status="FAILED"] {

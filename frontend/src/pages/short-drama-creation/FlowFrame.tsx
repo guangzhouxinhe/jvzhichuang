@@ -1,31 +1,23 @@
 import { history, useAccess } from '@umijs/max';
-import { App, ConfigProvider, Modal, theme } from 'antd';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { AppInitialState } from '@/app';
 import SidebarAccount from '@/components/SidebarAccount';
 import DownloadCenterEntry from '@/components/SidebarAccount/DownloadCenterEntry';
 import MessageCenterEntry from '@/components/SidebarAccount/MessageCenterEntry';
 import TeamSwitcher from '@/components/TeamSwitcher';
-import { brand } from './examples';
 import FlowIcon from './FlowIcon';
 import { attachTide } from './tide';
 import './flow.css';
 
 type Props = {
+  pathname: string;
   state: AppInitialState;
   onChange: (id: number) => Promise<void>;
   children: ReactNode;
 };
 
-function Navigation({
-  onNavigate,
-  expand,
-}: {
-  onNavigate: () => void;
-  expand: () => void;
-}) {
+function useNavigation(pathname: string, noTeams: boolean) {
   const a = useAccess();
-  const [opened, setOpened] = useState<string[]>([]);
   const groups = [
     {
       title: '创作',
@@ -59,7 +51,11 @@ function Navigation({
       icon: 'admin',
       links: [
         [a.canViewDramas, '剧集管理', '/drama-library'],
-        [a.canViewTeamManagement, '团队管理', '/team/my'],
+        [
+          a.canViewTeamManagement,
+          noTeams ? '开始使用' : '团队管理',
+          '/team/my',
+        ],
         [
           a.canViewAiManagement,
           '管理后台',
@@ -90,6 +86,40 @@ function Navigation({
       ],
     },
   ] as const;
+  const activePath = pathname.startsWith('/script-review/')
+    ? '/script-review-library'
+    : pathname.startsWith('/team/')
+      ? '/team/my'
+      : pathname.replace(/\/$/, '');
+  const matches = (path: string) =>
+    activePath === path || activePath.startsWith(`${path}/`);
+  const group = groups.find((g) => g.links.some(([, , path]) => matches(path)));
+  const label =
+    group?.links.find(([, , path]) => matches(path))?.[1] ??
+    (
+      {
+        '/downloads': '下载中心',
+        '/messages': '消息中心',
+        '/system-audio': '系统音频',
+        '/style-library': '画风库',
+        '/operations': '运营管理',
+      } as Record<string, string>
+    )[activePath] ??
+    '工作台';
+  return { groups, matches, title: group?.title ?? '我的', label };
+}
+
+function Navigation({
+  onNavigate,
+  expand,
+  navigation,
+}: {
+  onNavigate: () => void;
+  expand: () => void;
+  navigation: ReturnType<typeof useNavigation>;
+}) {
+  const { groups, matches } = navigation;
+  const [opened, setOpened] = useState<string[]>([navigation.title]);
   return (
     <nav aria-label="工作台导航">
       {groups.map((group) => {
@@ -127,7 +157,7 @@ function Navigation({
             <div className={icon ? 'children' : ''} hidden={!!icon && !open}>
               {links.map(([allowed, label, path, glyph]) => {
                 if (!allowed) return null;
-                const active = path === '/short-drama-creation';
+                const active = matches(path);
                 return (
                   <button
                     type="button"
@@ -137,13 +167,8 @@ function Navigation({
                     aria-current={active ? 'page' : undefined}
                     onClick={() => {
                       onNavigate();
-                      if (active)
-                        document
-                          .querySelector<HTMLTextAreaElement>(
-                            '.story-flow textarea',
-                          )
-                          ?.focus();
-                      else history.push(path);
+                      if (history.location.pathname !== path)
+                        history.push(path);
                     }}
                   >
                     {glyph && <FlowIcon name={glyph} />}
@@ -159,12 +184,18 @@ function Navigation({
   );
 }
 
-export default function FlowFrame({ state, onChange, children }: Props) {
+export default function FlowFrame({
+  state,
+  onChange,
+  children,
+  pathname,
+}: Props) {
+  const navigation = useNavigation(pathname, state.tenants?.length === 0);
+  const creation = pathname.replace(/\/$/, '') === '/short-drama-creation';
   const [small, setSmall] = useState(
     () => matchMedia('(max-width:860px)').matches,
   );
   const [toggled, setToggled] = useState(false);
-  const [help, setHelp] = useState(false);
   const [playing, setPlaying] = useState(
     () => !matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
@@ -184,125 +215,83 @@ export default function FlowFrame({ state, onChange, children }: Props) {
     narrow.addEventListener('change', resize);
     reduced.addEventListener('change', motion);
     document.addEventListener('keydown', handleEscape);
-    if (canvas.current) tide.current = attachTide(canvas.current);
+    if (creation && canvas.current) tide.current = attachTide(canvas.current);
     return () => {
       narrow.removeEventListener('change', resize);
       reduced.removeEventListener('change', motion);
       document.removeEventListener('keydown', handleEscape);
       tide.current?.dispose();
+      tide.current = undefined;
     };
-  }, []);
-  useEffect(() => tide.current?.play(playing), [playing]);
-  const motionLabel = playing ? '暂停背景动效' : '播放背景动效';
+  }, [creation]);
+  useEffect(() => tide.current?.play(playing && creation), [playing, creation]);
   return (
-    <ConfigProvider
-      theme={{
-        algorithm: theme.darkAlgorithm,
-        token: {
-          colorPrimary: '#50e3dc',
-          colorBgContainer: '#111b25',
-          colorBgElevated: '#161f29',
-          colorText: '#edf4fa',
-          colorTextSecondary: '#9eafbf',
-          colorPrimaryText: '#7bf8df',
-          colorTextLightSolid: '#06252b',
-          borderRadius: 8,
-        },
-      }}
+    <div
+      className={`story-flow ${creation ? 'story-home' : 'flow-shell'} ${toggled ? (small ? 'drawer' : 'compact') : ''}`}
     >
-      <App>
-        <div
-          className={`story-flow ${toggled ? (small ? 'drawer' : 'compact') : ''}`}
-        >
-          {small && toggled && (
-            <div className="shade" onClick={() => setToggled(false)} />
-          )}
-          <aside className="side" inert={small && !toggled}>
-            <div className="brand">
-              <img src={brand} alt="" />
-              <span>剧智创</span>
-            </div>
-            <TeamSwitcher
-              currentTenantId={state.currentTenantId}
-              tenants={state.tenants}
-              onChange={onChange}
-            />
-            <Navigation
-              onNavigate={() => setToggled(false)}
-              expand={() => setToggled(small)}
-            />
-            <div className="account">
-              <SidebarAccount
-                hideUtilities
-                currentUser={state.currentUser}
-                currentTenantId={state.currentTenantId}
-              />
-            </div>
-          </aside>
-          <main className="story-main">
-            <div className="land" aria-hidden="true">
-              <div className={playing ? 'still running' : 'still'} />
-              <canvas ref={canvas} />
-            </div>
-            <header className="top">
-              <div className="crumbs">
-                <button
-                  type="button"
-                  className="square"
-                  title="切换侧栏"
-                  aria-label="切换侧栏"
-                  aria-expanded={small ? toggled : !toggled}
-                  onClick={() => setToggled(!toggled)}
-                >
-                  <FlowIcon name="menu" />
-                </button>
-                <span>创作</span>
-                <FlowIcon name="right" />
-                <b>短剧创作</b>
-              </div>
-              <div className="utilities">
-                <button
-                  type="button"
-                  className="square"
-                  aria-label={motionLabel}
-                  title={motionLabel}
-                  onClick={() => setPlaying(!playing)}
-                >
-                  <FlowIcon name={playing ? 'pause' : 'play'} />
-                </button>
-                <button
-                  type="button"
-                  className="small"
-                  aria-label="帮助中心"
-                  title="帮助中心"
-                  onClick={() => setHelp(true)}
-                >
-                  <FlowIcon name="help" />
-                  <span>帮助中心</span>
-                </button>
-                <span className="sep" />
-                <DownloadCenterEntry />
-                <MessageCenterEntry />
-              </div>
-            </header>
-            {children}
-          </main>
+      {small && toggled && (
+        <div className="shade" onClick={() => setToggled(false)} />
+      )}
+      <aside className="side" inert={small && !toggled}>
+        <div className="brand">
+          <img src="/juxiaozhu-mark.png" alt="" />
+          <span>剧小助</span>
         </div>
-        <Modal
-          title="帮助中心"
-          open={help}
-          onCancel={() => setHelp(false)}
-          footer={null}
-        >
-          <p>
-            输入故事名称和正文，或拖入 TXT、MD、DOCX 文件，正文最多 200,000
-            字。也可以从审核剧本中引用已保存的版本。
-          </p>
-          <p>
-            选择画风、比例和创作设置后，点击「开始创作」进入项目。标题和正文会自动保存在这台设备的当前浏览器中。
-          </p>
-        </Modal>
-      </App>
-    </ConfigProvider>
+        <TeamSwitcher
+          currentTenantId={state.currentTenantId}
+          tenants={state.tenants}
+          onChange={onChange}
+        />
+        <Navigation
+          key={navigation.title}
+          navigation={navigation}
+          onNavigate={() => {
+            if (small) setToggled(false);
+          }}
+          expand={() => setToggled(small)}
+        />
+        <div className="account">
+          <SidebarAccount
+            hideUtilities
+            currentUser={state.currentUser}
+            currentTenantId={state.selectedTenant?.membership === null ? undefined : state.currentTenantId}
+          />
+        </div>
+      </aside>
+      <main className="story-main">
+        <div className="land" aria-hidden="true">
+          <div className={playing && creation ? 'still running' : 'still'} />
+          {creation && <canvas ref={canvas} />}
+        </div>
+        <header className="top">
+          <div className="crumbs">
+            <button
+              type="button"
+              className="square"
+              title="切换侧栏"
+              aria-label="切换侧栏"
+              aria-expanded={small ? toggled : !toggled}
+              onClick={() => setToggled(!toggled)}
+            >
+              <FlowIcon name="menu" />
+            </button>
+            <span>{navigation.title}</span>
+            <FlowIcon name="right" />
+            <b>{navigation.label}</b>
+          </div>
+          <div className="utilities">
+            <DownloadCenterEntry />
+            <MessageCenterEntry />
+          </div>
+        </header>
+        {creation ? (
+          children
+        ) : (
+          <div className="flow-content" data-page={pathname.split('/')[1]}>
+            {children}
+          </div>
+        )}
+      </main>
+    </div>
   );
 }

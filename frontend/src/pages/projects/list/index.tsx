@@ -247,7 +247,7 @@ const ProjectList = () => {
   }
 
   return (
-    <PageContainer>
+    <PageContainer title={false}>
       <div className={styles.toolbar}>
         <div>
           <h1 className={styles.title}>项目列表</h1>

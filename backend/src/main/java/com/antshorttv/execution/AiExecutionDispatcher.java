@@ -97,6 +97,8 @@ public class AiExecutionDispatcher {
                 .and(q -> q.isNull("phase").or().ne("phase", "AUDIO_PREPARE")).and(q->q
                 .eq("business_type", "FREE_CREATION")
                 .apply("exists (select 1 from free_creation f where f.execution_id = ai_execution_task.id and f.external_task_id is " + presence + "null)")
+                .or().eq("business_type", "VIDEO_ENHANCE")
+                .apply("exists (select 1 from video_enhance_task ve where ve.execution_id = ai_execution_task.id and ve.provider_task_id is " + presence + "null)")
                 .or().eq("business_type", "SUBTITLE_ERASE")
                 .apply("exists (select 1 from subtitle_erase_task se where se.execution_id = ai_execution_task.id and se.provider_task_id is " + presence + "null)"));
         }

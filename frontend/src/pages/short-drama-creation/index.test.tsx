@@ -900,7 +900,7 @@ describe('ShortDramaCreationPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '模拟导入' }));
     const editor = screen.getByPlaceholderText(
-      '在这里输入或粘贴剧本、小说，也可以拖入文件…',
+      '在这里输入或粘贴剧本、小说…',
     );
     expect(editor).toHaveValue('引用的版本内容');
     fireEvent.change(editor, { target: { value: '引用后继续编辑' } });

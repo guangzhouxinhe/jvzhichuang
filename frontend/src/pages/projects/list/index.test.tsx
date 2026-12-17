@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   historyPush: vi.fn(),
   canCreateProject: true,
   deleteProject: vi.fn(),
+  confirm: vi.fn(),
   messageError: vi.fn(),
   messageSuccess: vi.fn(),
   queryProjects: vi.fn(),
@@ -52,7 +53,7 @@ vi.mock('@ant-design/icons', () => ({
 vi.mock('antd', () => ({
   Spin: () => <span aria-hidden="true" />,
   App: {
-    useApp: () => ({ message: { error: mocks.messageError, success: mocks.messageSuccess } }),
+    useApp: () => ({ modal: { confirm: mocks.confirm }, message: { error: mocks.messageError, success: mocks.messageSuccess } }),
   },
   Button: ({ children, icon, onClick, type, disabled }: any) => (
     <button
@@ -67,9 +68,6 @@ vi.mock('antd', () => ({
   ),
   Empty: ({ description, children }: any) => <div>{description}{children}</div>,
   Pagination: ({ current, onChange }: any) => <button type="button" aria-label="下一页" onClick={() => onChange(current + 1, 20)}>下一页</button>,
-  Popconfirm: ({ children, description, onConfirm }: any) => (
-    <>{children}<span>{description}</span><span data-testid="popconfirm-confirm" onClick={() => void onConfirm?.()} /></>
-  ),
   Select: ({ value, options, onChange, 'aria-label': label }: any) => (
     <><select multiple aria-label={label} value={value}
       onChange={(event) => onChange(Array.from(event.target.selectedOptions, option => option.value))}>
@@ -374,8 +372,12 @@ describe('ProjectList', () => {
     ).not.toBeInTheDocument();
     const callsBeforeDelete = mocks.queryProjects.mock.calls.length;
 
-    expect(within(menu).getByText('删除后，项目将不再显示在项目列表中。')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('popconfirm-confirm'));
+    mocks.confirm.mockReturnValueOnce({ update: vi.fn() });
+    fireEvent.click(within(menu).getByRole('button', { name: '删除' }));
+    expect(mocks.deleteProject).not.toHaveBeenCalled();
+    const dialog = mocks.confirm.mock.calls[0][0];
+    expect(dialog.content).toMatch(/删除后，项目将从列表中移除。.*清理后无法恢复。/);
+    await dialog.onOk();
 
     await waitFor(() => expect(mocks.deleteProject).toHaveBeenCalledExactlyOnceWith(1));
     expect(mocks.messageSuccess).toHaveBeenCalledWith('项目已删除');

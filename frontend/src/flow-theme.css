@@ -1,0 +1,154 @@
+#root,
+body
+  > :not(.toonflow-workbench)
+  :is(
+    .ant-modal-root,
+    .ant-popover,
+    .ant-drawer,
+    .ant-dropdown,
+    .ant-select-dropdown
+  ) {
+  color-scheme: dark;
+  --flow-shine: linear-gradient(110deg, #3ecbf9, #4ff0ea 60%, #a1f7bb);
+  --app-color-text: #edf4fa;
+  --app-color-text-secondary: #aebdcc;
+  --app-color-text-tertiary: #92a4b7;
+  --app-color-bg-layout: #090c10;
+  --app-color-bg-container: #111b25;
+  --app-color-bg-elevated: #161f29;
+  --app-color-border: #354857;
+  --app-color-border-secondary: #283944;
+  --app-color-primary: #5ae7e9;
+  --app-color-primary-bg: #13363e;
+  --app-color-primary-border: #27626b;
+  --app-color-primary-hover: #91f9e3;
+  --app-color-primary-active: #28c6cd;
+  --app-color-fill-secondary: #1d2b37;
+  --app-color-fill-tertiary: #1a2834;
+  --app-color-fill-quaternary: #1d2a35;
+  --app-color-success: #7be8bd;
+  --app-color-success-text: var(--app-color-success);
+  --app-color-success-border: #25594c;
+  --app-color-success-bg: #12362f;
+  --app-color-warning: #efbd7c;
+  --app-color-warning-text: var(--app-color-warning);
+  --app-color-warning-border: #644d34;
+  --app-color-warning-bg: #382d20;
+  --app-color-error: #ff858d;
+  --app-color-error-text: var(--app-color-error);
+  --app-color-error-border: #663944;
+  --app-color-error-bg: #392128;
+  scrollbar-color: #385060 transparent;
+}
+#root {
+  background: var(--app-color-bg-layout);
+  color: var(--app-color-text);
+}
+.flow-shell .story-main {
+  display: flex;
+  flex-direction: column;
+}
+.flow-shell .story-main > .land {
+  opacity: 0.31;
+  height: 330px;
+}
+.flow-shell .story-main > .top {
+  flex-shrink: 0;
+}
+.flow-content {
+  padding: 14px 30px 32px;
+  flex: 1;
+  min-width: 0;
+}
+.flow-content .ant-pro-page-container-children-container {
+  padding: 0;
+}
+.flow-content .ant-page-header {
+  padding-inline: 0;
+}
+.flow-content :is(h1, h2, .ant-page-header-heading-title) {
+  font-weight: 600 !important;
+  color: var(--app-color-text);
+}
+.flow-content :is(.ant-table-wrapper, .ant-card, .ant-pro-table) {
+  --ant-color-border-secondary: var(--app-color-border-secondary);
+}
+.flow-content .ant-table-wrapper .ant-table-thead > tr > th {
+  background: #182734;
+  color: #b7cbdc;
+}
+:is(#root, .ant-modal, .ant-drawer)
+  .ant-btn-primary:not(.ant-btn-dangerous, .ant-btn-disabled, :disabled) {
+  background: var(--flow-shine);
+  color: #06252b;
+  border-color: transparent;
+  box-shadow: 0 4px 18px #3cded61a;
+  transition:
+    box-shadow 0.18s,
+    filter 0.18s,
+    transform 0.18s;
+}
+:is(#root, .ant-modal, .ant-drawer)
+  .ant-btn-primary:not(.ant-btn-dangerous, .ant-btn-disabled, :disabled):hover {
+  box-shadow: 0 5px 20px #3cded638;
+  filter: brightness(1.08);
+}
+.flow-content .ant-btn-default:not(.ant-btn-dangerous, :disabled):hover {
+  background: #19333b;
+  border-color: #39717d;
+  color: #94f9eb;
+}
+.flow-workbench
+  :is(.storyboard-director-label, .storyboard-canvas-entry):not(:disabled) {
+  color: #86f5e1;
+  background: linear-gradient(110deg, #133044, #13352f);
+  border: 1px solid #337474;
+  border-radius: 7px;
+}
+.flow-workbench
+  :is(.storyboard-director-label, .storyboard-canvas-entry):not(
+    :disabled
+  ):hover {
+  color: #c5fff5;
+  border-color: var(--app-color-primary);
+}
+.flow-workbench .ant-short-sidebar-points {
+  color: var(--app-color-text-secondary);
+}
+.flow-workbench .ant-short-sidebar-points-icon {
+  background: var(--app-color-primary-bg);
+  color: var(--app-color-primary);
+}
+.flow-auth {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.flow-auth main {
+  background:
+    linear-gradient(#090c1099, #090c10 57%),
+    url("/story-flow/wave.webp") center top / auto 55% no-repeat;
+}
+@media (max-width: 860px) {
+  .flow-auth {
+    grid-template-columns: 1fr;
+  }
+  .flow-auth > div {
+    display: none;
+  }
+}
+@media (min-width: 901px) {
+  .flow-content[data-page="free-creation"] {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding-bottom: 20px;
+  }
+  .story-main:has(> .flow-content[data-page="free-creation"]) {
+    height: 100dvh;
+    overflow: hidden;
+  }
+}
+@media (max-width: 860px) {
+  .flow-content {
+    padding: 8px 16px 24px;
+  }
+}

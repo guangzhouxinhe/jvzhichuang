@@ -20,7 +20,9 @@ public class AiExecutionClaimService {
           and exists (select 1 from free_creation f where f.execution_id=ai_execution_task.id
             and f.external_task_id is not null)) or (status='PENDING' and business_type='SUBTITLE_ERASE'
           and exists (select 1 from subtitle_erase_task se where se.execution_id=ai_execution_task.id
-            and se.provider_task_id is not null)) or (status='PENDING'
+            and se.provider_task_id is not null)) or (status='PENDING' and business_type='VIDEO_ENHANCE'
+          and exists (select 1 from video_enhance_task ve where ve.execution_id=ai_execution_task.id
+            and ve.provider_task_id is not null)) or (status='PENDING'
           and exists (select 1 from ai_async_image_task img where img.execution_id=ai_execution_task.id
             and img.status in ('SUBMITTING','PROCESSING'))))
         """;
@@ -55,6 +57,9 @@ public class AiExecutionClaimService {
                 Long.class, executionId) == 1L;
         remoteContinuation |= "SUBTITLE_ERASE".equals(candidate.businessType)
             && jdbc.queryForObject("select count(*) from subtitle_erase_task where execution_id=? and provider_task_id is not null",
+                Long.class, executionId) == 1L;
+        remoteContinuation |= "VIDEO_ENHANCE".equals(candidate.businessType)
+            && jdbc.queryForObject("select count(*) from video_enhance_task where execution_id=? and provider_task_id is not null",
                 Long.class, executionId) == 1L;
         // Async image polling resumes existing paid work even when admission limits have changed.
         remoteContinuation |= jdbc.queryForObject("select count(*) from ai_async_image_task where execution_id=?",

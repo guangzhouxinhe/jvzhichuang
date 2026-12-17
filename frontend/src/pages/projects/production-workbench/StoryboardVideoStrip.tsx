@@ -71,6 +71,7 @@ export default function StoryboardVideoStrip({
           onClick={() => onPreview(result)}
         >
           {result.processingType === 'SUBTITLE_ERASE' ? <span className="subtitle-erase-version-tag">字幕已擦除</span> : null}
+          {result.processingType === 'VIDEO_ENHANCE' ? <span className="subtitle-erase-version-tag video-enhance-tag">画质增强</span> : null}
           <LazyMediaImage src={result.coverUrl || undefined} alt={`分镜${storyboardNo}视频版本${result.id}缩略图`} width="100%" height="100%" preview={false} />
           {result.id === currentResultId ? <span className="storyboard-video-current">当前分镜</span> : null}
         </button>

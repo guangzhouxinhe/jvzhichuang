@@ -64,10 +64,7 @@ import {
   startProjectCoverUpload,
 } from './service';
 import usePlatformStyleGallery from './usePlatformStyleGallery';
-import ExampleGallery from './ExampleGallery';
-import { type Example, examples } from './examples';
 import FlowIcon from './FlowIcon';
-import useStoryDraft from './useStoryDraft';
 
 type DramaRegion = 'domestic' | 'overseas';
 
@@ -110,15 +107,6 @@ const ShortDramaCreationPage = () => {
   const { initialState } = useModel('@@initialState');
   const isAdmin = initialState?.currentUser?.access === 'admin';
   const tenantId = initialState?.currentTenantId ?? getCurrentTenantId();
-  const userId = initialState?.currentUser?.userid;
-  const draft = useStoryDraft(
-    userId && tenantId ? `story-draft:${tenantId}:${userId}` : undefined,
-  );
-  const [example, setExample] = useState<Example>();
-  const [expanded, setExpanded] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const scriptField = useRef<HTMLTextAreaElement>(null);
-  const importFile = useRef<((file: File) => void) | null>(null);
   const [styleOpen, setStyleOpen] = useState(false);
   const [openPanel, setOpenPanel] = useState<'creation' | 'more'>();
   const creationTriggerRef = useRef<HTMLButtonElement>(null);
@@ -137,7 +125,7 @@ const ShortDramaCreationPage = () => {
     return () => document.removeEventListener('keydown', closeOnEscape);
   }, [openPanel]);
   const [activeTab, setActiveTab] = useState<DramaRegion>('domestic');
-  const scriptDraft = draft.text;
+  const [scriptDraft, setScriptDraft] = useState('');
   const [scriptSourceLabel, setScriptSourceLabel] = useState<string>();
   const [coverFileName, setCoverFileName] = useState<string>();
   const [coverPreviewUrl, setCoverPreviewUrl] = useState<string>();
@@ -176,8 +164,6 @@ const ShortDramaCreationPage = () => {
   const lastPaginationScrollVersionRef = useRef(-1);
   const detailRequestRef = useRef(0);
   const [projectForm, setProjectForm] = useState<Partial<ProjectFormValues>>({
-    name: draft.name,
-    scriptName: draft.name,
     coverSource: 'FIRST_FRAME',
     aspectRatio: '16:9',
     videoResolution: '720p',
@@ -333,24 +319,6 @@ const ShortDramaCreationPage = () => {
   const updateForm = (next: Partial<ProjectFormValues>) => {
     setProjectForm((current) => ({ ...current, ...next }));
   };
-  const rename = (name: string) => {
-    draft.setName(name);
-    updateForm({ name, scriptName: name });
-  };
-  useEffect(() => {
-    if (!expanded || example || styleOpen || openPanel) return;
-    const handleEscape = (event: KeyboardEvent) => {
-      if (
-        event.key === 'Escape' &&
-        !event.defaultPrevented &&
-        !document.querySelector('.ant-modal-wrap:not([style*="display: none"])')
-      )
-        setExpanded(false);
-    };
-    document.addEventListener('keydown', handleEscape);
-    return () => document.removeEventListener('keydown', handleEscape);
-  }, [expanded, example, styleOpen, openPanel]);
-
   const openInspirationDetail = async (item: InspirationCreation) => {
     const request = ++detailRequestRef.current;
     setSelectedInspiration(item);
@@ -473,7 +441,6 @@ const ShortDramaCreationPage = () => {
         initialScriptContent: scriptDraft.trim() || undefined,
       };
       const response = await createProject(payload);
-      draft.clear();
       let coverBound = true;
       if (projectForm.coverSource === 'UPLOAD' && coverUploadSessionToken) {
         try {
@@ -691,7 +658,6 @@ const ShortDramaCreationPage = () => {
       </div>
     </section>
   );
-  const fullLabel = expanded ? '收起编辑区' : '展开编辑区';
   const composer = (
     <div className="workspace">
       <header className="intro">
@@ -699,33 +665,7 @@ const ShortDramaCreationPage = () => {
           今天想创作<em>什么样的故事？</em>
         </h1>
       </header>
-      <section
-        className={`editor ${expanded ? 'expanded' : ''} ${dragging ? 'dragging' : ''}`}
-        aria-label="剧本输入与创作配置"
-        onDragOver={(event) => {
-          if (event.dataTransfer.types.includes('Files')) {
-            event.preventDefault();
-            setDragging(true);
-          }
-        }}
-        onDragLeave={(event) => {
-          if (
-            !(
-              event.relatedTarget instanceof Node &&
-              event.currentTarget.contains(event.relatedTarget)
-            )
-          )
-            setDragging(false);
-        }}
-        onDrop={(event) => {
-          setDragging(false);
-          const file = event.dataTransfer.files[0];
-          if (file) {
-            event.preventDefault();
-            importFile.current?.(file);
-          }
-        }}
-      >
+      <section className="editor" aria-label="剧本输入与创作配置">
         <div className="panel-head">
           <FlowIcon name="file" />
           <input
@@ -733,34 +673,23 @@ const ShortDramaCreationPage = () => {
             aria-label="剧本名称"
             maxLength={200}
             placeholder="给故事起个名字"
-            value={draft.name}
-            onChange={(event) => rename(event.target.value)}
+            value={projectForm.scriptName || ''}
+            onChange={(event) =>
+              updateForm({
+                name: event.target.value,
+                scriptName: event.target.value,
+              })
+            }
           />
           <div className="head-tools">
-            <button
-              type="button"
-              className="example"
-              onClick={() => setExample(examples[0])}
-            >
-              <FlowIcon name="example" />
-              示例剧本
-            </button>
             <ScriptContentImport
               className="outline"
               icon={<FlowIcon name="upload" />}
-              fileHandler={importFile}
               currentContent={scriptDraft}
               buttonLabel="导入剧本"
               onImport={(content, sourceLabel) => {
-                draft.setText(content);
+                setScriptDraft(content);
                 setScriptSourceLabel(sourceLabel);
-                if (!draft.name.trim() && sourceLabel.startsWith('已导入：'))
-                  rename(
-                    sourceLabel
-                      .slice(4)
-                      .replace(/\.[^.]+$/, '')
-                      .slice(0, 200),
-                  );
               }}
             />
           </div>
@@ -769,34 +698,19 @@ const ShortDramaCreationPage = () => {
           aria-label="剧本内容"
           className="story-script"
           maxLength={200000}
-          ref={scriptField}
           spellCheck={false}
           onChange={(event) => {
-            draft.setText(event.target.value);
+            setScriptDraft(event.target.value);
             setScriptSourceLabel(undefined);
           }}
-          placeholder="在这里输入或粘贴剧本、小说，也可以拖入文件…"
+          placeholder="在这里输入或粘贴剧本、小说…"
           value={scriptDraft}
         />
         <div className="status">
-          <span>
-            {scriptSourceLabel || draft.status || '支持 TXT、MD、DOCX 文件'}
-          </span>
+          <span>{scriptSourceLabel || '支持 TXT、MD、DOCX 文件'}</span>
           <span className="count">
             {scriptDraft.length.toLocaleString('en-US')} / 200,000 字
           </span>
-          <button
-            type="button"
-            className="square small full"
-            title={fullLabel}
-            aria-label={fullLabel}
-            onClick={() => {
-              setExpanded(!expanded);
-              scriptField.current?.focus({ preventScroll: true });
-            }}
-          >
-            <FlowIcon name={expanded ? 'shrink' : 'expand'} />
-          </button>
         </div>
         <div className="actions">
           <div className="tools">
@@ -915,63 +829,46 @@ const ShortDramaCreationPage = () => {
             </PointEstimateButton>
           </div>
         </div>
-        <div className="dropHint">松开鼠标，导入剧本</div>
       </section>
       <p className="note">
         <FlowIcon name="shield" />
         请确保你拥有所导入剧本的合法版权
       </p>
-      <ExampleGallery
-        selected={example}
-        select={setExample}
-        hasDraft={!!(draft.name.trim() || scriptDraft.trim())}
-        apply={(item) => {
-          rename(item.name);
-          draft.setText(item.text);
-          setScriptSourceLabel(undefined);
-          const style = styleGallery.find((s) => s.name === item.style);
-          if (style) applyStyleSelection(style);
-          scriptField.current?.focus();
-          if (scriptField.current) scriptField.current.scrollTop = 0;
-        }}
-      />
-      {(isAdmin || inspirationGallery.length > 0 || inspirationLoading) && (
-        <section className={styles.inspirationSection}>
-          <Flex align="center" justify="space-between">
-            <h2 className={styles.sectionTitle}>平台灵感</h2>
-            {isAdmin && (
-              <Tooltip title="管理灵感广场">
-                <Button
-                  aria-label="管理灵感广场"
-                  icon={<SettingOutlined />}
-                  type="text"
-                  onClick={() => setManagementOpen(true)}
-                />
-              </Tooltip>
-            )}
-          </Flex>
-          <Spin spinning={inspirationLoading && !inspirationGallery.length}>
-            {inspirationGallery.length ? (
-              <InspirationGallery
-                items={inspirationGallery}
-                onSelect={(item) => {
-                  void openInspirationDetail(item);
-                }}
+      <section className={styles.inspirationSection}>
+        <Flex align="center" justify="space-between">
+          <h2 className={styles.sectionTitle}>灵感广场</h2>
+          {isAdmin && (
+            <Tooltip title="管理灵感广场">
+              <Button
+                aria-label="管理灵感广场"
+                icon={<SettingOutlined />}
+                type="text"
+                onClick={() => setManagementOpen(true)}
               />
-            ) : (
-              <Empty description="暂无灵感内容" />
-            )}
-            {inspirationHasMore && (
-              <div
-                className={styles.inspirationLoadMore}
-                ref={inspirationBottomRef}
-              >
-                {inspirationLoading ? '加载中...' : ''}
-              </div>
-            )}
-          </Spin>
-        </section>
-      )}
+            </Tooltip>
+          )}
+        </Flex>
+        <Spin spinning={inspirationLoading && !inspirationGallery.length}>
+          {inspirationGallery.length ? (
+            <InspirationGallery
+              items={inspirationGallery}
+              onSelect={(item) => {
+                void openInspirationDetail(item);
+              }}
+            />
+          ) : (
+            <Empty description="暂无灵感内容" />
+          )}
+          {inspirationHasMore && (
+            <div
+              className={styles.inspirationLoadMore}
+              ref={inspirationBottomRef}
+            >
+              {inspirationLoading ? '加载中...' : ''}
+            </div>
+          )}
+        </Spin>
+      </section>
     </div>
   );
   const styleModal = (

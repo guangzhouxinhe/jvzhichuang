@@ -27,6 +27,8 @@ public class ProductionTaskController {
     @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.video.SubtitleEraseTaskService subtitleErasure;
     @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.video.VideoEnhanceTaskService enhancement;
+    @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.ai.AsyncImageStorageRecoveryService storageRecovery;
     @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.ai.VideoQueryRecoveryService queryRecovery;
@@ -112,6 +114,7 @@ public class ProductionTaskController {
             case "VIDEO_EPISODE" -> decomposition.retry(tenantId,id,null);
             case "VIRTUAL_AVATAR" -> avatars.retry(tenantId,project,id);
             case "SUBTITLE_ERASE" -> subtitleErasure.retry(tenantId,project,id,request.getHeader("Idempotency-Key"));
+            case "VIDEO_ENHANCE" -> enhancement.retry(tenantId,project,id,request.getHeader("Idempotency-Key"));
             default -> throw ProductionTaskService.denied();
         }
         return ApiResponse.success(service.detail(tenantId,taskKey));

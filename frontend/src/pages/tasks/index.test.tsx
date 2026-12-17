@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   contentItems: vi.fn(),
   children: vi.fn(),
   control: vi.fn(),
+  previewDispatch: vi.fn(),
+  controlDispatch: vi.fn(),
   tenantId: 1,
 }));
 vi.mock('@umijs/max', () => ({
@@ -46,6 +48,8 @@ vi.mock('./service', () => ({
   taskContentItems: mocks.contentItems,
   taskChildren: mocks.children,
   controlTask: mocks.control,
+  previewScriptDispatch: mocks.previewDispatch,
+  controlScriptDispatch: mocks.controlDispatch,
 }));
 beforeEach(() => {
   vi.clearAllMocks();
@@ -77,6 +81,39 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it('shows paused dispatch separately from successful analysis and previews a resume before posting', async () => {
+  const task = {
+    taskKey: 'SCRIPT_ANALYSIS:20', type: 'SCRIPT_ANALYSIS', title: '剧本解析示例',
+    statusGroup: 'SUCCEEDED', childCounts: { total: 0 }, allowedActions: [],
+    scriptRecovery: {
+      executionId: 30,
+      analysis: { status: 'COMPLETED', progress: 100, normalizationStatus: 'SUCCEEDED', recognized: 70, total: 70 },
+      settlement: { status: 'SETTLEMENT_REVIEW_REQUIRED', reason: 'USAGE_UNVERIFIED', frozenPoints: 12, settledPoints: 0,
+        recordedCalls: 9, confirmedCalls: 8, unverifiedAttempts: 0, canReview: false },
+      dispatch: { status: 'PAUSED', total: 70, pending: 70, dispatched: 0, generationFailed: 0, protectedCount: 0,
+        dispatchFailed: 0, blockedFunds: 0, deferred: 0, inFlight: 0, version: 90, controlRevision: 7,
+        reason: '人工暂缓', operator: '管理员', canControl: true },
+    },
+  };
+  mocks.list.mockResolvedValue({ items: [task], total: 1 });
+  mocks.detail.mockResolvedValue(task);
+  mocks.previewDispatch.mockResolvedValue({ episodes: 70, estimatedPoints: 23 });
+  mocks.controlDispatch.mockResolvedValue(task);
+  render(<Tasks />);
+  fireEvent.click(await screen.findByText('剧本解析示例'));
+  expect(await screen.findByText('管理员暂停')).toBeInTheDocument();
+  expect(screen.getByText('待复核 · 用量未核实')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '复核积分' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '恢复派发' }));
+  expect(await screen.findByText(/预计影响 70 集，预计消耗 23 积分/)).toBeInTheDocument();
+  expect(mocks.controlDispatch).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByRole('textbox', { name: '操作原因' }), { target: { value: '可以继续' } });
+  fireEvent.click(screen.getByRole('button', { name: '恢复自动分镜' }));
+  await waitFor(() => expect(mocks.controlDispatch).toHaveBeenCalledWith(
+    1, 'SCRIPT_ANALYSIS:20', { version: 90, revision: 7, paused: false, reason: '可以继续' },
+  ));
 });
 it('loads mine without fetching every row detail and hides team scope for members', async () => {
   render(<Tasks />);

@@ -190,13 +190,13 @@ const ProductionWorkbench = () => {
   }
 
   return (
-    <div style={{ minHeight: boundedWorkspace ? 0 : '100vh', height: boundedWorkspace ? 'calc(100dvh - 32px)' : undefined, display: boundedWorkspace ? 'grid' : undefined, gridTemplateRows: boundedWorkspace ? 'auto minmax(0, 1fr)' : undefined, overflow: boundedWorkspace ? 'hidden' : undefined, background: 'var(--app-color-bg-layout)' }}>
+    <div className="flow-workbench" style={{ minHeight: boundedWorkspace ? 0 : '100vh', height: boundedWorkspace ? 'calc(100dvh - 32px)' : undefined, display: boundedWorkspace ? 'grid' : undefined, gridTemplateRows: boundedWorkspace ? 'auto minmax(0, 1fr)' : undefined, overflow: boundedWorkspace ? 'hidden' : undefined, background: 'var(--app-color-bg-layout)' }}>
       <header
         style={{
           minHeight: 68,
           boxSizing: 'border-box',
           overflowX: boundedWorkspace ? 'auto' : undefined,
-          background: 'var(--app-color-bg-container)',
+          background: 'linear-gradient(100deg, #101b29, #101821 56%, #102428)',
           borderBottom: '1px solid var(--app-color-border)',
           display: 'flex',
           flexWrap: 'wrap',
@@ -391,7 +391,7 @@ const ProductionWorkbench = () => {
                 minWidth: 140,
                 paddingInline: 20,
                 borderRadius: 22,
-                background: '#111111',
+                background: 'var(--flow-shine)',
                 boxShadow: '0 10px 24px rgba(17, 17, 17, 0.22)',
               }}
             >
@@ -411,7 +411,7 @@ const ProductionWorkbench = () => {
           right: 0,
           bottom: 0,
           height: 32,
-          background: 'rgba(255,255,255,0.94)',
+          background: 'var(--app-color-bg-container)',
           borderTop: '1px solid var(--app-color-border-secondary)',
           color: 'var(--app-color-text-tertiary)',
           textAlign: 'center',

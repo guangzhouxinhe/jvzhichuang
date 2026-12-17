@@ -4,8 +4,15 @@ import { VOICE_REFERENCE_CHANGED, type VoiceReferenceChange } from '@/pages/asse
 import type { StoryboardAssetReference, StoryboardPromptNode } from './service';
 
 export type PromptVoiceBinding = Pick<StoryboardAssetReference, 'id' | 'assetType' | 'assetId' | 'variantId'>;
-type VoiceResource = NonNullable<Extract<StoryboardPromptNode, { type: 'voice' }>['voice']>;
-type PromptVoice = { label: string; audio: readonly VoiceResource[] };
+type VoiceResource = NonNullable<Extract<StoryboardPromptNode, { type: 'voice' }>['voice']> & { durationSeconds?: number };
+export type PromptVoice = { label: string; audio: readonly VoiceResource[] };
+
+// Keep picker metadata out of the stored prompt document.
+const pickedDurations = new Map<string, number>();
+const voiceKey = (voice: VoiceResource) => `${voice.sourceProjectId}:${voice.resourceType}:${voice.resourceId}`;
+export function rememberVoiceDuration(voice: VoiceResource) {
+  if (voice.durationSeconds != null) pickedDurations.set(voiceKey(voice), voice.durationSeconds);
+}
 
 export default function usePromptVoiceLabels(projectId: number | undefined, storyboardId: number | undefined,
   nodes: StoryboardPromptNode[], bindings: PromptVoiceBinding[] = []) {
@@ -25,8 +32,10 @@ export function usePromptVoices(projectId: number | undefined, storyboardId: num
     const identity = JSON.stringify([node.voiceMode, node.voice?.sourceProjectId, node.voice?.resourceType, node.voice?.resourceId]);
     const conflict = identities.has(node.speakerId) && identities.get(node.speakerId) !== identity
       || explicit.get(node.speakerId)?.label === '音色设置冲突';
+    const voice: VoiceResource | undefined = node.voice;
     explicit.set(node.speakerId, { label: conflict ? '音色设置冲突' : label,
-      audio: !conflict && node.voiceMode === 'EXPLICIT' && node.voice ? [node.voice] : [] });
+      audio: !conflict && node.voiceMode === 'EXPLICIT' && voice
+        ? [{ ...voice, durationSeconds: voice.durationSeconds ?? pickedDurations.get(voiceKey(voice)) }] : [] });
     identities.set(node.speakerId, identity);
   }
   const pending = new Set(storyboardId ? bindings.filter(binding => binding.assetType === 'CHARACTER' && !binding.id)

@@ -47,8 +47,8 @@ export type TenantSummary = {
   logo?: string | null;
   description?: string | null;
   status: TenantStatus;
-  memberType: MemberType;
-  memberId: number;
+  memberType: MemberType | null;
+  memberId: number | null;
 };
 
 export type AuthSession = {
@@ -81,7 +81,7 @@ export type BootstrapTenantMembership = {
 
 export type SelectedTenantAccess = {
   tenant: TenantSummary;
-  membership: BootstrapTenantMembership;
+  membership: BootstrapTenantMembership | null;
   roles: string[];
   permissions: string[];
 };

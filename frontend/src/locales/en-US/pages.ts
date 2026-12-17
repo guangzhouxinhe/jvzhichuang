@@ -25,7 +25,7 @@ export default {
   'pages.login.loginWith': 'Login with :',
   'pages.login.registerAccount': 'Register Account',
   'pages.welcome.link': 'Welcome',
-  'pages.welcome.celebrationTitle': 'Welcome to Ju Zhi Chuang',
+  'pages.welcome.celebrationTitle': 'Welcome to 剧小助',
   'pages.welcome.alertMessage':
     'Faster and stronger heavy-duty components have been released.',
   'pages.welcome.infoCard.umi.title': 'Learn umi',

@@ -1,10 +1,14 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ReloadOutlined from '@ant-design/icons/ReloadOutlined';
 import type { StoryboardPromptNode } from './service';
-import { type PromptVoiceBinding, usePromptVoices } from './usePromptVoiceLabels';
+import { type PromptVoiceBinding, rememberVoiceDuration, usePromptVoices } from './usePromptVoiceLabels';
+import { audioSeconds, shortAudioError } from '@/utils/reference-audio';
 const CharacterVoiceModal = lazy(() => import('./CharacterVoiceModal'));
 
 export type PromptToolNode = Extract<StoryboardPromptNode, { type: 'duration' | 'dialogue' | 'voice' }>;
+
+const dialogueCharsPerSecond = 6;
+const suggestedDialogueChars = 300;
 
 export default function PromptToolForm({ type, shotId, initial, characters, projectId, storyboardId, assetReferences, voiceNodes = [], onSave, onCancel }: {
   type: PromptToolNode['type']; shotId: string; initial?: PromptToolNode;
@@ -17,6 +21,7 @@ export default function PromptToolForm({ type, shotId, initial, characters, proj
 }) {
   const [seconds, setSeconds] = useState(initial?.type === 'duration' ? String(initial.seconds) : '2');
   const [text, setText] = useState(initial?.type === 'dialogue' ? initial.text : '');
+  const dialogueChars = Array.from(text.replace(/\s/g, '')).length;
   const [kind, setKind] = useState<'DIALOGUE' | 'NARRATION' | 'INNER_OS'>(initial?.type === 'dialogue' ? initial.kind : 'DIALOGUE');
   const initialVoice = initial?.type === 'dialogue' || initial?.type === 'voice' ? initial : undefined;
   const [speaker, setSpeaker] = useState(initialVoice?.speakerId ? String(initialVoice.speakerId) : '');
@@ -64,7 +69,14 @@ export default function PromptToolForm({ type, shotId, initial, characters, proj
   }}>
     {type === 'duration' ? <label>镜头时长<span className="storyboard-duration-input"><input aria-label="镜头时长（秒）" type="number" step="any" min="0.01"
       value={seconds} onChange={event => setSeconds(event.target.value)} /><span aria-hidden="true">秒</span></span></label> : <>
-      {type === 'dialogue' && <label>台词内容<textarea aria-label="台词内容" placeholder="请输入台词" rows={4} value={text} onChange={event => setText(event.target.value)} /></label>}
+      {type === 'dialogue' && <label>
+        台词内容
+        <textarea aria-label="台词内容" placeholder="请输入台词" rows={4} value={text} onChange={event => setText(event.target.value)} />
+        <span className="storyboard-dialogue-count" title={`按每秒 ${dialogueCharsPerSecond} 字估算，含标点，不计空白`}>
+          约 {(dialogueChars / dialogueCharsPerSecond).toFixed(1)} 秒 · {dialogueChars}/{suggestedDialogueChars} 字
+          {dialogueChars > suggestedDialogueChars && <span>（超出建议字数）</span>}
+        </span>
+      </label>}
       <div className="storyboard-tool-fields">
       {type === 'dialogue' && <label>声音类型<select aria-label="声音类型" value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
         <option value="DIALOGUE">对白</option><option value="NARRATION">旁白</option><option value="INNER_OS">内心独白</option>
@@ -83,8 +95,10 @@ export default function PromptToolForm({ type, shotId, initial, characters, proj
       </select></label>
       {effective && !choosingVoice && <section className="storyboard-tool-voice-preview" aria-label="当前参考音色">
         <span role="status">{effective.label}</span>
-        {effective.audio.map(audio => <VoiceSample key={`${speaker}:${audio.sourceProjectId}:${audio.resourceType}:${audio.resourceId}`}
-          voice={audio} />)}
+        {effective.audio.map(audio => <div key={`${speaker}:${audio.sourceProjectId}:${audio.resourceType}:${audio.resourceId}`}>
+          {audio.durationSeconds != null && <small>{shortAudioError(audio.durationSeconds) || audioSeconds(audio.durationSeconds)}</small>}
+          <VoiceSample voice={audio} />
+        </div>)}
       </section>}
       {projectId && <button type="button" disabled={!speaker} onClick={() => setChoosingVoice(true)}>
         {voiceMode === 'EXPLICIT' && voice ? voice.name || '更换音色' : '选择音色'}
@@ -93,6 +107,7 @@ export default function PromptToolForm({ type, shotId, initial, characters, proj
         <CharacterVoiceModal selectionOnly projectId={projectId} characterId={Number(speaker)}
           characterName={characters.find(item => String(item.id) === speaker)?.name || unavailableSpeaker?.speakerName || ''}
           onClose={() => setChoosingVoice(false)} onSaved={audio => {
+            rememberVoiceDuration(audio);
             setVoice({ sourceProjectId: audio.sourceProjectId, resourceType: audio.resourceType, resourceId: audio.resourceId, name: audio.name });
             setVoiceMode('EXPLICIT'); setChoosingVoice(false);
           }} />
@@ -102,7 +117,7 @@ export default function PromptToolForm({ type, shotId, initial, characters, proj
   </form>;
 }
 
-function VoiceSample({ voice }: { voice: NonNullable<Extract<StoryboardPromptNode, { type: 'voice' }>['voice']> }) {
+export function VoiceSample({ voice }: { voice: NonNullable<Extract<StoryboardPromptNode, { type: 'voice' }>['voice']> }) {
   const player = useRef<HTMLAudioElement>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);

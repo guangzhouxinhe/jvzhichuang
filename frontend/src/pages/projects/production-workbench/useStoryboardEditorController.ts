@@ -4,7 +4,7 @@ import { getStoryboardPrompt, getStoryboardScriptText, getStoryboardSavePayload,
   parseStoryboardScriptText, getStoryboardProps, getReferenceDisplayFields,
   preserveReferenceClientKeys, type StoryboardReferenceDisplayFields } from './storyboard-model';
 import { updateStoryboard, replaceStoryboardAssetReferences,
-  type StoryboardShot, type SaveStoryboardValues, type StoryboardAssetReference } from './service';
+  type StoryboardShot, type SaveStoryboardValues, type StoryboardAssetReference, type StoryboardAssetReferenceInput } from './service';
 
 type Callbacks = {
   readShot: (id: number) => StoryboardShot | undefined;
@@ -18,8 +18,8 @@ function isEditConflict(error: unknown) {
   const failure = error as { info?: { errorCode?: string }; response?: { data?: { errorCode?: string } } } | undefined;
   return (failure?.info?.errorCode ?? failure?.response?.data?.errorCode) === 'SCRIPT_VERSION_CONFLICT';
 }
-type Queue = { version: number; tail: Promise<unknown>; values?: SaveStoryboardValues };
-type ReferenceQueue = { tail: Promise<void>; latestVersion: number; pendingCount: number;
+type Queue = { version: number; lastPrompt?: Promise<unknown>; values?: SaveStoryboardValues };
+type ReferenceQueue = { latestVersion: number; pendingCount: number;
   confirmedReferences: StoryboardAssetReference[]; confirmedFields: StoryboardReferenceDisplayFields };
 
 export function createStoryboardEditor(projectId: number, callbacks: Callbacks) {
@@ -30,6 +30,14 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
   const statuses = new Map<number, StoryboardSaveStatus>();
   const revisions = new Map<number, number>();
   const editVersions = new Map<number, string>();
+  const writes = new Map<number, Promise<unknown>>();
+  const enqueue = <T,>(id: number, write: () => Promise<T>) => {
+    const next = (writes.get(id) ?? Promise.resolve()).then(write, write);
+    writes.set(id, next);
+    const done = () => { if (writes.get(id) === next) writes.delete(id); };
+    void next.then(done, done);
+    return next;
+  };
   const dirtyVersions = new Set<number>();
   const listeners = new Map<number, Set<() => void>>();
   let active = true;
@@ -39,7 +47,8 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
     if (active) listeners.get(id)?.forEach((notify) => { notify(); });
   };
   const loadDrafts = (shots: StoryboardShot[]) => {
-    shots = shots.filter((shot) => !dirtyVersions.has(shot.id) || !shot.editVersion || shot.editVersion === editVersions.get(shot.id));
+    shots = shots.filter((shot) => !writes.has(shot.id) &&
+      (!dirtyVersions.has(shot.id) || !shot.editVersion || shot.editVersion === editVersions.get(shot.id)));
     for (const shot of shots) {
       if (shot.editVersion && !dirtyVersions.has(shot.id)) editVersions.set(shot.id, shot.editVersion);
     }
@@ -71,19 +80,22 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
   };
   const persist = (id: number, values: SaveStoryboardValues) => {
     dirtyVersions.add(id);
-    const queue = queues.get(id) || { version: 0, tail: Promise.resolve() };
+    const queue: Queue = queues.get(id) || { version: 0 };
     queues.set(id, queue);
     const version = ++queue.version;
     const revision = revisions.get(id);
     queue.values = values;
     publish(id, 'saving');
-    const next = queue.tail.catch(() => undefined).then(async () => {
+    const next = enqueue(id, async () => {
       const editVersion = editVersions.get(id);
       const result = await (editVersion ? updateStoryboard(projectId, id, values, editVersion) : updateStoryboard(projectId, id, values));
-      if (typeof result?.data === 'string') editVersions.set(id, result.data);
+      if (typeof result?.data === 'string') {
+        editVersions.set(id, result.data);
+        if (active) callbacks.patchShot(id, { editVersion: result.data });
+      }
       return result;
     });
-    queue.tail = next;
+    queue.lastPrompt = next;
     void next.then(() => {
       if (queue.version === version && revisions.get(id) === revision) {
         dirtyVersions.delete(id);
@@ -115,14 +127,21 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
     drafts.set((all) => ({ ...all, [shot.id]: savedDraft }));
     const patch = { ...next, videoPrompt: savedDraft.videoPrompt, promptDocument: savedDraft.promptDocument };
     if (active && !useSnapshot) callbacks.patchShot(shot.id, patch);
-    const saving = persist(shot.id, getStoryboardSavePayload(next, {
+    const payload = getStoryboardSavePayload(next, {
       videoPrompt: savedDraft.videoPrompt, promptDocument: savedDraft.promptDocument,
-    }));
+    });
+    // A queued prompt may have captured optimistic bindings that later changed or rolled back.
+    if (referenceSaveStates.current.has(shot.id)) {
+      payload.characters = values.characters;
+      payload.scene = values.scene;
+      payload.props = values.props;
+    }
+    const saving = persist(shot.id, payload);
     try {
       await saving;
-      if (active && useSnapshot) callbacks.patchShot(shot.id, patch);
+      if (active && useSnapshot) callbacks.patchShot(shot.id, { ...patch, editVersion: editVersions.get(shot.id) });
       sources.current[shot.id] = confirmedDraft;
-      if (queues.get(shot.id)?.tail === saving) {
+      if (queues.get(shot.id)?.lastPrompt === saving) {
         const currentDraft = drafts.get(shot.id);
         const dirty = currentDraft.scriptText !== confirmedDraft.scriptText
           || currentDraft.videoPrompt !== confirmedDraft.videoPrompt
@@ -134,7 +153,7 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
       return true;
     } catch (error) {
       // The user's draft remains editable. An older failed request never rolls it back.
-      if (active && queues.get(shot.id)?.tail === saving) callbacks.message.error(isEditConflict(error) ? conflictMessage : '分镜保存失败');
+      if (active && queues.get(shot.id)?.lastPrompt === saving) callbacks.message.error(isEditConflict(error) ? conflictMessage : '分镜保存失败');
       return false;
     }
   };
@@ -143,6 +162,23 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
     if (!scriptText || scriptText === getStoryboardScriptText(shot)) return;
     if (await saveFields(shot, parseStoryboardScriptText(shot, scriptText)) && active) await callbacks.refresh();
   };
+  const saveReferences = (shot: StoryboardShot, references: StoryboardAssetReferenceInput[]) =>
+    enqueue(shot.id, async () => {
+      const version = editVersions.get(shot.id) ?? shot.editVersion;
+      try {
+        const response = await (version
+          ? replaceStoryboardAssetReferences(projectId, shot.id, references, version)
+          : replaceStoryboardAssetReferences(projectId, shot.id, references));
+        if (response.editVersion) {
+          editVersions.set(shot.id, response.editVersion);
+          if (active) callbacks.patchShot(shot.id, { editVersion: response.editVersion });
+        }
+        return response;
+      } catch (error) {
+        if (isEditConflict(error)) publish(shot.id, 'conflict');
+        throw error;
+      }
+    });
   const replaceReferences = async (storyboard: StoryboardShot, references: StoryboardAssetReference[]) => {
     const previousReferences = storyboard.assetReferences || [];
     const displayFields = getReferenceDisplayFields(references);
@@ -157,7 +193,7 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
     applyReferences(pendingReferences);
     let saveState = referenceSaveStates.current.get(storyboard.id);
     if (!saveState) {
-      saveState = { tail: Promise.resolve(), latestVersion: 0, pendingCount: 0,
+      saveState = { latestVersion: 0, pendingCount: 0,
         confirmedReferences: previousReferences, confirmedFields: {
           characters: storyboard.characters, scene: storyboard.scene, props: getStoryboardProps(storyboard),
         } };
@@ -166,35 +202,30 @@ export function createStoryboardEditor(projectId: number, callbacks: Callbacks) 
     const currentSaveState = saveState;
     const version = ++currentSaveState.latestVersion;
     currentSaveState.pendingCount += 1;
-    currentSaveState.tail = currentSaveState.tail.then(async () => {
-      try {
-        const response = await replaceStoryboardAssetReferences(projectId, storyboard.id, references.map((reference) => ({
-          assetType: reference.assetType, assetId: reference.assetId, variantId: reference.variantId,
-          referenceRole: reference.referenceRole, sortOrder: reference.sortOrder, sourceName: reference.sourceName,
-        })));
-        const savedReferences = preserveReferenceClientKeys(pendingReferences, response.data || references);
-        currentSaveState.confirmedReferences = savedReferences;
-        currentSaveState.confirmedFields = getReferenceDisplayFields(savedReferences);
-        if (active && version === currentSaveState.latestVersion) {
-          applyReferences(savedReferences, currentSaveState.confirmedFields);
-          callbacks.message.success('素材引用已保存');
-        }
-      } catch {
-        if (active && version === currentSaveState.latestVersion) {
-          applyReferences(currentSaveState.confirmedReferences, currentSaveState.confirmedFields);
-          callbacks.message.error('素材引用保存失败');
-        }
-      } finally {
-        currentSaveState.pendingCount -= 1;
-        if (!currentSaveState.pendingCount && referenceSaveStates.current.get(storyboard.id) === currentSaveState) {
-          referenceSaveStates.current.delete(storyboard.id);
-        }
+    try {
+      const response = await saveReferences(storyboard, references.map((reference) => ({
+        assetType: reference.assetType, assetId: reference.assetId, variantId: reference.variantId,
+        referenceRole: reference.referenceRole, sortOrder: reference.sortOrder, sourceName: reference.sourceName,
+      })));
+      const savedReferences = preserveReferenceClientKeys(pendingReferences, response.data || references);
+      currentSaveState.confirmedReferences = savedReferences;
+      currentSaveState.confirmedFields = getReferenceDisplayFields(savedReferences);
+      if (active && version === currentSaveState.latestVersion) {
+        applyReferences(savedReferences, currentSaveState.confirmedFields);
+        callbacks.message.success('素材引用已保存');
       }
-    });
-    await currentSaveState.tail;
+    } catch (error) {
+      if (active && version === currentSaveState.latestVersion) {
+        applyReferences(currentSaveState.confirmedReferences, currentSaveState.confirmedFields);
+        callbacks.message.error(isEditConflict(error) ? conflictMessage : '素材引用保存失败');
+      }
+    } finally {
+      currentSaveState.pendingCount -= 1;
+      if (!currentSaveState.pendingCount) referenceSaveStates.current.delete(storyboard.id);
+    }
   };
   return {
-    drafts, sources, loadDrafts, updateDraft, markSnapshotEdited, persist, saveFields, saveScript, replaceReferences,
+    drafts, sources, loadDrafts, updateDraft, markSnapshotEdited, persist, saveFields, saveScript, replaceReferences, saveReferences,
     editVersionFor: (id: number) => editVersions.get(id),
     getStatus: (id: number): StoryboardSaveStatus => statuses.get(id) || 'idle',
     subscribeStatus: (id: number, notify: () => void) => {

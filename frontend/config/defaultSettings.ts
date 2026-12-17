@@ -15,8 +15,8 @@ const Settings: ProLayoutProps & {
   fixedHeader: true,
   fixSiderbar: true,
   colorWeak: false,
-  title: '剧智创',
-  logo: '/juzhichuang-logo-mark.png',
+  title: '剧小助',
+  logo: '/juxiaozhu-mark.png',
   iconfontUrl: '',
   token: {
     // 参见ts声明，demo 见文档，通过token 修改样式
