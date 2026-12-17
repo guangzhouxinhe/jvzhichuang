@@ -79,6 +79,10 @@ class GptProtoVideoProviderAdapterTest {
             assertEquals(30, seedance25.path("duration").asInt());
             assertEquals("16:9", seedance25.path("aspect_ratio").asText());
             assertFalse(seedance25.has("camera_fixed"));
+            assertTrue(seedance25.path("is_upload_oss").booleanValue());
+            assertFalse(fast.has("is_upload_oss"));
+            assertFalse(mini.has("is_upload_oss"));
+            assertFalse(happy.has("is_upload_oss"));
 
             assertEquals(AiProviderExecutionState.ACCEPTED, adapter.poll("test-123").outcome());
             assertEquals("https://example.test/video.mp4", adapter.poll("test-123").response().videoUrl());
@@ -90,8 +94,21 @@ class GptProtoVideoProviderAdapterTest {
             task.firstFrameUrl = "https://example.test/reference.png";
             adapter.submit(model(GptProtoVideoProviderAdapter.HAPPY), task);
             assertTrue(requests.get(6).path.endsWith("/image-to-video"));
+            adapter.submit(model(GptProtoVideoProviderAdapter.SEEDANCE_25), task);
+            assertTrue(requests.get(7).path.endsWith("/image-to-video"));
+            assertTrue(json.readTree(requests.get(7).body).path("is_upload_oss").booleanValue());
+            task.firstFrameUrl = null;
+            task.requestSnapshotJson = """
+                {"references":[
+                    {"reference":{"mediaType":"IMAGE"},"providerUrl":"https://example.test/asset.png"},
+                    {"reference":{"mediaType":"IMAGE"},"providerUrl":"https://example.test/scene.png"}
+                ]}
+                """;
+            adapter.submit(model(GptProtoVideoProviderAdapter.SEEDANCE_25), task);
+            assertTrue(requests.get(8).path.endsWith("/reference-to-video"));
+            assertTrue(json.readTree(requests.get(8).body).path("is_upload_oss").booleanValue());
             assertThrows(IOException.class, () -> adapter.poll("../unrelated"));
-            assertEquals(7, requests.size());
+            assertEquals(9, requests.size());
         } finally {
             server.stop(0);
         }
