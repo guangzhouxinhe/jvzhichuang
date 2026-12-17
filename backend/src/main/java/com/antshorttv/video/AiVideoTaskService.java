@@ -1955,7 +1955,7 @@ public class AiVideoTaskService {
             "mp4"
         );
         com.antshorttv.storage.StoredObject pulled = null;
-        if (GptProtoVideoProviderAdapter.CODE.equals(task.providerCode)) {
+        if (AiVideoProviderAdapter.supportsCosPull(task.providerCode)) {
             task.executionPhase = "STORE";
             task.heartbeatAt = now;
             task.executionTimeoutAt = now.plusMinutes(45);
@@ -1967,7 +1967,7 @@ public class AiVideoTaskService {
                 throw new IllegalStateException("Video task execution claim was lost: " + task.id);
             }
             updateExecutionPhase(task.executionId, "STORE", 90);
-            pulled = objectStorageService.pullGptProtoVideo(providerResult.videoUrl(), result.storagePath);
+            pulled = objectStorageService.pullGeneratedVideo(providerResult.videoUrl(), result.storagePath);
         }
         long fileSize = pulled == null ? writeVideoFile(result.storagePath, providerResult.videoUrl()) : pulled.size();
         result.videoUrl = materialFileAccessService.publicUrl(result.storagePath);

@@ -20,6 +20,11 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class AiVideoProviderAdapter {
+    public static boolean supportsCosPull(String providerCode) {
+        return com.antshorttv.ai.VolcengineProviderCodes.isArk(providerCode)
+            || GptProtoVideoProviderAdapter.CODE.equals(providerCode);
+    }
+
     private final AiSecretCodec secretCodec;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;

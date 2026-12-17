@@ -259,9 +259,9 @@ public class FreeCreationMediaService {
         try {
             boolean image="IMAGE".equals(creation.mediaType);
             StoredObject pulled=null;
-            if("VIDEO".equals(creation.mediaType) && com.antshorttv.video.GptProtoVideoProviderAdapter.CODE.equals(creation.providerCode)) {
+            if("VIDEO".equals(creation.mediaType) && com.antshorttv.video.AiVideoProviderAdapter.supportsCosPull(creation.providerCode)) {
                 var target=keys.tenantOriginal(creation.tenantId,"free-creations",creation.id,"output-"+index,creation.createdAt.toLocalDate(),"mp4");
-                pulled=storage.pullGptProtoVideo(url,target);
+                pulled=storage.pullGeneratedVideo(url,target);
             }
             if(pulled==null) file=Files.createTempFile("free-creation-",image?".image":".mp4");
             if(image && url.startsWith("data:image/")) {

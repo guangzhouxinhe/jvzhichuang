@@ -20,7 +20,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-public class GptProtoOrigin {
+public class VideoOrigin {
+    // Keep the staging prefix in sync with the deployed COS rule in ops/gptproto-origin.xml.
     private static final String PREFIX = "uploads/gptproto-origin/";
     private final ConcurrentHashMap<String, URI> pending = new ConcurrentHashMap<>();
     private final HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER)
@@ -28,7 +29,7 @@ public class GptProtoOrigin {
     private final COS cos;
     private final ObjectStorageProperties properties;
 
-    public GptProtoOrigin(COS cos, ObjectStorageProperties properties) {
+    public VideoOrigin(COS cos, ObjectStorageProperties properties) {
         this.cos = cos;
         this.properties = properties;
     }
@@ -88,7 +89,7 @@ public class GptProtoOrigin {
         } catch (InterruptedException interrupted) {
             throw interrupted;
         } catch (Exception failure) {
-            LoggerFactory.getLogger(getClass()).warn("GPTProto COS pull fallback: {}", failure.getClass().getSimpleName());
+            LoggerFactory.getLogger(getClass()).warn("Video COS pull fallback: {}", failure.getClass().getSimpleName());
             return null;
         } finally {
             pending.remove(ticket);
