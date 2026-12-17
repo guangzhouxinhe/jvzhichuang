@@ -1303,8 +1303,9 @@ public class AiVideoTaskService {
         if (!(sandAi ? List.of("21:9", "16:9", "4:3", "1:1", "3:4", "9:16") : SUPPORTED_ASPECT_RATIOS).contains(aspectRatio)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "项目视频比例不受支持。");
         }
-        String resolution = sandAi || (gptProto && GptProtoVideoProviderAdapter.HAPPY.equals(route.model().getModelCode()))
-            ? "1080p" : firstNonBlank(request.resolution(), project.videoResolution, "720p").toLowerCase();
+        boolean happyWan = gptProto && GptProtoVideoProviderAdapter.HAPPY.equals(route.model().getModelCode());
+        String resolution = sandAi ? "1080p" : firstNonBlank(request.resolution(),
+            happyWan ? "1080p" : project.videoResolution, "720p").toLowerCase();
         if (sandAi && (duration < 4 || duration > 30)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Magi-2 视频时长必须为 4 至 30 秒。");
         }

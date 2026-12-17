@@ -71,13 +71,13 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
         boolean durationSupported = model != null && switch (model) {
             case STANDARD, FAST, MINI -> seconds >= 4 && seconds <= 15;
             case SEEDANCE_25 -> seconds >= 4 && seconds <= 30;
-            case HAPPY -> seconds == 5;
+            case HAPPY -> seconds >= 2 && seconds <= 45;
             default -> false;
         };
         if (!durationSupported
-            || !(HAPPY.equals(model) ? "1080p".equalsIgnoreCase(resolution)
-                : "480p".equalsIgnoreCase(resolution) || "720p".equalsIgnoreCase(resolution)
-                    || ((STANDARD.equals(model) || SEEDANCE_25.equals(model)) && "1080p".equalsIgnoreCase(resolution))
+            || !("480p".equalsIgnoreCase(resolution) || "720p".equalsIgnoreCase(resolution)
+                    || ((HAPPY.equals(model) || STANDARD.equals(model) || SEEDANCE_25.equals(model))
+                        && "1080p".equalsIgnoreCase(resolution))
                     || (STANDARD.equals(model) && "4k".equalsIgnoreCase(resolution)))
             || ratio == null || !RATIOS.contains(ratio) || (!HAPPY.equals(model) && "adaptive".equals(ratio))
             || (watermark && !HAPPY.equals(model))) {
