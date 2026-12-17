@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 
 class GptProtoVideoProviderAdapterTest {
     @Test
-    void mapsFourModelRequestsAndPollsExistingIdUntilResult() throws Exception {
+    void requestsOssForAllVideoModelsAndPollsExistingIdUntilResult() throws Exception {
         ObjectMapper json = new ObjectMapper();
         List<Request> requests = Collections.synchronizedList(new ArrayList<>());
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -79,10 +79,6 @@ class GptProtoVideoProviderAdapterTest {
             assertEquals(30, seedance25.path("duration").asInt());
             assertEquals("16:9", seedance25.path("aspect_ratio").asText());
             assertFalse(seedance25.has("camera_fixed"));
-            assertTrue(seedance25.path("is_upload_oss").booleanValue());
-            assertFalse(fast.has("is_upload_oss"));
-            assertFalse(mini.has("is_upload_oss"));
-            assertFalse(happy.has("is_upload_oss"));
 
             assertEquals(AiProviderExecutionState.ACCEPTED, adapter.poll("test-123").outcome());
             assertEquals("https://example.test/video.mp4", adapter.poll("test-123").response().videoUrl());
@@ -96,7 +92,6 @@ class GptProtoVideoProviderAdapterTest {
             assertTrue(requests.get(6).path.endsWith("/image-to-video"));
             adapter.submit(model(GptProtoVideoProviderAdapter.SEEDANCE_25), task);
             assertTrue(requests.get(7).path.endsWith("/image-to-video"));
-            assertTrue(json.readTree(requests.get(7).body).path("is_upload_oss").booleanValue());
             task.firstFrameUrl = null;
             task.requestSnapshotJson = """
                 {"references":[
@@ -106,9 +101,14 @@ class GptProtoVideoProviderAdapterTest {
                 """;
             adapter.submit(model(GptProtoVideoProviderAdapter.SEEDANCE_25), task);
             assertTrue(requests.get(8).path.endsWith("/reference-to-video"));
-            assertTrue(json.readTree(requests.get(8).body).path("is_upload_oss").booleanValue());
+            adapter.submit(model(GptProtoVideoProviderAdapter.STANDARD), task);
+            for (Request request : requests) {
+                if ("POST".equals(request.method)) {
+                    assertTrue(json.readTree(request.body).path("is_upload_oss").booleanValue(), request.path);
+                }
+            }
             assertThrows(IOException.class, () -> adapter.poll("../unrelated"));
-            assertEquals(9, requests.size());
+            assertEquals(10, requests.size());
         } finally {
             server.stop(0);
         }

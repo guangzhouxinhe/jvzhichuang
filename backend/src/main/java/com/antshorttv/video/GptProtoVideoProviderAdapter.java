@@ -92,7 +92,8 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
         validate(code, seconds, task.resolution, task.aspectRatio, Boolean.TRUE.equals(task.watermark));
         String prompt = task.compiledPrompt == null || task.compiledPrompt.isBlank() ? task.prompt : task.compiledPrompt;
         var payload = json.createObjectNode().put("prompt", prompt).put("duration", seconds)
-            .put("generate_audio", !Boolean.FALSE.equals(task.generateAudio));
+            .put("generate_audio", !Boolean.FALSE.equals(task.generateAudio))
+            .put("is_upload_oss", true);
         String vendor;
         if (HAPPY.equals(code)) {
             vendor = "alibaba";
@@ -103,7 +104,6 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
             payload.put("aspect_ratio", task.aspectRatio).put("resolution", task.resolution.toLowerCase(Locale.ROOT))
                 .put("seed", task.randomSeed == null ? -1 : task.randomSeed);
             if (MINI.equals(code)) payload.put("camera_fixed", false);
-            if (SEEDANCE_25.equals(code)) payload.put("is_upload_oss", true);
         }
         String scene = addMedia(code, task, payload);
         JsonNode data = send(request(vendor + "/" + code + "/" + scene)
