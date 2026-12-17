@@ -30,6 +30,7 @@ import org.springframework.stereotype.Component;
 public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
     public static final String CODE = "GPTPROTO";
     public static final String FAST = "dreamina-seedance-2-0-fast-260128";
+    public static final String STANDARD = "dreamina-seedance-2-0-260128";
     public static final String MINI = "dreamina-seedance-2-0-mini-260615";
     public static final String SEEDANCE_25 = "dreamina-seedance-2-5-260628";
     public static final String HAPPY = "happywan-prime";
@@ -67,9 +68,8 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
     }
 
     public void validate(String model, int seconds, String resolution, String ratio, boolean watermark) {
-        boolean seedance25 = SEEDANCE_25.equals(model);
         boolean durationSupported = model != null && switch (model) {
-            case FAST, MINI -> seconds >= 4 && seconds <= 15;
+            case STANDARD, FAST, MINI -> seconds >= 4 && seconds <= 15;
             case SEEDANCE_25 -> seconds >= 4 && seconds <= 30;
             case HAPPY -> seconds == 5;
             default -> false;
@@ -77,7 +77,8 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
         if (!durationSupported
             || !(HAPPY.equals(model) ? "1080p".equalsIgnoreCase(resolution)
                 : "480p".equalsIgnoreCase(resolution) || "720p".equalsIgnoreCase(resolution)
-                    || (seedance25 && "1080p".equalsIgnoreCase(resolution)))
+                    || ((STANDARD.equals(model) || SEEDANCE_25.equals(model)) && "1080p".equalsIgnoreCase(resolution))
+                    || (STANDARD.equals(model) && "4k".equalsIgnoreCase(resolution)))
             || ratio == null || !RATIOS.contains(ratio) || (!HAPPY.equals(model) && "adaptive".equals(ratio))
             || (watermark && !HAPPY.equals(model))) {
             throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "所选 GPTProto 模型不支持此时长、分辨率、比例或水印设置。");
