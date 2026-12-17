@@ -27,7 +27,7 @@ export type CreationModel = {
   configStatus: 'configured' | 'absent' | 'invalid';
   quality?: string;
   outputFormat?: string;
-  duration?: { min: number; max: number; intelligent?: boolean };
+  duration?: { min: number; max: number; default?: number; intelligent?: boolean };
   resolutions: string[];
   references: {
     image?: ReferenceConstraint;
@@ -194,6 +194,10 @@ function readConfiguration(
           const max = number(video.duration.max, true);
           if (min !== undefined && max !== undefined && min <= max) {
             result.duration = { min, max };
+            const initial = video.duration.default;
+            if (typeof initial === 'number' && Number.isInteger(initial) && initial >= min && initial <= max) {
+              result.duration.default = initial;
+            }
             if (typeof video.duration.intelligent === 'boolean') {
               result.duration.intelligent = video.duration.intelligent;
             } else if (video.duration.intelligent !== undefined) invalid = true;

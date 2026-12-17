@@ -26,7 +26,9 @@ export function newDraft(model?: CreationModel): CreationDraft {
     parameters:
       model?.serviceType === 'VIDEO'
         ? {
-            ...(model.duration ? { durationSeconds: model.duration.min } : {}),
+            ...(model.duration
+              ? { durationSeconds: model.duration.default ?? model.duration.min }
+              : {}),
             ...(model.resolutions[0]
               ? { resolution: model.resolutions[0] }
               : {}),
