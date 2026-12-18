@@ -47,6 +47,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,6 +56,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class WorkflowAgentRunner {
     private static final int ASSET_SAVE_CORRECTIONS = 2;
+    private static final String ASSET_SEARCH_PAGE = "search_script_assets_page";
     private static final int STORYBOARD_SAVE_CORRECTIONS = 1;
     private static final int ASSET_MIN_STEPS = 1 + 2 * (1 + ASSET_SAVE_CORRECTIONS);
     private static final int STORYBOARD_MIN_STEPS =
@@ -377,6 +379,9 @@ public class WorkflowAgentRunner {
             scopeGuard.requireExecutionActive(input);
             AiInvocationResult<AiTextResponse> result;
             int modelStep = ++stepNo;
+            var providerTools = activeProviderTools(assetIdentityReview ? allowedTools.stream()
+                .filter(tool -> "save_episode_assets".equals(tool.code())).toList() : allowedTools,
+                splitting, runState, agent.code(), contract);
             try {
                 result = invocation.invokeText(AiInvocationRequest.text()
                     .tenantId(input.tenantId())
@@ -399,9 +404,7 @@ public class WorkflowAgentRunner {
                         null, null, agent.temperature().doubleValue(), agent.maxTokens(), null, false,
                         null, Math.min(remainingSeconds(deadline), stageRequestTimeoutSeconds(agent.code())),
                         0,
-                        messages, activeProviderTools(assetIdentityReview ? allowedTools.stream()
-                            .filter(tool -> "save_episode_assets".equals(tool.code())).toList() : allowedTools, splitting, runState,
-                            agent.code(), contract),
+                        messages, providerTools,
                         disableThinking(agent.code(), splitting) ? "disabled" : null,
                         input.promptCacheKey(), input.promptCacheOptions()
                     ))
@@ -459,6 +462,11 @@ public class WorkflowAgentRunner {
             messages.add(AiChatMessage.assistantToolCalls(calls));
             for (int callIndex = 0; callIndex < calls.size(); callIndex++) {
                 AiToolCall call = calls.get(callIndex);
+                // Keep the provider's call in chat history, but authorize and execute the registered tool.
+                if (ASSET_SEARCH_PAGE.equals(call.code()) && "short-drama-asset-recognition".equals(agent.code())
+                    && providerTools.stream().anyMatch(tool -> ASSET_SEARCH_PAGE.equals(tool.code()))) {
+                    call = new AiToolCall(call.id(), "search_script_assets", call.argumentsJson());
+                }
                 if (stepNo >= maxSteps) {
                     throw new BusinessException(ErrorCode.WORKFLOW_AGENT_STEP_LIMIT,
                         "Agent 已达到最大执行步数 " + maxSteps + "，停止执行后续工具。");
@@ -915,11 +923,12 @@ public class WorkflowAgentRunner {
         } else if ("short-drama-asset-recognition".equals(agent.code())) {
             prompt.append("\n# 资产识别工具执行协议\n")
                 .append("服务端已完成唯一正文读取 read_current_episode，不要再次读取正文。")
-                .append("读取后允许按需使用本次已授权的 search_script_assets 和 read_asset_details，")
+                .append("读取后允许按需使用本次已授权的 search_script_assets、search_script_assets_page 和 read_asset_details，")
                 .append("只用于可信作用域内的资产身份、别名、形态及已有提示词匹配；剧情事实仍只能来自当前剧集。")
                 .append("预加载目录是有界候选，未命中不等于不存在；新建前先检索，遵守 assetScope 与 assetPromptPolicy。")
                 .append("同一轮先收集全部待匹配规范名和明确别名，优先用 search_script_assets 的 queries 数组一次批量查重，")
                 .append("每项包含 assetType 与 query，最多50项，可混合类型；results 与请求顺序对应，保留未命中和歧义。")
+                .append("search_script_assets 顶层只传 queries。单项翻页改用 search_script_assets_page，传原查询及对应 nextCursor 作为 cursor。")
                 .append("不要将同一轮清单逐个搜索；只有分页、遗漏或响应超限时补充调用。已有可信候选无需重复查询。")
                 .append("需要详情时合并 read_asset_details，信息足够则直接保存，为保存与必要纠错预留步数。")
                 .append("多个候选时必须核对身份依据，不能只凭同名选择assetKey；证据不足则assetKey留空、deferIdentity=true独立保存，交给全剧归一。")
@@ -937,9 +946,32 @@ public class WorkflowAgentRunner {
     }
 
     private AiToolDefinition providerTool(WorkflowToolDefinition tool, JsonNode schema) {
-        return new AiToolDefinition(tool.code(), tool.description(), json.convertValue(
+        return providerTool(tool.code(), tool.description(), schema);
+    }
+
+    private AiToolDefinition providerTool(String code, String description, JsonNode schema) {
+        return new AiToolDefinition(code, description, json.convertValue(
             schema, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {}
         ));
+    }
+
+    private Stream<AiToolDefinition> assetProviderTools(WorkflowToolDefinition tool) {
+        if (!"search_script_assets".equals(tool.code()) || !tool.inputSchema().path("properties").has("queries")) {
+            return Stream.of(providerTool(tool));
+        }
+        // Some providers populate every optional field, so never advertise mutually exclusive inputs together.
+        ObjectNode page = tool.inputSchema().deepCopy();
+        JsonNode queries = ((ObjectNode) page.path("properties")).remove("queries");
+        page.putArray("required").add("assetType");
+        ObjectNode batch = json.createObjectNode().put("type", "object").put("additionalProperties", false);
+        batch.putObject("properties").set("queries", queries);
+        batch.putArray("required").add("queries");
+        return Stream.of(
+            providerTool(tool.code(), "优先一次批量查重本轮全部人物、场景、道具规范名或明确别名，最多50项。"
+                + "只传 queries，results 按请求顺序返回，不自动消歧。", batch),
+            providerTool(ASSET_SEARCH_PAGE, "仅用于单项分页或按类型浏览。续页沿用原 assetType、query，"
+                + "将该项 nextCursor 填入 cursor；空 query 按类型浏览。", page)
+        );
     }
 
     private JsonNode parseArguments(String value) {
@@ -967,7 +999,7 @@ public class WorkflowAgentRunner {
                 .filter(tool -> contract.isTerminal(tool.code())
                     || "search_script_assets".equals(tool.code())
                     || "read_asset_details".equals(tool.code()))
-                .map(this::providerTool)
+                .flatMap(this::assetProviderTools)
                 .toList();
         }
         if ("short-drama-episode-summary".equals(agentCode)) {
