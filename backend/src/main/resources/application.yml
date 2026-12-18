@@ -79,6 +79,7 @@ springdoc:
     path: /swagger-ui.html
 
 video-enhance:
+  upscale-480-template: ${MPS_UPSCALE_480_TEMPLATE:1880208}
   upscale-template: ${MPS_UPSCALE_TEMPLATE:1879556}
   native-template: ${MPS_NATIVE_TEMPLATE:1879557}
 object-storage:

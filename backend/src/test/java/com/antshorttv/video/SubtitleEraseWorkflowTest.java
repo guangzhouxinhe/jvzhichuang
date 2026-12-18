@@ -122,6 +122,19 @@ class SubtitleEraseWorkflowTest extends com.antshorttv.support.RegistrationTestS
         org.mockito.Mockito.verify(enhancement).submit(org.mockito.ArgumentMatchers.any());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"480,854", "854,480"})
+    void submitsStrongUpscaleForMeasured480p(int width,int height) throws Exception {
+        var f=fixture();
+        org.mockito.Mockito.when(enhancement.inspect(org.mockito.ArgumentMatchers.anyString()))
+            .thenReturn(new MpsEnhanceClient.Media(width,height,java.math.BigDecimal.valueOf(4),true));
+        org.mockito.Mockito.when(enhancement.submit(org.mockito.ArgumentMatchers.any())).thenReturn("mps-480");
+        var created=enhance(f,"strong-upscale");
+        run(number(created,"$.data.executionId"));
+        org.mockito.Mockito.verify(enhancement).submit(org.mockito.ArgumentMatchers.argThat(
+            task -> task.definition==1880208L));
+    }
+
     @Test void usesMeasuredNativeSizeAndBlocksResubmissionOnUnknownOutcome() throws Exception {
         var f=fixture();
         org.mockito.Mockito.when(enhancement.inspect(org.mockito.ArgumentMatchers.anyString()))

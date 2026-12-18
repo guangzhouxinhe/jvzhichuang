@@ -32,7 +32,7 @@ public class VideoEnhanceTaskService {
     private final TransactionTemplate tx;
     private final QueryResultCache cache;
     private final ObjectStorageKeyFactory keys;
-    private final long upscale, nativeHd;
+    private final long upscale480, upscale, nativeHd;
     private final JdbcTemplate jdbc;
 
     void lockProject(long tenant, long project) {
@@ -42,12 +42,13 @@ public class VideoEnhanceTaskService {
     VideoEnhanceTaskService(VideoEnhanceTaskMapper tasks, AiVideoResultMapper results, AiVideoTaskMapper videos,
         StoryboardMapper boards, AiExecutionService executions, AiExecutionTaskMapper executionMapper,
         ProjectPermissionGuard permissions, MpsEnhanceClient cloud, TransactionTemplate tx, QueryResultCache cache,
-        ObjectStorageKeyFactory keys, @Value("${video-enhance.upscale-template:1879556}") long upscale,
+        ObjectStorageKeyFactory keys, @Value("${video-enhance.upscale-480-template:1880208}") long upscale480,
+        @Value("${video-enhance.upscale-template:1879556}") long upscale,
         @Value("${video-enhance.native-template:1879557}") long nativeHd, JdbcTemplate jdbc) {
         this.jdbc=jdbc;
         this.tasks=tasks; this.results=results; this.videos=videos; this.boards=boards; this.executions=executions;
         this.executionMapper=executionMapper; this.permissions=permissions; this.cloud=cloud; this.tx=tx;
-        this.cache=cache; this.keys=keys; this.upscale=upscale; this.nativeHd=nativeHd;
+        this.cache=cache; this.keys=keys; this.upscale480=upscale480; this.upscale=upscale; this.nativeHd=nativeHd;
     }
 
     private long access(long tenant, long project, boolean write) {
@@ -110,7 +111,11 @@ public class VideoEnhanceTaskService {
             task.sourceResultId=id; task.clientKey=key; task.createdBy=user; task.inputKey=source.storagePath;
             task.sourceWidth=media.width(); task.sourceHeight=media.height(); task.sourceDuration=media.duration();
             task.hasAudio=media.audio(); task.providerFailed=false;
-            task.definition=Math.min(media.width(),media.height())<1080 ? upscale : nativeHd;
+            task.definition=switch (Math.min(media.width(),media.height())) {
+                case 480 -> upscale480;
+                case 1080 -> nativeHd;
+                default -> upscale;
+            };
             if (task.definition<=0) throw invalid("请先配置画质增强模板。");
             task.createdAt=task.updatedAt=LocalDateTime.now(); task.deadlineAt=task.createdAt.plusHours(6);
             tasks.insert(task);
