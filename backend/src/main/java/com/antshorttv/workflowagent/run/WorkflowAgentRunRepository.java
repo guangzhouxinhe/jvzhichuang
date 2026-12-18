@@ -239,21 +239,6 @@ public class WorkflowAgentRunRepository {
         ), executionId, tenantId);
     }
 
-    // Only an explicitly reviewed, fully rejected attempt can be omitted from customer points.
-    public java.util.Set<Long> reviewedToolRejections(Long executionId, Long tenantId) {
-        return java.util.Set.copyOf(jdbc.queryForList("""
-            select c.id from ai_call_log c
-            join point_ledger l on l.execution_id=c.execution_id and l.tenant_id=c.tenant_id
-                and l.entry_type='RELEASE' and l.amount>0
-                and l.idempotency_key=concat('script-reviewed-tools:',c.execution_id,':',c.attempt_id,':release')
-            where c.execution_id=? and c.tenant_id=? and c.status='FAILED'
-              and c.error_message like '%HTTP 400%Function tools with reasoning_effort are not supported%use /v1/responses.%'
-              and c.transport_outcome='FAILED' and c.business_outcome='NOT_REACHED'
-              and c.provider_request_id is null and c.prompt_tokens is null and c.completion_tokens is null
-              and c.cached_input_tokens is null and c.cache_write_tokens is null
-            """, Long.class, executionId, tenantId));
-    }
-
     public Optional<WorkflowAgentModelCall> modelCallForExecution(
         Long callLogId,
         Long executionId,

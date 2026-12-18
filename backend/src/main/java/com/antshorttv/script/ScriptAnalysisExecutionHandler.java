@@ -132,15 +132,8 @@ public class ScriptAnalysisExecutionHandler extends AiExecutionHandler {
 
     private void settle(AiExecutionContext context, List<WorkflowAgentModelCall> calls, AiSettlementOutcome outcome) {
         AiPointReservationEntity reservation = reservationMapper.selectByExecutionId(context.task().id);
-        List<WorkflowAgentModelCall> billable = calls;
-        if (calls.stream().anyMatch(call -> "FAILED".equals(call.transportOutcome()) && !AiTextUsage.complete(call))) {
-            Set<Long> omitted = workflowAgentRuns.reviewedToolRejections(context.task().id, context.task().tenantId);
-            if (!omitted.isEmpty()) {
-                billable = calls.stream().filter(call -> call.callLogId() == null || !omitted.contains(call.callLogId())).toList();
-            }
-        }
         AiPointReservationEntity settled = settlementService.finalizeCumulativeOutcome(
-            reservation.id, outcome, settlementUsage(context.task(), billable), context.claim().attemptId(),
+            reservation.id, outcome, settlementUsage(context.task(), calls), context.claim().attemptId(),
             calls.isEmpty() ? null : calls.get(calls.size() - 1).callLogId(),
             "execution:%d:v%d:attempt:%d:%s".formatted(context.task().id, context.task().executionVersion,
                 context.claim().attemptId(), outcome.name().toLowerCase())
