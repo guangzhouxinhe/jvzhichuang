@@ -4,7 +4,10 @@ import com.antshorttv.ai.AiTextResponse;
 import com.antshorttv.script.ScriptSourceSegmentIndex;
 import com.antshorttv.workflowagent.WorkflowAgentProperties;
 import com.antshorttv.workflowagent.tool.WorkflowToolRunState;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -13,6 +16,18 @@ import org.springframework.stereotype.Component;
 @Component
 public class EpisodeSplittingRunPolicy {
     public static final String AGENT_CODE = "short-drama-episode-splitting";
+
+    // Keep the registry compatible with legacy callers, but advertise only the numbered protocol.
+    static JsonNode segmentSaveSchema(JsonNode input) {
+        ObjectNode schema = input.deepCopy();
+        if (!(schema.at("/properties/episodes/items") instanceof ObjectNode item)) return schema;
+        schema.put("description", "schemaVersion=2，按片段编号连续覆盖全文，首尾编号均包含。");
+        ((ObjectNode) schema.at("/properties/schemaVersion")).put("minimum", 2).putArray("enum").add(2);
+        ((ObjectNode) item.path("properties")).remove(List.of("startMarker", "endMarker"));
+        item.putArray("required").add("title").add("startSegmentId").add("endSegmentId");
+        return schema;
+    }
+
     private final WorkflowAgentProperties properties;
     private final ScriptSourceReader sourceReader;
 

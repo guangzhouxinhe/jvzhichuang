@@ -994,7 +994,9 @@ public class WorkflowAgentRunner {
             : Set.of("read_current_script", "save_episode_splitting");
         return allowedTools.stream()
             .filter(tool -> activeCodes.contains(tool.code()))
-            .map(this::providerTool)
+            .map(tool -> "save_episode_splitting".equals(tool.code())
+                ? providerTool(tool, EpisodeSplittingRunPolicy.segmentSaveSchema(tool.inputSchema()))
+                : providerTool(tool))
             .toList();
     }
 

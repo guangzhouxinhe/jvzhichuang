@@ -15,7 +15,8 @@ class EpisodeSplittingSkillContractTest {
         WorkflowSkillView skill = skills.detail("short-drama-episode-splitting-framework");
 
         assertThat(skill.content())
-            .contains("startMarker", "endMarker", "完整覆盖", "逐字", "唯一")
+            .contains("schemaVersion=2", "startSegmentId", "endSegmentId", "完整覆盖", "逐字", "唯一")
+            .doesNotContain("startMarker", "endMarker")
             .contains("序幕", "尾部", "空白", "重复", "重叠", "缺口")
             .contains("不得", "content", "剧集概要", "角色", "场景", "道具")
             .contains("标题", "保存前检查", "save_episode_splitting")
