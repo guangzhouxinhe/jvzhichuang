@@ -53,38 +53,7 @@ abstract class AbstractCompatibleProviderAdapter extends AiProviderAdapter {
         String apiKey = apiKey(config);
         String effectiveIdempotencyKey = requireIdempotencyKey(idempotencyKey);
         try {
-            JsonNode root = postJsonWithRetry(config, chatCompletionsUri(config), chatPayload(model, request),
-                apiKey, request.timeoutSeconds(), request.retryCount(), effectiveIdempotencyKey);
-            String content = root.path("choices").path(0).path("message").path("content").asText(null);
-            if (content == null || content.isBlank()) {
-                content = root.path("choices").path(0).path("text").asText("");
-            }
-            JsonNode usage = root.path("usage");
-            JsonNode promptTokenDetails = usage.path("prompt_tokens_details");
-            String finishReason = root.path("choices").path(0).path("finish_reason").asText(null);
-            List<AiToolCall> toolCalls = parseToolCalls(root.path("choices").path(0).path("message"));
-            if (!toolCalls.isEmpty() && content != null && content.isBlank()) {
-                content = null;
-            }
-            Map<String, Object> metadata = new java.util.LinkedHashMap<>();
-            metadata.put("provider", provider.getCode());
-            if (request.promptCacheKey() != null && !request.promptCacheKey().isBlank()) {
-                metadata.put("promptCacheKey", request.promptCacheKey());
-            }
-            return new AiTextResponse(
-                content,
-                root.path("id").asText(null),
-                nullableInt(usage, "prompt_tokens"),
-                nullableInt(usage, "completion_tokens"),
-                nullableInt(usage, "total_tokens"),
-                elapsed(started),
-                metadata,
-                finishReason,
-                "length".equalsIgnoreCase(finishReason),
-                toolCalls,
-                nullableInt(promptTokenDetails, "cached_tokens"),
-                nullableInt(promptTokenDetails, "cache_write_tokens")
-            );
+            return invokeText(provider, config, model, request, apiKey, effectiveIdempotencyKey, started);
         } catch (AiGatewayException exception) {
             throw exception;
         } catch (java.net.http.HttpTimeoutException exception) {
@@ -92,6 +61,43 @@ abstract class AbstractCompatibleProviderAdapter extends AiProviderAdapter {
         } catch (Exception exception) {
             throw new AiGatewayException(ErrorCode.AI_PROVIDER_ERROR, "AI 文本调用失败：" + exception.getMessage());
         }
+    }
+
+    protected AiTextResponse invokeText(AiProviderEntity provider, AiProviderConfigEntity config,
+        AiModelEntity model, AiTextRequest request, String apiKey, String effectiveIdempotencyKey, long started
+    ) throws Exception {
+        JsonNode root = postJsonWithRetry(config, chatCompletionsUri(config), chatPayload(model, request),
+            apiKey, request.timeoutSeconds(), request.retryCount(), effectiveIdempotencyKey);
+        String content = root.path("choices").path(0).path("message").path("content").asText(null);
+        if (content == null || content.isBlank()) {
+            content = root.path("choices").path(0).path("text").asText("");
+        }
+        JsonNode usage = root.path("usage");
+        JsonNode promptTokenDetails = usage.path("prompt_tokens_details");
+        String finishReason = root.path("choices").path(0).path("finish_reason").asText(null);
+        List<AiToolCall> toolCalls = parseToolCalls(root.path("choices").path(0).path("message"));
+        if (!toolCalls.isEmpty() && content != null && content.isBlank()) {
+            content = null;
+        }
+        Map<String, Object> metadata = new java.util.LinkedHashMap<>();
+        metadata.put("provider", provider.getCode());
+        if (request.promptCacheKey() != null && !request.promptCacheKey().isBlank()) {
+            metadata.put("promptCacheKey", request.promptCacheKey());
+        }
+        return new AiTextResponse(
+            content,
+            root.path("id").asText(null),
+            nullableInt(usage, "prompt_tokens"),
+            nullableInt(usage, "completion_tokens"),
+            nullableInt(usage, "total_tokens"),
+            elapsed(started),
+            metadata,
+            finishReason,
+            "length".equalsIgnoreCase(finishReason),
+            toolCalls,
+            nullableInt(promptTokenDetails, "cached_tokens"),
+            nullableInt(promptTokenDetails, "cache_write_tokens")
+        );
     }
 
     @Override
@@ -189,7 +195,7 @@ abstract class AbstractCompatibleProviderAdapter extends AiProviderAdapter {
         return aiSecretCodec.requireDecrypted(config.getApiKeyCipher());
     }
 
-    private JsonNode postJsonWithRetry(
+    protected final JsonNode postJsonWithRetry(
         AiProviderConfigEntity config,
         URI uri,
         Map<String, Object> payload,
@@ -275,7 +281,7 @@ abstract class AbstractCompatibleProviderAdapter extends AiProviderAdapter {
         return endpoint(config, "/images/generations");
     }
 
-    private URI endpoint(AiProviderConfigEntity config, String endpoint) {
+    protected final URI endpoint(AiProviderConfigEntity config, String endpoint) {
         String baseUrl = config.getBaseUrl().endsWith("/")
             ? config.getBaseUrl().substring(0, config.getBaseUrl().length() - 1)
             : config.getBaseUrl();
@@ -330,7 +336,7 @@ abstract class AbstractCompatibleProviderAdapter extends AiProviderAdapter {
         return payload;
     }
 
-    private java.util.Optional<String> configuredReasoningEffort(AiModelEntity model) {
+    protected final java.util.Optional<String> configuredReasoningEffort(AiModelEntity model) {
         if (model.getConfigJson() == null || model.getConfigJson().isBlank()) {
             return java.util.Optional.empty();
         }
@@ -344,7 +350,7 @@ abstract class AbstractCompatibleProviderAdapter extends AiProviderAdapter {
         }
     }
 
-    private List<Map<String, Object>> legacyMessages(AiTextRequest request) {
+    protected final List<Map<String, Object>> legacyMessages(AiTextRequest request) {
         List<Map<String, Object>> messages = new ArrayList<>();
         if (request.systemPrompt() != null && !request.systemPrompt().isBlank()) {
             messages.add(Map.of("role", "system", "content", request.systemPrompt()));
@@ -409,7 +415,7 @@ abstract class AbstractCompatibleProviderAdapter extends AiProviderAdapter {
         };
     }
 
-    private Integer nullableInt(JsonNode node, String field) {
+    protected final Integer nullableInt(JsonNode node, String field) {
         JsonNode value = node.path(field);
         return value.isNumber() ? value.asInt() : null;
     }
