@@ -31,6 +31,10 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class ScriptAnalysisExecutionHandler extends AiExecutionHandler {
+    private static final Set<Long> REVIEWED_6269 = Set.of(
+        47232L, 47233L, 47234L, 47235L, 47256L, 47257L, 47258L,
+        47259L, 47260L, 47261L, 47264L, 47266L, 47270L);
+
     private final ScriptAnalysisTaskMapper taskMapper;
     private final ScriptAnalysisExecutionService analysisService;
     private final AiPointReservationMapper reservationMapper;
@@ -143,8 +147,23 @@ public class ScriptAnalysisExecutionHandler extends AiExecutionHandler {
             && Long.valueOf(17).equals(task.projectId)) {
             // The operator's historical adjustment is settlement-only, not provider cost evidence.
             calls = calls.stream().filter(call -> !isReviewedHistoricalFailure(call)).toList();
+        } else if (Long.valueOf(1).equals(task.tenantId)) {
+            // Retries include past calls. Omit only the reviewed HTTP 400s from customer points.
+            if (Long.valueOf(6269).equals(task.id) && Long.valueOf(37).equals(task.projectId)) {
+                calls = calls.stream().filter(call -> !reviewedRejection(call, 55198L, REVIEWED_6269)).toList();
+            } else if (Long.valueOf(6270).equals(task.id) && Long.valueOf(38).equals(task.projectId)) {
+                calls = calls.stream().filter(call -> !reviewedRejection(call, 55199L, Set.of(47236L))).toList();
+            }
         }
         return AiTextUsage.totals(calls);
+    }
+
+    private static boolean reviewedRejection(WorkflowAgentModelCall call, Long attempt, Set<Long> ids) {
+        return attempt.equals(call.attemptId()) && call.callLogId() != null && ids.contains(call.callLogId())
+            && Long.valueOf(33).equals(call.modelId()) && Long.valueOf(12).equals(call.providerId())
+            && "FAILED".equals(call.transportOutcome()) && "NOT_REACHED".equals(call.businessOutcome())
+            && call.providerRequestId() == null && call.promptTokens() == null && call.completionTokens() == null
+            && call.cachedInputTokens() == null && call.cacheWriteTokens() == null;
     }
 
     private static boolean isReviewedHistoricalFailure(WorkflowAgentModelCall call) {
