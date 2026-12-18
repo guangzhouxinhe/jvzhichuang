@@ -11,6 +11,21 @@ class StoryboardToolSchemaTest {
     private final ObjectMapper json = new ObjectMapper();
 
     @Test
+    void compactLayoutDoesNotChangeTheSharedSaveTool() {
+        var tool = new ScreenplayToolConfiguration().saveEpisodeStoryboardsTool(null, json);
+        var layout = new com.antshorttv.workflowagent.skill.StoryboardPromptLayout("保持一致");
+        String path = "/properties/storyboards/items/properties/shots/items";
+        var shot = layout.saveSchema(tool.inputSchema()).at(path);
+        assertThat(shot.get("required").toString()).contains("durationSeconds", "shotNo", "sourceAnchor");
+        assertThat(shot.get("properties").fieldNames()).toIterable()
+            .contains("action", "positioning").doesNotContain("performance", "emotion", "camera");
+        assertThat(tool.inputSchema().at(path).get("properties").fieldNames()).toIterable()
+            .contains("performance", "emotion", "camera");
+        assertThat(layout.adaptSystemPrompt("内部镜头可提交 sourceAnchor。将表演、情绪和运镜分别写入对应字段。保留自定义指令。"))
+            .contains("逐镜提交 sourceAnchor", "合并写入 action", "保留自定义指令").doesNotContain("分别写入");
+    }
+
+    @Test
     void acceptsV3SourceAnchorsWithoutRequiringModelAuthoredSoundOwnership() throws Exception {
         WorkflowToolDefinition tool = new ScreenplayToolConfiguration()
             .saveEpisodeStoryboardsTool(null, json);

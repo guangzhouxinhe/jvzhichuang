@@ -14,11 +14,12 @@ description: 平台自动追加的分镜字段与正式保存协议，不属于�
 | 分镜 | storyboardNo、sourceTo | 顺序编号、当前分镜覆盖的最后一个可信原文片段 ID |
 | 分镜 | time、lighting | 当前场次时段及灯光，符合项目设定 |
 | 分镜 | usedAssetKeys、unmatchedMaterials | 实际使用的可信人物、场景、道具引用，及未匹配名称 |
-| 内部镜头 | shotNo、durationSeconds、sourceAnchor | 连续镜头编号、数值时长、可选且按顺序非递减的可信来源锚点；所选方案可要求显式锚点 |
-| 内部镜头 | positioning | 实际入画者、现场画外者、空间锚点、朝向、距离、持物和起始状态 |
-| 内部镜头 | action | 景别、可执行的主要动作与可见结果；必要动作声意图 |
-| 内部镜头 | performance、emotion | 可见表演及口型要求、本镜情绪变化 |
-| 内部镜头 | camera | 机位关系、主要运镜及目的 |
+| 内部镜头 | shotNo、durationSeconds、sourceAnchor | 连续镜头编号、数值时长、非递减的累计截止段。所选 Skill 要求显式锚点时每镜必填，末镜等于 sourceTo |
+| 内部镜头 | positioning | 起幅方位、朝向、简短环境参照；空镜只写空间方位 |
+| 内部镜头 | action | 景别、主要动作和可见结果；按所选 Skill 安排机位、表演、口型和可见情绪 |
+| 内部镜头 | performance、emotion、camera | 可选。分栏模板分别填写表演、情绪和运镜；合并模板省略这三个字段 |
+
+使用「站位、动作、对白」合并模板时，action 以「景别／必要角度｜固定镜头或具体运镜。」开头，接姿态、持物、核心动作、可见神态及重要接触结果。不要在字段内重复栏目标签。同期发言配合说话人口型；内心 OS 对入画本人写「紧闭双唇，未发一言」。画外声不让听者对口型。平台按锚点派生人声，静默镜头不写对白。素材绑定、画面描写及末尾一次贯穿约束词由平台渲染。
 
 每条素材引用只使用可信目录的 assetKey、可选 variantKey、role、sourceName，不拼接 ID、不编造 URL。富文本标签和图片编号由后端生成，不输出 HTML、mention 或编辑器 nodes。
 

@@ -88,6 +88,9 @@ describe('storyboard prompt references', () => {
     }
     expect(promptNodeText({ type: 'dialogue', shotId: 'a', kind: 'DIALOGUE', speakerId: 7,
       speakerName: 'Serena', text: 'No...' })).toBe('[对白] Serena：No...');
+    expect(promptNodeText({ type: 'dialogue', shotId: 'a', kind: 'INNER_OS', speakerId: 7,
+      speakerName: '夏青禾', text: '夏青禾OS（思索）：这织法也不一样。' }))
+      .toBe('[内心 OS] 夏青禾OS（思索）：这织法也不一样。');
   });
   it('updates an existing prop mention to its approved production variant', () => {
     const document = hydratePromptDocument({ version: 2, nodes: [{ type: 'mention', mediaType: 'IMAGE', sourceType: 'ASSET_VISUAL_VARIANT', sourceId: 11, variantId: 11, assetId: 2, assetType: 'PROP', displayName: '李明的炒勺' }] }, '', [

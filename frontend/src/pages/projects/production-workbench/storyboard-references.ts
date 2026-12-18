@@ -257,7 +257,9 @@ export const promptNodeText = (node: StoryboardPromptNode): string => {
   if (node.type === 'dialogue') {
     const prefix = node.text.match(/^\s*([^\r\n:：]+?)\s*[:：]/)?.[1];
     const name = prefix?.replace(/(?:[ \t]*(?:（[^（）\r\n]*）|\([^()\r\n]*\)))+$/, '').trim();
-    const speaker = node.speakerName && prefix !== node.speakerName && name !== node.speakerName ? `${node.speakerName}：` : '';
+    const speakerName = node.kind === 'INNER_OS' ? name?.replace(/\s*OS$/i, '')
+      : node.kind === 'NARRATION' ? name?.replace(/\s*VO$/i, '') : name;
+    const speaker = node.speakerName && ![prefix, name, speakerName].includes(node.speakerName) ? `${node.speakerName}：` : '';
     return `[${{ DIALOGUE: '对白', NARRATION: '旁白 VO', INNER_OS: '内心 OS' }[node.kind]}] ${speaker}${node.text}`;
   }
   return node.displayName;

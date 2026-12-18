@@ -61,6 +61,32 @@ class StoryboardPromptCompilerTest {
     }
 
     @Test
+    void preservesAnnotatedSpeakerPrefixWithoutAddingASecondName() throws Exception {
+        var document = objectMapper.readTree("""
+            {"version":3,"nodes":[
+              {"type":"dialogue","shotId":"a","kind":"DIALOGUE","speakerId":7,
+               "speakerName":"陆曼青","text":"陆曼青（笑）：请坐。"}
+            ]}
+            """);
+
+        assertThat(compiler.compile(document).text()).isEqualTo("[对白] 陆曼青（笑）：请坐。");
+    }
+
+    @Test
+    void preservesOsAndVoiceOverWithoutRepeatingTheSpeaker() throws Exception {
+        var document = objectMapper.readTree("""
+            {"version":3,"nodes":[
+              {"type":"dialogue","shotId":"a","kind":"INNER_OS","speakerId":7,
+               "speakerName":"夏青禾","text":"夏青禾OS（思索）：这织法也不一样。"},
+              {"type":"dialogue","shotId":"b","kind":"NARRATION","speakerId":8,
+               "speakerName":"外婆","text":"外婆 VO：那一年。"}
+            ]}
+            """);
+        assertThat(compiler.compile(document).text()).isEqualTo(
+            "[内心 OS] 夏青禾OS（思索）：这织法也不一样。[旁白 VO] 外婆 VO：那一年。");
+    }
+
+    @Test
     void formalBindingsAreAuthoritativeAndMergeManualMentionsByMediaIdentity() throws Exception {
         var document = objectMapper.readTree("""
             {"version":2,"nodes":[
