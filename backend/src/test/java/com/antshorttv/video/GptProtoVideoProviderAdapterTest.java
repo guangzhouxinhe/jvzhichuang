@@ -104,11 +104,43 @@ class GptProtoVideoProviderAdapterTest {
             adapter.submit(model(GptProtoVideoProviderAdapter.STANDARD), task);
             for (Request request : requests) {
                 if ("POST".equals(request.method)) {
+                    assertFalse(json.readTree(request.body).has("is_upload_media"), request.path);
+                }
+            }
+            task.resolution = "720p";
+            String twoImages = task.requestSnapshotJson;
+            for (String code : List.of(GptProtoVideoProviderAdapter.FAST, GptProtoVideoProviderAdapter.MINI)) {
+                task.requestSnapshotJson = null;
+                task.firstFrameUrl = "https://example.test/actor.png";
+                adapter.submit(model(code), task);
+                var single = json.readTree(requests.get(requests.size() - 1).body);
+                assertTrue(single.path("is_upload_media").booleanValue());
+                assertEquals(task.firstFrameUrl, single.path("image").asText());
+                task.firstFrameUrl = null;
+                task.requestSnapshotJson = twoImages;
+                adapter.submit(model(code), task);
+                var multi = json.readTree(requests.get(requests.size() - 1).body);
+                assertTrue(multi.path("is_upload_media").booleanValue());
+                assertEquals("https://example.test/asset.png", multi.path("images").path(0).asText());
+                assertEquals("https://example.test/scene.png", multi.path("images").path(1).asText());
+                task.requestSnapshotJson = """
+                    {"references":[
+                        {"reference":{"mediaType":"IMAGE"},"providerUrl":"https://example.test/actor.png"},
+                        {"reference":{"mediaType":"AUDIO"},"providerUrl":"https://example.test/voice.mp3"}
+                    ]}
+                    """;
+                adapter.submit(model(code), task);
+                var mixed = json.readTree(requests.get(requests.size() - 1).body);
+                assertTrue(mixed.path("is_upload_media").booleanValue());
+                assertEquals("https://example.test/voice.mp3", mixed.path("audios").path(0).asText());
+            }
+            for (Request request : requests) {
+                if ("POST".equals(request.method)) {
                     assertTrue(json.readTree(request.body).path("is_upload_oss").booleanValue(), request.path);
                 }
             }
             assertThrows(IOException.class, () -> adapter.poll("../unrelated"));
-            assertEquals(10, requests.size());
+            assertEquals(16, requests.size());
         } finally {
             server.stop(0);
         }
