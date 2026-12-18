@@ -132,7 +132,7 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
             if (task.firstFrameUrl != null && !task.firstFrameUrl.isBlank()) images.add(mediaUrl(task.firstFrameUrl));
             else if (!last) return "text-to-video";
         }
-        if ((FAST.equals(code) || MINI.equals(code)) && !images.isEmpty()) {
+        if ((STANDARD.equals(code) || FAST.equals(code) || MINI.equals(code)) && !images.isEmpty()) {
             payload.put("is_upload_media", true);
         }
         if (images.size() == 1 && videos.isEmpty() && audios.isEmpty()) {

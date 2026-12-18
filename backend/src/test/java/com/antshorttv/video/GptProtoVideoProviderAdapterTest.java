@@ -101,14 +101,30 @@ class GptProtoVideoProviderAdapterTest {
                 """;
             adapter.submit(model(GptProtoVideoProviderAdapter.SEEDANCE_25), task);
             assertTrue(requests.get(8).path.endsWith("/reference-to-video"));
-            adapter.submit(model(GptProtoVideoProviderAdapter.STANDARD), task);
             for (Request request : requests) {
                 if ("POST".equals(request.method)) {
                     assertFalse(json.readTree(request.body).has("is_upload_media"), request.path);
                 }
             }
-            task.resolution = "720p";
             String twoImages = task.requestSnapshotJson;
+            task.resolution = "480p";
+            task.aspectRatio = "9:16";
+            task.durationSeconds = 13;
+            task.requestSnapshotJson = """
+                {"references":[
+                    {"reference":{"mediaType":"IMAGE"},"providerUrl":"https://example.test/actor1.png"},
+                    {"reference":{"mediaType":"IMAGE"},"providerUrl":"https://example.test/actor2.png"},
+                    {"reference":{"mediaType":"IMAGE"},"providerUrl":"https://example.test/actor3.png"},
+                    {"reference":{"mediaType":"IMAGE"},"providerUrl":"https://example.test/scene.png"}
+                ]}
+                """;
+            adapter.submit(model(GptProtoVideoProviderAdapter.STANDARD), task);
+            var standard = json.readTree(requests.get(9).body);
+            assertTrue(requests.get(9).path.endsWith("/reference-to-video"));
+            assertTrue(standard.path("is_upload_media").booleanValue());
+            assertEquals(4, standard.path("images").size());
+            assertEquals("https://example.test/scene.png", standard.path("images").path(3).asText());
+            task.resolution = "720p";
             for (String code : List.of(GptProtoVideoProviderAdapter.FAST, GptProtoVideoProviderAdapter.MINI)) {
                 task.requestSnapshotJson = null;
                 task.firstFrameUrl = "https://example.test/actor.png";
