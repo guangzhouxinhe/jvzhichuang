@@ -57,8 +57,8 @@ public class StoryboardImageUploadService {
             image.setMaterialId(material.getId());
             images.updateById(image);
         }
-        return new UploadedReference(image.getMaterialId(), materials.selectById(image.getMaterialId()).getName());
+        return new UploadedReference(image.getMaterialId(), materials.selectById(image.getMaterialId()).getName(), image.getId());
     }
 
-    public record UploadedReference(Long materialId, String name) {}
+    public record UploadedReference(Long materialId, String name, Long resultId) {}
 }

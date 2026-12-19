@@ -3,7 +3,8 @@ import type { useVueFlow } from "@vue-flow/core";
 import { graphlib, layout } from "@dagrejs/dagre";
 import { getSelectionTree } from "./selectionNodes";
 
-export async function arrangeCanvas(flow: ReturnType<typeof useVueFlow>, signal?: AbortSignal, getNodes = () => flow.getNodes.value) {
+export async function arrangeCanvas(flow: ReturnType<typeof useVueFlow>, signal?: AbortSignal, getNodes = () => flow.getNodes.value,
+  getEdges: () => readonly { source: string; target: string }[] = () => flow.getEdges.value) {
   signal?.throwIfAborted();
   await nextTick();
   signal?.throwIfAborted();
@@ -40,7 +41,7 @@ export async function arrangeCanvas(flow: ReturnType<typeof useVueFlow>, signal?
     const rootId = node.parentNode ? rootIds.get(node.parentNode) : node.id;
     if (rootId) rootIds.set(node.id, rootId);
   }
-  flow.getEdges.value.forEach((edge) => {
+  getEdges().forEach((edge) => {
     const source = rootIds.get(edge.source);
     const target = rootIds.get(edge.target);
     if (source && target && source !== target) graph.setEdge(source, target);

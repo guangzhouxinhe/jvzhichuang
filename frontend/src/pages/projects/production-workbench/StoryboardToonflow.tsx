@@ -11,7 +11,7 @@ import { loadCreationModels } from '@/pages/free-creation/service';
 import { draftError, newDraft, requestFromDraft } from '@/pages/free-creation/draft';
 import type { VideoGenerationSettings } from './useStoryboardVideoSettings';
 import MaterialPromptEditor from './MaterialPromptEditor';
-import { downloadAiVideoResult, queryStoryboardEditorPage, replaceStoryboardAssetReferences, type AiVideoResult, type AiVideoTask, type ApiResponse, type EpisodeComposeItem, type EpisodeVideoVersion, type StoryboardAssetReference, type StoryboardPromptDocument, type StoryboardShot } from './service';
+import { downloadAiVideoResult, queryStoryboardEditorPage, type AiVideoResult, type AiVideoTask, type ApiResponse, type EpisodeComposeItem, type EpisodeVideoVersion, type StoryboardAssetReference, type StoryboardPromptDocument, type StoryboardShot } from './service';
 import { bindStoryboardImageUpload } from './storyboard-image-upload';
 import { getReferenceDisplayFields, getStoryboardPrompt, getStoryboardScriptText } from './storyboard-model';
 import { promptText } from './storyboard-references';
@@ -225,7 +225,7 @@ export default function StoryboardToonflow(props: Props) {
           return [...new Map(result.filter((shot) => shot.episodeNo === episodeNo && (!shot.episodeId || (!item.legacy && shot.episodeId === item.id)))
             .map((shot) => [shot.id, shot])).values()];
         };
-        const entry = '/toonflow-editors/editor.js?view=5';
+        const entry = '/toonflow-editors/editor.js?view=20261219';
         const [stored, loaded, module] = await Promise.all([documentRequest, loadShots(), import(/* webpackIgnore: true */ entry) as Promise<{ mountEditor: MountEditor }>]);
         if (!live) return;
         saveState.current.revision = stored.revision;
@@ -315,8 +315,11 @@ export default function StoryboardToonflow(props: Props) {
                 }) => ({ assetType, assetId, variantId, referenceRole, sortOrder, sourceName }));
               if (add && incoming) next.push({ ...incoming, sourceName: incoming.sourceName, variantId: incoming.variantId,
                 assetId: incoming.assetId, sortOrder: Math.max(0, ...next.map(entry => entry.sortOrder)) + 1 });
-              const assetReferences = unwrap(await replaceStoryboardAssetReferences(projectId, id, next));
-              const patch = { ...getReferenceDisplayFields(assetReferences), assetReferences };
+              const assetReferences = unwrap(await editor.saveReferences(shot, next));
+              const editVersion = editor.editVersionFor(id) ?? shot.editVersion;
+              const patch = { ...getReferenceDisplayFields(assetReferences), assetReferences, editVersion };
+              const saved = savedShotFields.current.get(id);
+              if (saved) saved.editVersion = editVersion;
               Object.assign(shot, patch);
               latest.current.onShotPatch(id, patch);
               setShots([...loaded]);
@@ -416,7 +419,7 @@ export default function StoryboardToonflow(props: Props) {
 
   return createPortal(
     <div className="toonflow-workbench dark" role="dialog" aria-modal="true" aria-label={props.target.kind === 'canvas' ? '本集画布' : '3D导演台'}>
-      <link rel="stylesheet" href="/toonflow-editors/editor.css?view=5" />
+      <link rel="stylesheet" href="/toonflow-editors/editor.css?view=20261219" />
       <div className="toonflow-workbench-mount" ref={target} />
       {loading && <div className="toonflow-workbench-status" role="status">正在加载… <button type="button" onClick={() => props.onBack()}>返回</button></div>}
       {problem && <div className="toonflow-workbench-status" role="alert">{problem}{' '}
