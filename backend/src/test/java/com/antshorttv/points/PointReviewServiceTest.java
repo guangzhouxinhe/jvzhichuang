@@ -60,6 +60,9 @@ class PointReviewServiceTest {
         jdbc.execute("insert into team_point_account values(10,100,9,0,2,1,0,now())");
         String migration=java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/db/migration/V244_2__point_review.sql"));
         jdbc.execute(migration.substring(migration.indexOf("create table point_review_start")));
+        jdbc.execute(java.nio.file.Files.readString(java.nio.file.Path.of("src/main/resources/db/migration/V244_3__point_review_evidence.sql")));
+        jdbc.execute("alter table ai_execution_task add status varchar default 'TIMED_OUT'");
+        jdbc.execute("alter table ai_point_reservation add created_at timestamp default now()");
         when(principal.require()).thenReturn(new AuthenticatedUser(1L,"","active",LocalDateTime.now().plusHours(1)));
         var owner=new TenantContext(1L,10L,8L,"OWNER");
         when(tenants.requireActiveMember(10L)).thenReturn(owner);
@@ -103,7 +106,7 @@ class PointReviewServiceTest {
         assertThat(v.charge()).isEqualByComparingTo("8");
         jdbc.update("update ai_usage_line set model_id=3");
         assertThat(service.automaticPreview(10,22).action()).isEqualTo("MANUAL");
-        assertThatThrownBy(()->service.process(10,22,decision(v.revision(),"SETTLE","","0"),null,true)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(()->service.process(10,22,decision(v.revision(),"SETTLE","","0"),null,"auto-50-5m")).isInstanceOf(BusinessException.class);
         verifyNoInteractions(ledger);
     }
     @Test void originalRateAndDiscountAreCumulativeAndMissingUsageIsNotFree() {
@@ -151,18 +154,60 @@ class PointReviewServiceTest {
         verifyNoInteractions(ledger);
         assertThat(jdbc.queryForObject("select reserved_balance from team_point_account",BigDecimal.class)).isEqualByComparingTo("9");
     }
+    PointReviewController.Batch manual(String action,String proof) {
+        var view=service.preview(10,22);
+        return new PointReviewController.Batch(List.of(new PointReviewController.Item(22,view.revision(),action)),"同批核账",proof);
+    }
+    @Test void absorbReleasesOnlyRemainingOnceWithTraceableBatch() {
+        var batch=manual("ABSORB",null);
+        var id=controller.submit(10,batch).data();
+        var second=controller.submit(10,batch).data();
+        new PointReviewWorker(jdbc,service).poll();
+        assertThat(controller.progress(10,id).data().get(0).message()).isEqualTo("ABSORBED");
+        assertThat(controller.progress(10,second).data().get(0).status()).isEqualTo("SKIPPED");
+        assertThat(jdbc.queryForObject("select reason from script_settlement_review_action where tenant_id=10 and actor_id=1",String.class))
+            .contains(id,"同批核账","已扣 2","解冻 9");
+        assertThat(r.settledPoints).isEqualByComparingTo("2");
+        verify(ledger).insert(any(AiPointLedgerEntity.class));
+    }
+    @Test void waiveNeedsRealReferenceAndNoBatchChargeOrAutomatedOverride() {
+        for (var batch:List.of(manual("WAIVE"," "),manual("CHARGE","bill"),manual("WAIVE","x".repeat(301))))
+            assertThatThrownBy(()->controller.submit(10,batch)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(()->service.process(10,22,decision(service.preview(10,22).revision(),"ABSORB",null,"0"),null,"auto"))
+            .isInstanceOf(BusinessException.class);
+        var id=controller.submit(10,manual("WAIVE","bill-993")).data();
+        new PointReviewWorker(jdbc,service).poll();
+        assertThat(controller.progress(10,id).data().get(0).message()).isEqualTo("WAIVED");
+        assertThat(jdbc.queryForObject("select reason from script_settlement_review_action",String.class)).contains("凭证：bill-993");
+    }
+    @Test void manualBatchRechecksHistoryAndProjectBeforeActing() {
+        var worker=new PointReviewWorker(jdbc,service);
+        var id=controller.submit(10,manual("DEFER",null)).data();
+        var stale=controller.submit(10,manual("ABSORB",null)).data();
+        worker.poll();
+        assertThat(controller.progress(10,id).data().get(0).message()).isEqualTo("DEFERRED");
+        assertThat(controller.progress(10,stale).data().get(0).status()).isEqualTo("SKIPPED");
+        t.settledPoints=BigDecimal.ZERO;
+        assertThatThrownBy(()->controller.submit(10,manual("ABSORB",null))).isInstanceOf(BusinessException.class);
+        t.settledPoints=r.settledPoints;
+        var denied=controller.submit(10,manual("ABSORB",null)).data();
+        when(access.requireView(10L,22L)).thenThrow(PointReviewService.invalid());
+        worker.poll();
+        assertThat(controller.progress(10,denied).data().get(0).status()).isEqualTo("SKIPPED");
+        verifyNoInteractions(ledger);
+    }
     @Test void historyAndTenantBoundaries() {
         assertThatThrownBy(()->service.automaticPreview(10,22)).isInstanceOf(BusinessException.class);
         var rows=controller.preview(10,new PointReviewController.Filter(true,null,null,null,null,null)).data();
         assertThat(rows).extracting(PointReviewController.Row::execution).containsExactly(22L);
-        assertThatThrownBy(()->controller.submit(10,new PointReviewController.Batch(List.of(new PointReviewController.Item(23,rows.get(0).revision(),"RELEASE")),"test"))).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(()->controller.submit(10,new PointReviewController.Batch(List.of(new PointReviewController.Item(23,rows.get(0).revision(),"RELEASE")),"test",null))).isInstanceOf(BusinessException.class);
         r.tenantId=11L;
         assertThatThrownBy(()->service.preview(10,22)).isInstanceOf(BusinessException.class);
         verifyNoInteractions(ledger);
     }
     @Test void backgroundWorkRequiresAnActiveSessionAndOnlyExecutesVerifiedActions() {
         var v=service.preview(10,22);
-        var batch=new PointReviewController.Batch(List.of(new PointReviewController.Item(22,v.revision(),"RELEASE")),"test");
+        var batch=new PointReviewController.Batch(List.of(new PointReviewController.Item(22,v.revision(),"RELEASE")),"test",null);
         var id=controller.submit(10,batch).data();
         var worker=new PointReviewWorker(jdbc,service);
         worker.poll();

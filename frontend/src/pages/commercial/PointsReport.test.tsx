@@ -66,6 +66,35 @@ it('stops a pending preview on team switch and hides batch actions without permi
   fireEvent.click(screen.getByText('冻结与待复核'));
   await screen.findByText(/任务明细 · 冻结与待复核/);
   expect(screen.queryByText('批量复核解冻')).toBeNull();
+  expect(screen.queryByText(/批量人工复核/)).toBeNull();
+});
+
+it('filters the skipped manual rows across pages, requires evidence and confirms only the displayed holds',async()=>{
+  await openFrozen();
+  const rows=Array.from({length:10},(_,i)=>({execution:200+i,action:'MANUAL',revision:'r'+i,manualBatch:i!==9,
+    frozen:1.25,charge:0,scene:'视频生成',memberId:i%2,member:'成员',hours:i<7?12:75,provider:'GPTPROTO',issue:'查询超时'}));
+  api.request.mockResolvedValueOnce({success:true,data:rows}).mockResolvedValueOnce({success:true,data:'batch-2'})
+    .mockResolvedValueOnce({success:true,data:[{execution:207,status:'DONE',message:'WAIVED'}]});
+  fireEvent.click(screen.getByText('复核全部筛选结果'));
+  fireEvent.click(await screen.findByText('批量人工复核（9 笔）'));
+  await screen.findByText('2 人 · 9 笔');
+  const choose=async(field:string,value:string)=>{
+    fireEvent.mouseDown(screen.getByRole('combobox',{name:field}));
+    fireEvent.click((await screen.findAllByText(value)).at(-1) as HTMLElement);
+  };
+  await choose('冻结时长','72 小时及以上');
+  await screen.findByText('2 人 · 2 笔');
+  await choose('批量处理方式','凭证确认未收费');
+  fireEvent.change(screen.getByLabelText('批量复核原因'),{target:{value:'核对供应商账单'}});
+  expect(screen.getByRole('button',{name:'核对处理结果'})).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('批量核账凭证'),{target:{value:'bill-7'}});
+  fireEvent.click(screen.getByRole('button',{name:'核对处理结果'}));
+  expect(screen.getByText('解冻 2.5')).toBeInTheDocument();
+  expect(api.request).toHaveBeenLastCalledWith('/api/tenants/10/points/review/preview',expect.anything());
+  fireEvent.click(screen.getByRole('button',{name:'确认解冻 2 笔'}));
+  await screen.findByText(/已处理 1\/1/);
+  expect(api.request).toHaveBeenCalledWith('/api/tenants/10/points/review/batches',expect.objectContaining({data:{
+    note:'核对供应商账单',evidence:'bill-7',items:[{execution:207,revision:'r7',action:'WAIVE'},{execution:208,revision:'r8',action:'WAIVE'}]}}));
 });
 
 it('opens a video without a script id and requires confirmation before querying the original receipt',async()=>{

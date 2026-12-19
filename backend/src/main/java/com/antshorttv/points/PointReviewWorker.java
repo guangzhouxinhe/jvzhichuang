@@ -33,12 +33,12 @@ public class PointReviewWorker {
         scheduler.scheduleWithFixedDelay(this::scan,Instant.now().plusSeconds(30),Duration.ofMinutes(1));
     }
     @PreDestroy void stop() {if(scheduler!=null) scheduler.shutdown();}
-    record Job(long id,long tenant,long execution,Long actor,String session,String revision,String action,String note) {}
+    record Job(long id,long tenant,long execution,Long actor,String session,String revision,String action,String note,String evidence,String batchId) {}
     void poll() {
         var jobs=jdbc.query("""
-            select id,tenant_id,execution_id,actor_id,session_id,revision,action,note from point_review_job
+            select id,tenant_id,execution_id,actor_id,session_id,revision,action,note,evidence,batch_id from point_review_job
             where status='PENDING' order by id limit 10
-            """,(rs,i)->new Job(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getObject(4,Long.class),rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8)));
+            """,(rs,i)->new Job(rs.getLong(1),rs.getLong(2),rs.getLong(3),rs.getObject(4,Long.class),rs.getString(5),rs.getString(6),rs.getString(7),rs.getString(8),rs.getString(9),rs.getString(10)));
         for (var job:jobs) {
             if (Thread.currentThread().isInterrupted()) return;
             if (jdbc.update("update point_review_job set status='RUNNING',updated_at=now() where id=? and status='PENDING'",job.id)!=1) continue;
@@ -74,7 +74,7 @@ public class PointReviewWorker {
             }
         }
         return reviews.process(job.tenant,job.execution,new PointReviewService.Decision(revision,action,
-            job.actor==null?"自动复核 "+job.note:job.note,null,null),job.actor,true);
+            job.actor==null?"自动复核 "+job.note:job.note,job.evidence,null),job.actor,job.batchId);
     }
     void scan() {
         jdbc.update("update point_review_job set status='UNKNOWN',session_id=null,message='处理被中断，请核查复核记录',updated_at=now() where status='RUNNING' and updated_at<now()-interval 15 minute");

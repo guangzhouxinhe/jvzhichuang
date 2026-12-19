@@ -21,6 +21,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class PointReviewService {
+    static final Set<String> MANUAL_BATCH=Set.of("ABSORB","WAIVE","DEFER");
+    static final Set<String> RULE_BATCH=Set.of("RELEASE","SETTLE","QUERY");
     private static final String REVIEW="SETTLEMENT_REVIEW_REQUIRED";
     private static final Set<String> TERMINAL=Set.of("FAILED","TIMED_OUT","CANCELED","SUCCEEDED");
     private final JdbcTemplate jdbc;
@@ -56,7 +58,7 @@ public class PointReviewService {
     public record Decision(String revision,String action,String note,String evidence,BigDecimal charge) {}
     public record View(long execution,String revision,String status,String taskStatus,BigDecimal reserved,
         BigDecimal settled,BigDecimal frozen,String reason,String action,BigDecimal charge,String receipt,
-        List<Map<String,Object>> calls,List<Map<String,Object>> history,Map<AiUsageMetric,BigDecimal> usage) {}
+        List<Map<String,Object>> calls,List<Map<String,Object>> history,Map<AiUsageMetric,BigDecimal> usage, String provider, boolean manualBatch) {}
     private record Snapshot(AiExecutionTaskEntity task,AiPointReservationEntity reservation,View view) {}
 
     long reviewer(long tenant) {
@@ -99,6 +101,7 @@ public class PointReviewService {
             """,tenant,task.id);
         var facts=jdbc.queryForMap("""
             select count(*) n, max(id) lastId, max(external_task_id) externalId,
+              case when count(distinct provider)>1 then '多个供应商' else max(provider) end supplier,
               max(case when error_message like '%OutputAudioSensitiveContentDetected%' then 1 else 0 end) audio,
               max(case when error_message like '%OutputVideoSensitiveContentDetected%' then 1 else 0 end) video,
               max(case when error_message like '%No available compatible accounts%' then 1 else 0 end) unavailable,
@@ -116,15 +119,16 @@ public class PointReviewService {
             where tenant_id=? and reservation_id=? order by id desc limit 20
             """,tenant,r.id);
         String reason=reason(task,facts);
+        boolean consistent=task.reservedPoints!=null && task.settledPoints!=null && task.releasedPoints!=null
+            && task.reservedPoints.compareTo(r.reservedPoints)==0 && task.settledPoints.compareTo(r.settledPoints)==0
+            && task.releasedPoints.compareTo(r.releasedPoints)==0;
         String action="MANUAL", receipt=null;
         BigDecimal charge=BigDecimal.ZERO;
         Map<AiUsageMetric,BigDecimal> usage=Map.of();
         if (!REVIEW.equals(task.pointSettlementStatus) || !REVIEW.equals(r.status) || !TERMINAL.contains(task.status) || task.claimToken!=null || frozen.signum()<=0) {
             action="VIEW";
             reason=!REVIEW.equals(r.status)?"当前不在待复核状态":frozen.signum()<=0?"已无剩余冻结积分":"任务尚未结束";
-        } else if (task.reservedPoints==null || task.settledPoints==null || task.releasedPoints==null
-            || task.reservedPoints.compareTo(r.reservedPoints)!=0 || task.settledPoints.compareTo(r.settledPoints)!=0
-            || task.releasedPoints.compareTo(r.releasedPoints)!=0) {
+        } else if (!consistent) {
             reason="执行摘要与预占不一致，请核对流水，按预占余额人工复核";
         } else if (!current(task)) {
             reason="原执行已变更或关联记录不完整，需凭账单人工核对";
@@ -170,7 +174,7 @@ public class PointReviewService {
             r.discountRate,r.dimensionsJson,r.trialReservedPoints,r.pointPriceVersionId,r.updatedAt,r.reservedPoints,r.settledPoints,r.releasedPoints,frozen,action,charge,
             receipt,usage,facts,attempts,calls,history.isEmpty()?null:history.get(0).get("id")).toString());
         return new Snapshot(task,r,new View(task.id,revision,r.status,task.status,r.reservedPoints,r.settledPoints,
-            frozen,reason,action,charge,receipt,calls,history,usage));
+            frozen,reason,action,charge,receipt,calls,history,usage,(String)facts.get("supplier"),consistent && "MANUAL".equals(action)));
     }
 
     static String reason(AiExecutionTaskEntity task,Map<String,Object> facts) {
@@ -290,12 +294,14 @@ public class PointReviewService {
 
     public String decide(long tenant,long execution,Decision d) {
         long actor=reviewer(tenant);
-        return process(tenant,execution,d,actor,false);
+        return process(tenant,execution,d,actor,null);
     }
 
-    String process(long tenant,long execution,Decision d,Long actor,boolean queued) {
+    String process(long tenant,long execution,Decision d,Long actor,String batchId) {
+        boolean queued=batchId!=null;
         if (d==null || d.charge()!=null && (d.charge().precision()>20 || d.charge().scale()<0 || d.charge().scale()>8) || d.action()==null || d.note()==null || d.note().isBlank() || d.note().length()>500) throw invalid();
-        if ((queued || actor==null) && !Set.of("RELEASE","SETTLE","QUERY").contains(d.action())) throw invalid();
+        boolean manualBatch=queued && actor!=null && MANUAL_BATCH.contains(d.action());
+        if (queued && !manualBatch && !RULE_BATCH.contains(d.action())) throw invalid();
         if (actor==null && !queued) throw invalid();
         if (actor!=null) {
             if (reviewer(tenant)!=actor) throw invalid();
@@ -319,10 +325,10 @@ public class PointReviewService {
             var s=snapshot(tenant,task,true);
             var v=s.view;
             if (!v.revision.equals(d.revision()) || "VIEW".equals(v.action) || !REVIEW.equals(task.pointSettlementStatus)
-                || queued && !d.action().equals(v.action)) throw invalid();
+                || queued && (manualBatch ? !v.manualBatch : !d.action().equals(v.action))) throw invalid();
             String evidence=d.evidence()==null?"":d.evidence().strip();
-            if (evidence.length()>300 || Set.of("WAIVE","ABSORB","CHARGE").contains(d.action()) && evidence.isBlank())
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR,"请填写核账凭证或审批单号。");
+            if (evidence.length()>300 || Set.of("WAIVE","CHARGE").contains(d.action()) && evidence.isBlank())
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,"请填写核账凭证。");
             var r=s.reservation;
             String key="point-review:"+r.id+":"+v.revision;
             String outcome;
@@ -361,7 +367,7 @@ public class PointReviewService {
                 outcome=switch(d.action()) {case "ABSORB" -> "ABSORBED"; case "WAIVE" -> "WAIVED";
                     case "CHARGE" -> "MANUAL_SETTLED"; default -> after.status;};
             }
-            String note=d.note().strip()+(evidence.isEmpty()?"":"；凭证："+evidence)+"；执行 #"+execution+" v"+task.executionVersion
+            String note=(queued && actor!=null?"批次 "+batchId+"；":"")+d.note().strip()+(evidence.isEmpty()?"":"；凭证："+evidence)+"；执行 #"+execution+" v"+task.executionVersion
                 +"；原冻结 "+v.frozen+"，已扣 "+v.settled+"，本次扣 "+charge+"，解冻 "+release+"，剩余 "+v.frozen.subtract(charge).subtract(release)
                 +"；"+v.reason+"；证据版本 "+v.revision;
             jdbc.update("insert into script_settlement_review_action(tenant_id,reservation_id,actor_id,outcome,reason,created_at) values(?,?,?,?,?,now())",

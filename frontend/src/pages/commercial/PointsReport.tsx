@@ -93,6 +93,7 @@ function ReviewHistory({ tenant, open, revision, all }: { all:boolean; tenant: n
         pagination={{ current: query.page, total: data?.total, pageSize: 20, showSizeChanger: false,
           onChange: page => setQuery({ ...query, page }) }}
         columns={[
+          { title: '复核单号', render: (_, row) => `FH-${row.id}` },
           { title: '复核时间', dataIndex: 'time', render: formatCommercialDate },
           { title: '复核方式', render: (_, row) => row.automatic ? '自动复核' : '人工复核' },
           { title: '成员', render: (_, row) => row.member || '—' },
@@ -116,7 +117,9 @@ function ReportForTeam({ tenant, name, storage }: { tenant: number; name: string
   const [revision, setRevision] = useState(0);
   const [tab, setTab] = useState('');
   const [selected, setSelected] = useState<Detail[]>([]);
-  const [batch,setBatch]=useState<{filter?:Parameters<typeof BatchReview>[0]['filter']; id?:string}>();
+  const [batch,setBatch]=useState<{filter?:Parameters<typeof BatchReview>[0]['filter']; id?:string; manual?:boolean}>();
+  const selectedFilter={all:false,ids:selected.map(s=>s.execution)};
+  const allFilter={all:true,from:query.from || undefined,to:query.to || undefined,member:query.member,project:query.project};
   const [last,setLast]=useState(()=>sessionStorage.getItem(storage));
   const active = tab === 'team' && !data?.team ? 'mine' : tab || (data?.team ? 'team' : 'mine');
   const frozen = active === 'frozen';
@@ -199,11 +202,13 @@ function ReportForTeam({ tenant, name, storage }: { tenant: number; name: string
           ]} />
         <h3>任务明细 · {states[query.state]}（{data?.total ?? 0}）</h3>
         {canBatch && <div className={styles.reportControls}>
-          <Button type="primary" disabled={loading || !selected.length} onClick={()=>setBatch({filter:{all:false,ids:selected.map(s=>s.execution)}})}>批量复核解冻</Button>
-          <Button disabled={loading || query.state==='RESERVED' || !totals?.review} onClick={()=>setBatch({filter:{all:true,from:query.from || undefined,to:query.to || undefined,member:query.member,project:query.project}})}>复核全部筛选结果</Button>
+          <Button type="primary" disabled={loading || !selected.length} onClick={()=>setBatch({filter:selectedFilter})}>批量复核解冻</Button>
+          <Button disabled={loading || query.state==='RESERVED' || !totals?.review} onClick={()=>setBatch({filter:allFilter})}>复核全部筛选结果</Button>
+          <Button disabled={loading || query.state==='RESERVED' || !totals?.review}
+            onClick={()=>setBatch({manual:true,filter:selected.length?selectedFilter:allFilter})}>批量人工复核 · {selected.length?`已选 ${selected.length} 笔`:'全部筛选结果'}</Button>
           {last && <Button onClick={()=>setBatch({id:last})}>最近批次进度</Button>}
           <span>本页已选 {selected.length} 笔 · 仅处理待复核且仍有冻结的任务，每批最多 500 笔。</span>
-          {batch && <BatchReview tenant={tenant} filter={batch.filter} batch={batch.id} remember={id=>{
+          {batch && <BatchReview tenant={tenant} filter={batch.filter} batch={batch.id} manual={batch.manual} remember={id=>{
             setLast(id);setBatch({id});sessionStorage.setItem(storage,id);
           }} close={refresh=>{setBatch(undefined);setSelected([]);if(refresh)change({page:query.page});}}/>}
         </div>}

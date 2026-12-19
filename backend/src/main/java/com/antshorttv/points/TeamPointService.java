@@ -128,6 +128,15 @@ public class TeamPointService {
     private static final String FROZEN = "greatest(0,r.reserved_points-r.settled_points-r.released_points)";
     private static final String SUMS = "count(*),coalesce(sum("+SPENT+"),0),coalesce(sum("+FROZEN+"),0),"
         +"count(case when r.status='RESERVED' then 1 end),count(case when r.status='SETTLEMENT_REVIEW_REQUIRED' then 1 end)";
+    static final String ISSUE = """
+            case when r.status='SETTLEMENT_REVIEW_REQUIRED' then
+              (select max(case when l.error_message like '%OutputAudioSensitiveContentDetected%' then '音频审核失败'
+                when l.error_message like '%OutputVideoSensitiveContentDetected%' then '视频审核失败'
+                when l.error_message like '%No available compatible accounts%' then '无可用账号'
+                when l.error_message like '%HTTP 503%' then '供应商不可用'
+                when l.error_message like '%HTTP 400%' then '请求异常' end)
+               from ai_call_log l where l.tenant_id=r.tenant_id and l.execution_id=e.id) end
+            """;
     private static final String SOURCES = """
          from ai_point_reservation r join ai_execution_task e on e.id=r.execution_id and e.tenant_id=r.tenant_id
          left join project p on p.id=e.project_id and p.tenant_id=r.tenant_id
@@ -178,22 +187,18 @@ public class TeamPointService {
         long count=groups.stream().mapToLong(Totals::count).sum();
         params.add(20L*Math.max(0L,(long)page-1));
         var rows=jdbcTemplate.query("select e.id,t.id,u.nickname,p.name,r.scene,r.business_type,m.name,r.status,"
-            +SPENT+","+FROZEN+",e.created_at,e.status,r.created_at,"+"""
-            case when r.status='SETTLEMENT_REVIEW_REQUIRED' then
-              (select max(case when l.error_message like '%OutputAudioSensitiveContentDetected%' then '音频审核失败'
-                when l.error_message like '%OutputVideoSensitiveContentDetected%' then '视频审核失败'
-                when l.error_message like '%No available compatible accounts%' then '无可用账号'
-                when l.error_message like '%HTTP 503%' then '供应商不可用'
-                when l.error_message like '%HTTP 400%' then '请求异常' end)
-               from ai_call_log l where l.tenant_id=r.tenant_id and l.execution_id=e.id) end
-            """+SOURCES+filter+" order by e.created_at desc,r.id desc limit 20 offset ?",
+            +SPENT+","+FROZEN+",e.created_at,e.status,r.created_at,"+ISSUE+SOURCES+filter+" order by e.created_at desc,r.id desc limit 20 offset ?",
             (rs,n)->new Detail(rs.getLong(1),rs.getObject(2,Long.class),rs.getString(3),rs.getString(4),
                 usageScene(rs.getString(5),rs.getString(6)),rs.getString(7),rs.getString(8),rs.getBigDecimal(9),
-                rs.getBigDecimal(10),rs.getTimestamp(11).toLocalDateTime(),rs.getString(14)!=null?rs.getString(14):switch(rs.getString(12)) {
-                    case "CANCELED" -> "任务已取消"; case "TIMED_OUT" -> "查询超时"; case "SUCCEEDED" -> "已完成待核账";
-                    case "FAILED" -> "失败待核账"; default -> "处理中";
-                },rs.getTimestamp(13).toLocalDateTime()),params.toArray());
+                rs.getBigDecimal(10),rs.getTimestamp(11).toLocalDateTime(),issue(rs.getString(14),rs.getString(12)),rs.getTimestamp(13).toLocalDateTime()),params.toArray());
         return new Report(team,totals,groups,rows,count);
+    }
+
+    static String issue(String error,String status) {
+        return error!=null?error:switch(status) {
+            case "CANCELED" -> "任务已取消"; case "TIMED_OUT" -> "查询超时"; case "SUCCEEDED" -> "已完成待核账";
+            case "FAILED" -> "失败待核账"; default -> "处理中";
+        };
     }
 
     public record Review(long id, LocalDateTime time, boolean automatic, String outcome,
