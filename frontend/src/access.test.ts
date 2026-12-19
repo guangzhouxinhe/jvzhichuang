@@ -2,6 +2,19 @@ import routes from '../config/routes';
 import access from './access';
 
 describe('access', () => {
+  it('limits batch release to active, non-impersonating platform reviewers with the task menu', () => {
+    const state = { currentUser: { userid: '1' }, selectedTenant: { membership: { status: 'ACTIVE' } },
+      bootstrap: { platform: { roles: ['PLATFORM_ADMIN'] } }, tenantPermissions: ['MENU:PRODUCTION_TASKS'],
+      platformPermissions: ['PLATFORM_SCRIPT_SETTLEMENT_REVIEW'] };
+    expect(access(state).canReviewScriptSettlement).toBe(true);
+    expect(access({ ...state, selectedTenant: null }).canReviewScriptSettlement).toBe(false);
+    expect(access({ ...state, tenantPermissions: [] }).canReviewScriptSettlement).toBe(false);
+    expect(access({ ...state, platformPermissions: [] }).canReviewScriptSettlement).toBe(false);
+    expect(access({ ...state, bootstrap: { platform: { roles: ['ADMIN'] } } }).canReviewScriptSettlement).toBe(false);
+    expect(access({ ...state, bootstrap: { ...state.bootstrap, session: {
+      impersonation: { administratorId: 1, administratorName: '管理员', tenantId: 9 },
+    } } }).canReviewScriptSettlement).toBe(false);
+  });
   it('only platform administrators outside impersonation can switch member login', () => {
     const state = { currentUser: { userid: '1' }, bootstrap: { platform: { roles: ['PLATFORM_ADMIN'] } } };
     expect(access(state).canImpersonateTenantMember).toBe(true);

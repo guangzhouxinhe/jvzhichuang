@@ -57,6 +57,9 @@ export default function access(
     canUseShortDramaCreation: hasMenu('SHORT_DRAMA_CREATION'),
     canViewAssetLibrary: hasMenu('ASSET_LIBRARY') || canBrowseOtherTeam,
     canViewProductionTasks: hasMenu('PRODUCTION_TASKS') || canBrowseOtherTeam,
+    canReviewScriptSettlement: hasMenu('PRODUCTION_TASKS') &&
+      initialState?.bootstrap?.platform.roles.includes('PLATFORM_ADMIN') === true &&
+      hasOperationsPermission('PLATFORM_SCRIPT_SETTLEMENT_REVIEW'),
     canViewTeamManagement:
       Boolean(currentUser) &&
       (!initialState?.selectedTenant || hasMenu('TEAM_MANAGEMENT')),

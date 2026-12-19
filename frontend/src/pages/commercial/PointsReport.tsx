@@ -1,9 +1,9 @@
 import { history, request, useAccess, useModel } from '@umijs/max';
-import { Button, Drawer, Select, Table, Tabs } from 'antd';
-import { useEffect, useState } from 'react';
+import { Button, Drawer, Input, Modal, Select, Table, Tabs } from 'antd';
+import { useEffect, useRef, useState } from 'react';
 import type { ApiResponse } from '@/services/account-team/types';
 import ScriptTaskRecovery from '../tasks/ScriptTaskRecovery';
-import { type ScriptRecovery, taskDetail } from '../tasks/service';
+import { reviewScriptSettlement, type ScriptRecovery, taskDetail } from '../tasks/service';
 import styles from './index.less';
 import { formatCommercialDate } from './purchasePresentation';
 
@@ -22,6 +22,109 @@ const numeric = [
 type Review = { id: number; time: string; automatic: boolean; outcome: string; execution: number;
   task: number; member?: string; project?: string };
 type Selection = { task: number; execution: number };
+
+type Check = { row: Detail; message: string; version?: number; outcome?: 'released' | 'unknown' };
+async function checkRelease(tenant: number, row: Detail, signal: AbortSignal): Promise<Check> {
+  if (!row.task) return { row, message: '非剧本解析或已不是当前执行' };
+  const key = `SCRIPT_ANALYSIS:${row.task}`;
+  try {
+    const detail = await taskDetail(tenant, key, signal);
+    const recovery = detail.scriptRecovery;
+    if (detail.taskKey !== key || recovery?.executionId !== row.execution) return { row, message: '执行已变更或无权查看' };
+    const s = recovery.settlement;
+    if (s.status !== 'SETTLEMENT_REVIEW_REQUIRED' || s.frozenPoints !== row.frozen) return { row, message: '状态或冻结积分已变更' };
+    if (!s.canReview) return { row, message: '无复核权限' };
+    if (s.reason === 'SETTLE') return { row, message: '需按用量结算，请单笔复核' };
+    if (s.reason !== 'RELEASE' || !s.version) return { row, message: '用量未核实，保留冻结' };
+    return { row, message: '工具协议明确拒绝，可解冻', version: s.version };
+  } catch {
+    return { row, message: '读取失败，请检查权限或刷新' };
+  }
+}
+
+function BatchRelease({ tenant, rows, close }: {
+  tenant: number; rows: Detail[]; close: (refresh: boolean) => void;
+}) {
+  const [checks, setChecks] = useState<Check[]>([]);
+  const [note, setNote] = useState('');
+  const [phase, setPhase] = useState<'checking' | 'ready' | 'saving' | 'done'>('checking');
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const abort = new AbortController();
+    controller.current = abort;
+    async function preview() {
+      for (const row of rows) {
+        const check = await checkRelease(tenant, row, abort.signal);
+        if (abort.signal.aborted) return;
+        setChecks(old => [...old, check]);
+      }
+      setPhase('ready');
+    }
+    void preview();
+    return () => abort.abort();
+  }, [tenant, rows]);
+
+  const eligible = checks.filter(item => item.version !== undefined);
+  const amount = eligible.reduce((sum, item) => sum + item.row.frozen, 0);
+  const saving = phase === 'saving';
+  const done = phase === 'done';
+  const canSubmit = phase === 'ready' && eligible.length > 0 && !!note.trim();
+  const submit = async () => {
+    if (!controller.current || !canSubmit) return;
+    const { signal } = controller.current;
+    controller.current = null;
+    setPhase('saving');
+    for (const { row, version } of eligible) {
+      if (signal.aborted) return;
+      const current = await checkRelease(tenant, row, signal);
+      if (signal.aborted) return;
+      let result: Check = { row, message: current.version ? '复核依据已变化，已跳过' : current.message };
+      if (version !== undefined && current.version === version) {
+        const key = `SCRIPT_ANALYSIS:${row.task}`;
+        try {
+          const updated = await reviewScriptSettlement(tenant, key, {
+            executionId: row.execution, version, action: 'RELEASE', note: `批量解冻：${note.trim()}`,
+          });
+          const recovery = updated.scriptRecovery;
+          result = updated.taskKey === key && recovery?.executionId === row.execution &&
+            recovery.settlement.status === 'RELEASED' && recovery.settlement.frozenPoints === 0
+            ? { row, outcome: 'released', message: '已解冻' }
+            : { row, outcome: 'unknown', message: '结果待核实，请刷新查看' };
+        } catch {
+          result = { row, outcome: 'unknown', message: '提交未确认，请核对复核记录' };
+        }
+      }
+      setChecks(old => old.map(item => item.row.execution === row.execution ? result : item));
+    }
+    setPhase('done');
+  };
+  const released = checks.filter(item => item.outcome === 'released').length;
+  const unknown = checks.filter(item => item.outcome === 'unknown').length;
+  return <Modal open title="批量复核解冻" width={720} onCancel={() => { if (!saving) close(done); }}
+    closable={!saving} keyboard={!saving} mask={{ closable: false }}
+    footer={done ? <Button type="primary" onClick={() => close(true)}>完成并刷新</Button> : undefined}
+    cancelButtonProps={{ disabled: saving }} okButtonProps={{ disabled: !canSubmit }} confirmLoading={saving}
+    okText="确认解冻" cancelText="取消" onOk={submit}>
+    <p role="status"><strong>
+      {phase === 'checking' ? `正在复核 ${checks.length}/${rows.length} 笔` :
+        done ? `已解冻 ${released} 笔，跳过 ${rows.length - released - unknown} 笔，待核实 ${unknown} 笔` :
+        saving ? `正在处理，剩余 ${eligible.length} 笔` :
+        `可解冻 ${eligible.length} 笔，共 ${points(amount)} 积分，跳过 ${rows.length - eligible.length} 笔`}
+    </strong></p>
+    <Table<Check> size="small" rowKey={item => item.row.execution} dataSource={checks} pagination={false}
+      scroll={{ y: 320 }} columns={[
+        { title: '任务', render: (_, { row }) => `${row.scene} #${row.task ?? row.execution}` },
+        { title: '成员', render: (_, { row }) => row.member },
+        { title: '原冻结积分', align: 'right', render: (_, { row }) => points(row.frozen) },
+        { title: '复核结果', dataIndex: 'message' },
+      ]} />
+    {phase === 'ready' && eligible.length > 0 && <>
+      <p>仅解冻已确认免计的剩余积分，保留此前已扣积分。复核原因将逐笔记录。</p>
+      <Input.TextArea aria-label="批量复核原因" placeholder="填写复核原因" maxLength={495}
+        value={note} onChange={event => setNote(event.target.value)} />
+    </>}
+  </Modal>;
+}
 
 function SettlementDrawer({ tenant, row, close, refresh }: {
   tenant: number; row: Selection; close: () => void; refresh: () => void;
@@ -109,9 +212,16 @@ function ReportForTeam({ tenant, name }: { tenant: number; name: string }) {
   const [row, setRow] = useState<Selection>();
   const [revision, setRevision] = useState(0);
   const [tab, setTab] = useState('');
+  const [selected, setSelected] = useState<Detail[]>([]);
+  const [batch, setBatch] = useState(false);
   const active = tab === 'team' && !data?.team ? 'mine' : tab || (data?.team ? 'team' : 'mine');
   const frozen = active === 'frozen';
-  const change = (update: Partial<typeof query>) => setQuery(old => ({ ...old, page: 1, ...update }));
+  const canBatch = frozen && data?.team && access.canReviewScriptSettlement;
+  const change = (update: Partial<typeof query>) => {
+    setSelected([]);
+    setBatch(false);
+    setQuery(old => ({ ...old, page: 1, ...update }));
+  };
   useEffect(() => {
     if (tab === 'history') return;
     const abort = new AbortController();
@@ -181,7 +291,24 @@ function ReportForTeam({ tenant, name }: { tenant: number; name: string }) {
             { title: '待结算', dataIndex: 'pending' }, { title: '待复核', dataIndex: 'review' },
           ]} />
         <h3>任务明细 · {states[query.state]}（{data?.total ?? 0}）</h3>
+        {canBatch && <div className={styles.reportControls}>
+          <Button type="primary" disabled={loading || !selected.length} onClick={() => setBatch(true)}>批量复核解冻</Button>
+          <span>本页已选 {selected.length} 笔。仅解冻已确认免计的剧本解析，其他任务会列出跳过原因。</span>
+          {batch && <BatchRelease tenant={tenant} rows={selected} close={refresh => {
+            setBatch(false);
+            setSelected([]);
+            if (refresh) change({ page: 1 });
+          }} />}
+        </div>}
         <Table<Detail> rowKey="execution" size="small" loading={loading} dataSource={loading ? [] : data?.rows}
+          rowSelection={canBatch ? {
+            selectedRowKeys: selected.map(item => item.execution),
+            onChange: (_, items) => setSelected(items),
+            getCheckboxProps: item => ({
+              disabled: item.status !== 'SETTLEMENT_REVIEW_REQUIRED' || !(item.frozen > 0),
+              'aria-label': `选择执行 #${item.execution}`,
+            }),
+          } : undefined}
           pagination={{ current: query.page, total: data?.total, pageSize: 20, showSizeChanger: false, onChange: page => change({ page }) }}
           columns={[
             { title: '创建时间', dataIndex: 'created', render: formatCommercialDate },
