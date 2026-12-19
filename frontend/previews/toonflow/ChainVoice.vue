@@ -33,9 +33,11 @@ const preview = computed(() => {
 <template>
   <div class="toon-chain-voice">
     <div class="toon-voice-tools nodrag nopan nowheel" @click.stop>
-      <select v-model="scope" aria-label="查看分镜音色"><option v-for="item in uses" :key="item.shotId" :value="item.shotId">分镜 {{ item.number }}</option></select>
-      <button type="button" @click="$emit('edit')">角色音色</button>
-      <button v-if="input.bound" type="button" @click="$emit('edit',use.shotId)">本镜音色</button>
+      <select :value="use.shotId" aria-label="选择要查看音色的分镜" title="切换查看该角色在不同分镜中的音色" @change="scope = Number($event.target.value)">
+        <option v-for="item in uses" :key="item.shotId" :value="item.shotId">查看第 {{ item.number }} 镜</option>
+      </select>
+      <button type="button" title="设置角色默认音色，未单独设置的分镜会沿用此音色" @click="$emit('edit')">默认音色</button>
+      <button v-if="input.bound" type="button" :title="'仅设置第 ' + use.number + ' 镜的音色'" @click="$emit('edit', use.shotId)">本镜音色</button>
     </div>
     <small v-if="input.voice?.voiceMode === 'CONFLICT'">音色设置冲突</small>
     <small v-else-if="input.voice?.voiceMode === 'NONE'">本镜不用参考音色</small>

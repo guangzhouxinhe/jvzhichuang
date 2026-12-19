@@ -1,6 +1,6 @@
 .director-preview,.episode-canvas{position:fixed;inset:0}
 .director-preview{background:#18212a;color:#eee}
-.episode-canvas{color:#e5eaf3;background:#171717;font-size:13px;--toon-surface:#232323;--toon-border:#444;--toon-blue:#409eff}
+.episode-canvas{color-scheme:dark;accent-color:var(--toon-blue);color:#e5eaf3;background:#171717;font-size:13px;--toon-surface:#232323;--toon-border:#444;--toon-blue:#409eff}
 .episode-canvas .vue-flow{background:#171717}
 .episode-canvas .vue-flow__edge-path{stroke:#8b8b8b;stroke-width:1.3}
 .episode-canvas .vue-flow__edge:is(.selected,.edgeActive,:hover) .vue-flow__edge-path{stroke:var(--toon-blue);stroke-width:2}
@@ -91,7 +91,7 @@
 .toon-mark-image img{display:block;max-width:min(1080px,calc(100vw - 32px));max-height:68vh;border-radius:inherit}
 .toon-mark-image canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
 .toon-mark-text canvas{cursor:text}
-.toon-mark-image textarea{position:absolute;padding:0;border:1px dashed currentColor;resize:none;background:#fffd;line-height:1.25}
+.toon-mark-image textarea{position:absolute;padding:0;border:1px dashed currentColor;resize:none;background:#171717ed;line-height:1.25}
 .toonflow-node-scene{position:absolute;inset:0;z-index:20;background:#151515}
 .episode-canvas .toon-minimap{margin:0 0 64px 16px;background:#222;border:1px solid #424242;border-radius:9px}
 .toon-media-body strong,.toon-asset-list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -142,7 +142,10 @@
 .toon-gen-count{position:absolute;top:12px;right:12px;padding:4px 8px;color:white;border-radius:9px;background:#111b;pointer-events:none}
 .toon-voice-tools{display:flex;align-items:center;gap:5px;margin:4px 0}
 .toon-voice-tools :is(button,select){font-size:12px;background:#323236;color:#ddd;border:none;padding:4px 6px;border-radius:6px;cursor:pointer}
-.toon-voice-tools button:hover{background:#53535b}
+.toon-voice-tools select{min-width:0;flex:1}
+.toon-voice-tools button{flex:none}
+.toon-voice-tools :is(button,select):hover{background:#45454b}
+.toon-voice-tools :is(button,select):focus-visible{outline:1px solid var(--toon-blue)}
 .toon-chain-voice small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .vue-flow__node-chain-video .toon-media-body video{height:220px}
 .vue-flow__node-chain-tail .toon-media-body video{height:103px}

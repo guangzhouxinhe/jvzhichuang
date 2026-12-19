@@ -1,3 +1,4 @@
+import { ConfigProvider } from 'antd';
 import { request } from '@umijs/max';
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
@@ -33,6 +34,15 @@ type EditorMount = { update: (props: Record<string, unknown>) => void; unmount: 
 type MountEditor = (node: HTMLElement, kind: ToonflowTarget['kind'], props: Record<string, unknown>) => Promise<EditorMount>;
 type PromptEditorProps = ComponentProps<typeof MaterialPromptEditor>;
 const pageSize = 50;
+const canvasPopup = { classNames: { root: 'canvas-node-popup' } };
+const canvasTheme = {
+  token: {
+    colorPrimary: '#409eff', colorPrimaryText: '#85c1ff', colorTextLightSolid: '#081b31',
+    colorBgContainer: '#1b1b1b', colorBgElevated: '#232323', colorBgLayout: '#171717',
+    colorBorder: '#444', colorBorderSecondary: '#393939', colorText: '#e5eaf3',
+    colorTextSecondary: '#b7bdc7', colorTextPlaceholder: '#929aa5', colorLink: '#79bbff',
+  },
+};
 
 type AssetChoice = Pick<StoryboardAssetReference, 'assetType' | 'assetId' | 'variantId'>;
 type Props = {
@@ -297,7 +307,7 @@ export default function StoryboardToonflow(props: Props) {
           return [...new Map(result.filter((shot) => shot.episodeNo === episodeNo && (!shot.episodeId || (!item.legacy && shot.episodeId === item.id)))
             .map((shot) => [shot.id, shot])).values()];
         };
-        const entry = '/toonflow-editors/editor.js?view=20261219g2';
+        const entry = '/toonflow-editors/editor.js?view=20261219dark';
         const [stored, loaded, module] = await Promise.all([documentRequest, loadShots(), import(/* webpackIgnore: true */ entry) as Promise<{ mountEditor: MountEditor }>]);
         if (!live) return;
         saveState.current.revision = stored.revision;
@@ -568,7 +578,7 @@ export default function StoryboardToonflow(props: Props) {
   };
   return createPortal(
     <div className="toonflow-workbench dark" role="dialog" aria-modal="true" aria-label={props.target.kind === 'canvas' ? '本集画布' : '3D导演台'}>
-      <link rel="stylesheet" href="/toonflow-editors/editor.css?view=20261219g2" />
+      <link rel="stylesheet" href="/toonflow-editors/editor.css?view=20261219dark" />
       <div className="toonflow-workbench-mount" ref={target} />
       {loading && <div className="toonflow-workbench-status" role="status">正在加载… <button type="button" onClick={() => props.onBack()}>返回</button></div>}
       {problem && <div className="toonflow-workbench-status" role="alert">{problem}{' '}
@@ -586,6 +596,7 @@ export default function StoryboardToonflow(props: Props) {
         }}>退出</button>
       </div>}
       {!loading && !problem && props.target.kind === 'canvas' && shots.length === 0 && <div className="toonflow-workbench-status" role="status">本集暂无分镜</div>}
+      <ConfigProvider theme={canvasTheme} modal={canvasPopup} popover={canvasPopup}>
       {frameCapture && <VideoFrameCaptureModal projectId={props.projectId}
         resultId={frameCapture.resultId} storyboardNo={frameCapture.storyboardNo} onClose={() => setFrameCapture(undefined)}
         onSaved={frame => {
@@ -641,6 +652,7 @@ export default function StoryboardToonflow(props: Props) {
           {promptError && <p role="alert">{promptError}</p>}
         </CanvasVideoComposer>
       </CanvasNodePanel>}
+      </ConfigProvider>
     </div>, document.body,
   );
 }
