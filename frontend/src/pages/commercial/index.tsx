@@ -250,6 +250,7 @@ const CommercialPage = () => {
           <div className={styles.headerRight}>
             <span className={styles.headerTeam}><TeamOutlined />{teamName}</span>
             <span className={styles.headerBalance}><span>团队积分</span><strong><span aria-hidden="true">✦</span> {formatPoints(balance)}</strong></span>
+            <Button onClick={() => history.push('/points-report')}>积分报表</Button>
             <Button className={styles.backButton} icon={<LeftOutlined />} onClick={() => history.back()}>返回工作台</Button>
           </div>
         </div>

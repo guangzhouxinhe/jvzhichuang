@@ -56,11 +56,9 @@ const SidebarAccount = ({ currentUser, currentTenantId, hideUtilities }: Sidebar
       {!hideUtilities && <DownloadCenterEntry />}
       {!hideUtilities && <MessageCenterEntry key={currentUser.userid} />}
       {currentTenantId && <button
-        aria-label={`团队积分 ${formattedBalance}${payments ? '，前往充值中心' : ''}`}
-        disabled={!payments}
+        aria-label={`团队积分 ${formattedBalance}${payments ? '，前往充值中心' : '，查看积分报表'}`}
         className="ant-short-sidebar-points"
-        // Keep the balance visible while the server capability disables the purchase action.
-        onClick={() => { if (payments) history.push('/recharge'); }}
+        onClick={() => history.push(payments ? '/recharge' : '/points-report')}
         type="button"
       >
         <span className="ant-short-sidebar-points-icon">

@@ -72,9 +72,12 @@ export default function ScriptTaskRecovery({ tenant, task, recovery, onUpdated }
         updated = await reviewScriptSettlement(tenant, task, {
           executionId: snapshot.executionId,
           note: note.trim(),
-          confirmSettlement: snapshot.settlement.reason === 'EVIDENCE_READY',
+          version: snapshot.settlement.version,
+          action: snapshot.settlement.reason === 'SETTLE' || snapshot.settlement.reason === 'RELEASE'
+            ? snapshot.settlement.reason : 'DEFER',
         });
       } else {
+        if (!snapshot.dispatch) return;
         updated = await controlScriptDispatch(tenant, task, {
           version: snapshot.dispatch.version,
           revision: snapshot.dispatch.controlRevision,
@@ -91,27 +94,31 @@ export default function ScriptTaskRecovery({ tenant, task, recovery, onUpdated }
     }
   };
   const review = settlement.status === 'SETTLEMENT_REVIEW_REQUIRED';
-  const ready = settlement.reason === 'EVIDENCE_READY';
+  const ready = settlement.reason === 'SETTLE' || settlement.reason === 'RELEASE';
   const actionTitle = operation === 'pause' ? '暂停自动分镜' :
     operation === 'resume' ? '恢复自动分镜' :
-    dialog?.snapshot.settlement.reason === 'EVIDENCE_READY' ? '确认积分结算' : '记录复核意见';
+    dialog?.snapshot.settlement.reason === 'RELEASE' ? '确认释放预占' :
+    dialog?.snapshot.settlement.reason === 'SETTLE' ? '确认积分结算' : '记录复核意见';
 
   return (
     <section aria-label="剧本解析与恢复">
-      <Descriptions size="small" column={1} title="剧本解析" items={[
+      {analysis && <Descriptions size="small" column={1} title="剧本解析" items={[
         { key: 'state', label: '解析状态', children: `${displayEnum(analysis.status)} · ${analysis.progress}%` },
         { key: 'assets', label: '资产识别', children: `${analysis.recognized}/${analysis.total} 集有自动分镜记录` },
         { key: 'normalization', label: '资产归一', children: analysis.normalizationStatus === 'NOT_RECORDED' ? '无记录' : displayEnum(analysis.normalizationStatus) },
-      ]} />
+      ]} />}
       <Descriptions size="small" column={1} title="积分结算" extra={review && settlement.canReview && executionId ?
         <Button size="small" onClick={() => open('review')}>复核积分</Button> : undefined} items={[
         { key: 'state', label: '结算状态', children: review ? (ready ? '待复核 · 用量已齐' : '待复核 · 用量未核实') :
           ({ SETTLED: '已结算', RELEASED: '已释放', REFUNDED: '已退款', RESERVED: '已冻结', PENDING: '待结算', NOT_RECORDED: '无记录' } as Record<string, string>)[settlement.status] ?? settlement.status },
         { key: 'points', label: '积分', children: `冻结 ${points(settlement.frozenPoints)} · 已扣 ${points(settlement.settledPoints)}` },
         ...(review ? [{ key: 'usage', label: '用量记录', children: `已核实 ${settlement.confirmedCalls}/${settlement.recordedCalls} 次调用${settlement.unverifiedAttempts ? ` · ${settlement.unverifiedAttempts} 次执行缺记录` : ''}` }] : []),
-        ...(settlement.lastReviewNote ? [{ key: 'note', label: '最近复核意见', children: settlement.lastReviewNote }] : []),
+        ...(settlement.exemptCalls?.length ? [{ key: 'exempt', label: '工具协议拒绝 · 免计', children: settlement.exemptCalls.join('、') }] : []),
+        ...(settlement.history ?? []).map((row, i) => ({ key: 'audit'+i, label: i ? '历史复核' : '最近复核',
+          children: [displayTime(row.time), row.actor ? '管理员 #'+row.actor : '系统',
+            ({ SETTLED: '已结算', RELEASED: '已释放', DEFERRED: '保留冻结' } as Record<string,string>)[row.outcome], row.reason].join(' · ') })),
       ]} />
-      <Descriptions size="small" column={1} title="自动分镜" extra={dispatch.canControl ?
+      {dispatch && <Descriptions size="small" column={1} title="自动分镜" extra={dispatch.canControl ?
         <Button size="small" onClick={() => open(dispatch.status === 'PAUSED' ? 'resume' : 'pause')}>
           {dispatch.status === 'PAUSED' ? '恢复派发' : '暂停派发'}
         </Button> : undefined} items={[
@@ -122,15 +129,16 @@ export default function ScriptTaskRecovery({ tenant, task, recovery, onUpdated }
         ...(dispatch.dispatchFailed ? [{ key: 'failed', label: '派发未成功', children: `${dispatch.dispatchFailed} 集` }] : []),
         ...(dispatch.blockedFunds ? [{ key: 'funds', label: '积分不足', children: `${dispatch.blockedFunds} 集` }] : []),
         ...(dispatch.reason ? [{ key: 'audit', label: '最近操作', children: `${dispatch.reason} · ${dispatch.operator ?? '—'} · ${displayTime(dispatch.changedAt)}` }] : []),
-      ]} />
+      ]} />}
       <Modal open={!!dialog} title={actionTitle} confirmLoading={saving}
         okText={actionTitle} cancelText="取消" okButtonProps={{ disabled: !note.trim() || (operation === 'resume' && !preview) }}
         onCancel={() => { if (!saving) setDialog(undefined); }} onOk={() => void submit()}>
-        {operation === 'pause' && <p>待派发 {dialog?.snapshot.dispatch.pending ?? 0} 集。已进入派发的任务会继续执行。</p>}
+        {operation === 'pause' && <p>待派发 {dialog?.snapshot.dispatch?.pending ?? 0} 集。已进入派发的任务会继续执行。</p>}
         {operation === 'resume' && (preview ?
           <p>当前版本预计影响 {preview.episodes} 集，预计消耗 {points(preview.estimatedPoints)} 积分。派发仍需满足解析、归一和积分条件。</p> :
           previewError ? <Alert type="error" title={previewError} /> : <p>正在预估集数和积分…</p>)}
-        {operation === 'review' && <p>{dialog?.snapshot.settlement.reason === 'EVIDENCE_READY' ?
+        {operation === 'review' && <p>{dialog?.snapshot.settlement.reason === 'RELEASE' ?
+          '全部调用均已确认因工具协议不兼容被拒绝，仅释放剩余预占，保留此前已扣积分。' : dialog?.snapshot.settlement.reason === 'SETTLE' ?
           '按已核实的供应商用量结算，不触发重新解析或分镜派发。' : '证据不足。保存意见后继续保留冻结。'}</p>}
         <Input.TextArea aria-label="操作原因" placeholder="填写操作原因" maxLength={500}
           value={note} onChange={(event) => setNote(event.target.value)} />

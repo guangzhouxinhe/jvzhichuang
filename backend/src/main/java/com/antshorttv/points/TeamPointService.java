@@ -7,6 +7,10 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
+import com.antshorttv.security.TenantContext;
+import com.antshorttv.common.BusinessException;
+import com.antshorttv.common.ErrorCode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.StringJoiner;
@@ -48,12 +52,16 @@ public class TeamPointService {
     public TeamPointTransactionPageResponse transactions(
         Long tenantId, Integer current, Integer pageSize, TeamPointTransactionType transactionType
     ) {
-        tenantContextResolver.requireActiveMember(tenantId);
+        var viewer = tenantContextResolver.requireActiveMember(tenantId);
         int safeCurrent = current == null || current < 1 ? 1 : current;
         int safePageSize = pageSize == null || pageSize < 1 ? DEFAULT_PAGE_SIZE : Math.min(pageSize, MAX_PAGE_SIZE);
         String filter = " where l.tenant_id = ? ";
         List<Object> parameters = new ArrayList<>();
         parameters.add(tenantId);
+        if (!teamAccess(viewer)) {
+            filter += " and l.user_id=? ";
+            parameters.add(viewer.userId());
+        }
         if (transactionType != null) {
             // Grant labels distinguish paid entitlements from manual/trial grants.
             filter += """
@@ -102,6 +110,83 @@ public class TeamPointService {
             parameters.toArray()
         );
         return new TeamPointTransactionPageResponse(records, total == null ? 0 : total, safeCurrent, safePageSize);
+    }
+
+    private boolean teamAccess(TenantContext c) {
+        return "OWNER".equals(c.memberType()) || jdbcTemplate.queryForObject("""
+            select count(*) from member_role mr join `role` r on r.id=mr.role_id
+             where mr.member_id=? and r.tenant_id=? and r.code='ADMIN' and r.role_type='SYSTEM'
+               and r.status='ACTIVE' and r.deleted_at is null
+            """,Long.class,c.memberId(),c.tenantId())>0;
+    }
+
+    public record Totals(String label, Long id, long count, BigDecimal spent, BigDecimal frozen, long pending, long review) {}
+    public record Detail(long execution, Long task, String member, String project, String scene, String model,
+                         String status, BigDecimal spent, BigDecimal frozen, LocalDateTime created) {}
+    public record Report(boolean team, Totals totals, List<Totals> groups, List<Detail> rows, long total) {}
+    private static final String SPENT = "(r.settled_points-r.refunded_points)";
+    private static final String FROZEN = "greatest(0,r.reserved_points-r.settled_points-r.released_points)";
+    private static final String SUMS = "count(*),coalesce(sum("+SPENT+"),0),coalesce(sum("+FROZEN+"),0),"
+        +"count(case when r.status='RESERVED' then 1 end),count(case when r.status='SETTLEMENT_REVIEW_REQUIRED' then 1 end)";
+    private static final String SOURCES = """
+         from ai_point_reservation r join ai_execution_task e on e.id=r.execution_id and e.tenant_id=r.tenant_id
+         left join project p on p.id=e.project_id and p.tenant_id=r.tenant_id
+         left join app_user u on u.id=r.user_id
+         left join ai_model m on m.id=coalesce(e.resolved_model_id,e.requested_model_id)
+         left join script_analysis_task t on t.execution_id=e.id and t.tenant_id=r.tenant_id and t.id=e.business_id
+            and e.business_type='SCRIPT_ANALYSIS_TASK'
+        """;
+
+    @Transactional(readOnly=true)
+    public Report report(long tenant, LocalDate from, LocalDate to, boolean mine, String state, String dimension,
+                         Long member, Long project, int page) {
+        var viewer = tenantContextResolver.requireActiveMember(tenant);
+        boolean team = teamAccess(viewer);
+        String filter = " where r.tenant_id=? ";
+        List<Object> params = new ArrayList<>(List.of(tenant));
+        if (!team || mine) member=viewer.userId();
+        if (member!=null) { filter+=" and r.user_id=?"; params.add(member); }
+        if (project!=null) { filter+=" and e.project_id=?"; params.add(project); }
+        if (from!=null) { filter+=" and e.created_at>=?"; params.add(from.atStartOfDay()); }
+        if (to!=null) { filter+=" and e.created_at<?"; params.add(to.plusDays(1).atStartOfDay()); }
+        if (from!=null && to!=null && to.isBefore(from)) throw new BusinessException(ErrorCode.VALIDATION_ERROR,"日期范围无效");
+        String group=switch(dimension) {
+            case "member" -> "u.nickname,r.user_id";
+            case "project" -> "p.name,e.project_id";
+            case "model" -> "m.name,m.id";
+            case "scene" -> "r.scene,null";
+            case "episode" -> "concat(p.name,' · 第',coalesce(s.episode_no,b.episode_no),'集'),e.project_id";
+            case "shot" -> "concat(p.name,' · 第',s.episode_no,'集 · 分镜 #',s.id),s.id";
+            default -> throw new BusinessException(ErrorCode.VALIDATION_ERROR,"统计维度无效");
+        };
+        String source=SOURCES;
+        if (dimension.equals("episode") || dimension.equals("shot")) source+="""
+             left join storyboard_batch_item b on b.execution_id=e.id and b.tenant_id=r.tenant_id
+             left join ai_video_task v on v.id=e.business_id and e.business_type='AI_VIDEO_TASK' and v.tenant_id=r.tenant_id
+             left join ai_image_task i on i.id=e.business_id and e.business_type='AI_IMAGE_TASK' and i.target_type='STORYBOARD' and i.tenant_id=r.tenant_id
+             left join storyboard s on s.id=coalesce(v.storyboard_id,i.target_id) and s.tenant_id=r.tenant_id and s.project_id=e.project_id
+            """;
+        var totals=jdbcTemplate.queryForObject("select null,null,"+SUMS+SOURCES+filter,(rs,n)->totals(rs,null),params.toArray());
+        if (!"ALL".equals(state)) {
+            filter+=" and r.status=?";
+            params.add(state);
+        }
+        var groups=jdbcTemplate.query("select "+group+","+SUMS+source+filter+" group by 1,2 order by 4 desc,5 desc,1,2",
+            (rs,n)->totals(rs,dimension),params.toArray());
+        long count=groups.stream().mapToLong(Totals::count).sum();
+        params.add(20L*Math.max(0L,(long)page-1));
+        var rows=jdbcTemplate.query("select e.id,t.id,u.nickname,p.name,r.scene,r.business_type,m.name,r.status,"
+            +SPENT+","+FROZEN+",e.created_at"+SOURCES+filter+" order by e.created_at desc,r.id desc limit 20 offset ?",
+            (rs,n)->new Detail(rs.getLong(1),rs.getObject(2,Long.class),rs.getString(3),rs.getString(4),
+                usageScene(rs.getString(5),rs.getString(6)),rs.getString(7),rs.getString(8),rs.getBigDecimal(9),
+                rs.getBigDecimal(10),rs.getTimestamp(11).toLocalDateTime()),params.toArray());
+        return new Report(team,totals,groups,rows,count);
+    }
+
+    private Totals totals(ResultSet rs,String dimension) throws SQLException {
+        String label=rs.getString(1);
+        if ("scene".equals(dimension)) label=usageScene(label,null);
+        return new Totals(label,rs.getObject(2,Long.class),rs.getLong(3),rs.getBigDecimal(4),rs.getBigDecimal(5),rs.getLong(6),rs.getLong(7));
     }
 
     private String usageDescription(ResultSet rs) throws SQLException {

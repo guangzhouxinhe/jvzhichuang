@@ -119,6 +119,12 @@ export default [
     ],
   },
   {
+    path: '/points-report',
+    hideInMenu: true,
+    access: 'canViewCommercial',
+    component: './commercial/PointsReport',
+  },
+  {
     path: '/recharge',
     name: 'recharge',
     layout: false,

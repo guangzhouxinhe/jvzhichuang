@@ -54,6 +54,12 @@ public class ProductionTaskController {
     @GetMapping("/{taskKey}") public ApiResponse<Map<String,Object>> detail(@PathVariable long tenantId,@PathVariable String taskKey) {
         return ApiResponse.success(service.detail(tenantId,taskKey));
     }
+    public record SettlementReview(long executionId, long version, String note, String action) {}
+    @PostMapping("/{taskKey}/recovery/settlement")
+    public ApiResponse<Map<String,Object>> review(@PathVariable long tenantId, @PathVariable String taskKey,
+        @RequestBody SettlementReview body) {
+        return ApiResponse.success(service.reviewScriptSettlement(tenantId,taskKey,body.executionId(),body.version(),body.note(),body.action()));
+    }
     @GetMapping("/{taskKey}/content") public ApiResponse<Map<String,Object>> content(@PathVariable long tenantId,@PathVariable String taskKey) {
         return ApiResponse.success(service.content(tenantId,taskKey));
     }

@@ -24,13 +24,14 @@ export type Task = {
 };
 export type ScriptRecovery = {
   executionId?: number;
-  analysis: { status: string; progress: number; stage?: string; normalizationStatus: string; recognized: number; total: number };
+  analysis?: { status: string; progress: number; stage?: string; normalizationStatus: string; recognized: number; total: number };
   settlement: {
     status: string; reason?: string; frozenPoints: number; settledPoints: number;
     recordedCalls: number; confirmedCalls: number; unverifiedAttempts: number;
-    canReview: boolean; lastReviewNote?: string;
+    canReview: boolean; version: number; exemptCalls?: number[];
+    history?: { outcome: string; reason: string; actor?: number; time: string }[];
   };
-  dispatch: {
+  dispatch?: {
     status: string; total: number; pending: number; dispatched: number; generationFailed: number;
     protectedCount: number; dispatchFailed: number; blockedFunds: number; deferred: number; inFlight: number;
     version: number; controlRevision: number; reason?: string; operator?: string; changedAt?: string; canControl: boolean;
@@ -102,7 +103,7 @@ export const controlScriptDispatch = (tenant: number, key: string,
   data: { version: number; revision: number; paused: boolean; reason: string }) =>
   read<Task>(recoveryUrl(tenant, key, 'dispatch'), { method: 'POST', data });
 export const reviewScriptSettlement = (tenant: number, key: string,
-  data: { executionId: number; note: string; confirmSettlement: boolean }) =>
+  data: { executionId: number; note: string; action: string; version: number }) =>
   read<Task>(recoveryUrl(tenant, key, 'settlement'), { method: 'POST', data });
 export const taskContent = (tenant: number, key: string, signal?: AbortSignal) =>
   read<TaskContent>(`${base(tenant)}/${encodeURIComponent(key)}/content`, { signal });

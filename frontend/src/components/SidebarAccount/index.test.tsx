@@ -42,10 +42,10 @@ describe('SidebarAccount', () => {
     mocks.payments = false;
     mocks.queryTeamPointAccount.mockResolvedValueOnce({ data: { balance: 50 } });
     render(<SidebarAccount currentTenantId={7} currentUser={{ name: 'Test User' }} />);
-    const balance = await screen.findByRole('button', { name: '团队积分 50' });
-    expect(balance).toBeDisabled();
+    const balance = await screen.findByRole('button', { name: '团队积分 50，查看积分报表' });
+    expect(balance).toBeEnabled();
     fireEvent.click(balance);
-    expect(mocks.push).not.toHaveBeenCalled();
+    expect(mocks.push).toHaveBeenCalledWith('/points-report');
   });
   it('opens download center above the message center', () => {
     render(<SidebarAccount currentTenantId={7} currentUser={{ name: 'Test User' }} />);

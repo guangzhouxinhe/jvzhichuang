@@ -23,6 +23,7 @@ class TeamPointTransactionFilterTest {
 
     @BeforeEach
     void setUp() {
+        when(access.requireActiveMember(10L)).thenReturn(new com.antshorttv.security.TenantContext(1L,10L,1L,"OWNER"));
         jdbc.execute("""
             create table point_ledger (id bigint, tenant_id bigint, user_id bigint, entry_type varchar(40),
                 amount decimal(18,2), available_balance_after decimal(18,2), business_type varchar(40),
@@ -51,6 +52,17 @@ class TeamPointTransactionFilterTest {
             insert into point_ledger (id, tenant_id, user_id, entry_type, amount, available_balance_after,
                 idempotency_key, description, created_at) values (?, ?, 1, ?, 10, 100, ?, '测试流水', '2026-10-28 10:00:00')
             """, id, tenant, type, key);
+    }
+
+    @Test
+    void memberCannotQueryAnotherMembersLedger() {
+        jdbc.execute("create table member_role(member_id bigint,role_id bigint)");
+        jdbc.execute("create table `role`(id bigint,tenant_id bigint,code varchar(32),role_type varchar(32),status varchar(32),deleted_at timestamp)");
+        when(access.requireActiveMember(10L)).thenReturn(new com.antshorttv.security.TenantContext(2L,10L,22L,"MEMBER"));
+        assertThat(service.transactions(10L,1,20).total()).isZero();
+        jdbc.update("insert into `role` values (4,10,'ADMIN','SYSTEM','ACTIVE',null)");
+        jdbc.update("insert into member_role values (22,4)");
+        assertThat(service.transactions(10L,1,20).total()).isEqualTo(11);
     }
 
     @Test

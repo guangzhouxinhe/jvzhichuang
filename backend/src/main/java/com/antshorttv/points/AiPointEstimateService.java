@@ -245,7 +245,9 @@ public class AiPointEstimateService {
             AiPointReservationEntity retryReservation = null;
             if (executionId != null) {
                 executionAccess.requireControl(tenant, executionId);
-                String status = executions.requireTask(executionId).status;
+                var execution = executions.requireTask(executionId);
+                com.antshorttv.script.ScriptAnalysisExecutionCoordinator.requireRetrySettlementResolved(execution);
+                String status = execution.status;
                 if (Set.of("FAILED","TIMED_OUT").contains(status))
                     retryReservation = reservations.selectByExecutionId(executionId);
             }

@@ -41,6 +41,15 @@ public class TeamPointController {
         return ApiResponse.success(teamPointService.transactions(tenantId, current, pageSize, transactionType));
     }
 
+    @GetMapping("/tenants/{tenantId}/points/report")
+    public ApiResponse<TeamPointService.Report> report(@PathVariable Long tenantId,
+        @RequestParam(required=false) java.time.LocalDate from, @RequestParam(required=false) java.time.LocalDate to,
+        @RequestParam(defaultValue="false") boolean mine, @RequestParam(defaultValue="ALL") String state,
+        @RequestParam(defaultValue="member") String dimension, @RequestParam(required=false) Long member,
+        @RequestParam(required=false) Long project, @RequestParam(defaultValue="1") int page) {
+        return ApiResponse.success(teamPointService.report(tenantId,from,to,mine,state,dimension,member,project,page));
+    }
+
     @GetMapping("/tenants/{tenantId}/points/reconciliation")
     public ApiResponse<AiPointReconciliation> reconciliation(@PathVariable Long tenantId) {
         tenantContextResolver.requireActiveMember(tenantId);

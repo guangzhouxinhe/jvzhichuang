@@ -26,6 +26,8 @@ public class ProductionTaskService {
     private com.antshorttv.execution.AiExecutionService executions;
     @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.querycache.QueryResultCache queryCache = com.antshorttv.querycache.QueryResultCache.disabled();
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.script.ScriptSettlementReviewService settlementReviews;
     private static final Map<String,String> OPERATION_PERMISSIONS=Map.ofEntries(
         Map.entry("STORYBOARD_PROMPT_OPTIMIZE","PROMPT:AI_GENERATE"),
         Map.entry("SCRIPT_GENERATE","SCRIPT:AI_GENERATE"), Map.entry("SCRIPT_REWRITE","SCRIPT:AI_REWRITE"),
@@ -84,7 +86,13 @@ public class ProductionTaskService {
             if(!ProductionTaskSources.TYPES.contains(q.type())) throw invalid();
             where.append(" and t.type=:type");p.put("type",q.type());
         }
-        if(q.statusGroup()!=null && !q.statusGroup().isBlank()) {
+        if ("SCRIPT_SETTLEMENT_REVIEW".equals(q.statusGroup())) {
+            where.append("""
+                 and t.type='SCRIPT_ANALYSIS' and exists (
+                   select 1 from ai_point_reservation r where r.tenant_id=t.tenant_id and r.execution_id=t.execution_id
+                     and r.status='SETTLEMENT_REVIEW_REQUIRED')
+                """);
+        } else if(q.statusGroup()!=null && !q.statusGroup().isBlank()) {
             if(!List.of("QUEUED","RUNNING","WAITING_USER","SUCCEEDED","PARTIAL","FAILED","CANCELED").contains(q.statusGroup())) throw invalid();
             where.append(" and t.status_group=:state");p.put("state",q.statusGroup());
         }
@@ -162,7 +170,22 @@ public class ProductionTaskService {
             @SuppressWarnings("unchecked") var actions=(List<String>)result.get("allowedActions");
             actions.add("RESUME_VIDEO_QUERY");
         }
+        if (settlementReviews != null && "SCRIPT_ANALYSIS".equals(row.get("type"))
+            && !Boolean.TRUE.equals(result.get("restricted")) && canReadContent(a,row) && number(row,"execution_id")!=null) {
+            long execution = number(row,"execution_id");
+            result.put("scriptRecovery", Map.of("executionId", execution, "settlement", settlementReviews.describe(tenantId,execution)));
+        }
         return result;
+    }
+
+    public Map<String,Object> reviewScriptSettlement(long tenant, String key, long execution, long version, String note, String action) {
+        var access = access(tenant);
+        var row = requireRow(access,key);
+        if (access.context.isPlatformReader() || !"SCRIPT_ANALYSIS".equals(row.get("type"))
+            || !Objects.equals(number(row,"execution_id"),execution) || !canReadContent(access,row)
+            || Boolean.TRUE.equals(present(access,List.of(row)).get(0).get("restricted"))) throw denied();
+        settlementReviews.review(tenant,number(row,"id"),execution,version,note,action);
+        return detail(tenant,key);
     }
 
     /** Bounded, task-scoped read model. It never calls production services or writes state. */

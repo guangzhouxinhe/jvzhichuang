@@ -388,7 +388,7 @@ function TasksForTeam({ tenant, defaultScope }: { tenant: number; defaultScope: 
         }
         setDetailError('');
         if (previousStatus && ['QUEUED', 'RUNNING'].includes(previousStatus) && !active(next)) setRevision((value) => value + 1);
-        if (active(next) || ['PENDING', 'BLOCKED_FUNDS'].includes(next.scriptRecovery?.dispatch.status ?? ''))
+        if (active(next) || ['PENDING', 'BLOCKED_FUNDS'].includes(next.scriptRecovery?.dispatch?.status ?? ''))
           timer = setTimeout(load, 5000);
       } catch (e) {
         if (!abort.signal.aborted) {
