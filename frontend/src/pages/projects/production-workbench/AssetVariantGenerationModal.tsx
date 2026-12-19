@@ -232,7 +232,8 @@ function GenerationDialog({
   const composer = (
     <section className={styles.composer} aria-label={`${variant.name}视觉生成任务`}>
           <div className={styles.composerHeading}>
-            {canvas ? <div className="canvas-gen-tools">
+            {canvas ? <div className="canvas-gen-tools canvas-panel-grip">
+              <span className="canvas-panel-grip canvas-grip-dots" title="拖动面板，双击恢复跟随节点" />
               <button type="button" disabled={Boolean(busy || libraryBusy || referenceCount >= MAX_REFERENCES)} onClick={() => library ? setLibrary(undefined) : void browse(1)}>选择参考</button>
               <button type="button" onClick={() => setShowHistory(!showHistory)}>历史版本 · {total}</button>
               <span>{label} · {variant.name}</span>

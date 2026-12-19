@@ -67,7 +67,8 @@ export default function CanvasVideoComposer({ shot, projectId, controls, setting
     references.set(id, { name: node.displayName, url: node.mediaType === 'AUDIO' ? undefined : url });
   }
   return <div className={'canvas-video-composer' + (expanded ? ' expanded' : '')}>
-    <div className="canvas-gen-tools">
+    <div className="canvas-gen-tools canvas-panel-grip">
+      <span className="canvas-panel-grip canvas-grip-dots" title="拖动面板，双击恢复跟随节点" />
       <button type="button" disabled={disabled} onClick={() => editor.current?.openReferences()}>选择参考</button>
       <VideoContinuationControl projectId={projectId} storyboardId={shot.id} open={continuationOpen}
         onOpenChange={onContinuation} disabled={disabled} modelSupported={(limits?.video?.maxCount ?? 0) > 0} />
