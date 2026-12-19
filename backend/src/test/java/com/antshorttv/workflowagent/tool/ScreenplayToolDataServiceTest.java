@@ -1346,6 +1346,23 @@ class ScreenplayToolDataServiceTest {
     }
 
     @Test
+    void mixedEpisodeBoundariesAreRejectedBeforeReplacingFormalEpisodes() throws Exception {
+        ToolExecutionContext split = scriptContext();
+        service.readCurrentScript(split);
+        JsonNode episodes = new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+            [{"title":"开场","startSegmentId":"S0001","endSegmentId":"S0002",
+              "startMarker":"开头","endMarker":"结尾"}]
+            """);
+        var before = jdbc.queryForList("select id, content, status from script_episode where script_id=? order by id", scriptId);
+        assertThatThrownBy(() -> service.saveEpisodeSplitting(split, 2, episodes))
+            .hasMessageContaining("仅接受片段编号");
+        assertThatThrownBy(() -> service.saveEpisodeSplitting(split, 1, episodes))
+            .hasMessageContaining("片段编号必须使用分集 Schema v2");
+        assertThat(jdbc.queryForList("select id, content, status from script_episode where script_id=? order by id", scriptId))
+            .isEqualTo(before);
+    }
+
+    @Test
     void segmentSaveRejectsGapsBeforeChangingFormalEpisodes() throws Exception {
         jdbc.update("update script set content = 'A\nB\nC' where id = ?", scriptId);
         ToolExecutionContext splitContext = scriptContext();
