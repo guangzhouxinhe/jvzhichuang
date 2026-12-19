@@ -111,7 +111,8 @@ public class ScriptSettlementReviewService {
             || !java.util.Objects.equals(r.businessId,execution.businessId) || !execution.businessType.equals(r.businessType)) {
             throw new BusinessException(ErrorCode.AI_EXECUTION_STATUS_INVALID,"预占与执行记录不匹配，无法复核。");
         }
-        if (actor == null && r.id < jdbc.queryForObject("select first_reservation_id from script_settlement_review_start",Long.class)) return;
+        if (actor == null && (r.id < jdbc.queryForObject("select first_reservation_id from script_settlement_review_start",Long.class)
+            || jdbc.queryForObject("select count(*) from script_settlement_review_action where tenant_id=? and reservation_id=? and actor_id is not null and outcome='DEFERRED'",Integer.class,tenant,r.id)>0)) return;
         var proof = evidence(tenant,executionId);
         if (actor != null && version != proof.version) throw new BusinessException(ErrorCode.AI_EXECUTION_STATUS_INVALID,"调用记录已变化，请刷新重试。");
         if (actor != null && "DEFER".equals(action)) {
@@ -135,7 +136,7 @@ public class ScriptSettlementReviewService {
         audit(tenant,r.id,actor,settled.status,explanation);
     }
 
-    private Evidence evidence(long tenant,long execution) {
+    public Evidence evidence(long tenant,long execution) {
         var recorded = AiTextUsage.distinctCalls(calls.modelCallsForExecution(execution,tenant));
         var logged = recorded.stream().map(WorkflowAgentModelCall::attemptId)
             .filter(java.util.Objects::nonNull).collect(Collectors.toSet());
@@ -175,8 +176,8 @@ public class ScriptSettlementReviewService {
             """, tenant, reservation, actor, outcome, reason);
     }
 
-    record Evidence(List<WorkflowAgentModelCall> billable,List<Long> exempt,int missingAttempts,long version) {
-        String action() {
+    public record Evidence(List<WorkflowAgentModelCall> billable,List<Long> exempt,int missingAttempts,long version) {
+        public String action() {
             if (missingAttempts != 0 || (billable.isEmpty() && exempt.isEmpty()) || billable.stream().anyMatch(call ->
                 call.callLogId()==null || call.attemptId()==null || !AiTextUsage.complete(call))) return "USAGE_UNVERIFIED";
             return billable.isEmpty() ? "RELEASE" : "SETTLE";

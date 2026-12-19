@@ -60,6 +60,7 @@ class ScriptSettlementReviewServiceTest {
         reservation.createdAt = CUTOFF;
         when(jdbc.queryForObject(any(String.class),eq(Long.class))).thenReturn(40L);
         when(jdbc.queryForList(org.mockito.ArgumentMatchers.contains("select a.id"),eq(Long.class),eq(7L),eq(30L))).thenReturn(List.of(50L));
+        when(jdbc.queryForObject(any(String.class),eq(Integer.class),eq(7L),eq(40L))).thenReturn(0);
         reservation.status = "SETTLEMENT_REVIEW_REQUIRED";
         when(reservations.selectByExecutionId(30L)).thenReturn(reservation);
         when(jdbc.queryForList(any(String.class), eq(Long.class), eq(7L), eq(20L), eq(30L))).thenReturn(List.of(20L));
@@ -86,6 +87,13 @@ class ScriptSettlementReviewServiceTest {
         service.autoReview(7, 20, 30);
         verify(points).settleCumulative(40L, usage, null, null, "script-settlement-review:40:50");
         verify(executions).updateSettlementSummary(reservation);
+    }
+
+    @Test
+    void respectsManualHoldEvenWithCompleteUsage() {
+        when(jdbc.queryForObject(any(String.class),eq(Integer.class),eq(7L),eq(40L))).thenReturn(1);
+        service.autoReview(7,20,30);
+        verifyNoInteractions(calls,points);
     }
 
     @Test

@@ -112,7 +112,7 @@ public class TeamPointService {
         return new TeamPointTransactionPageResponse(records, total == null ? 0 : total, safeCurrent, safePageSize);
     }
 
-    private boolean teamAccess(TenantContext c) {
+    boolean teamAccess(TenantContext c) {
         return "OWNER".equals(c.memberType()) || jdbcTemplate.queryForObject("""
             select count(*) from member_role mr join `role` r on r.id=mr.role_id
              where mr.member_id=? and r.tenant_id=? and r.code='ADMIN' and r.role_type='SYSTEM'
@@ -122,7 +122,7 @@ public class TeamPointService {
 
     public record Totals(String label, Long id, long count, BigDecimal spent, BigDecimal frozen, long pending, long review) {}
     public record Detail(long execution, Long task, String member, String project, String scene, String model,
-                         String status, BigDecimal spent, BigDecimal frozen, LocalDateTime created) {}
+                         String status, BigDecimal spent, BigDecimal frozen, LocalDateTime created, String issue, LocalDateTime frozenSince) {}
     public record Report(boolean team, Totals totals, List<Totals> groups, List<Detail> rows, long total) {}
     private static final String SPENT = "(r.settled_points-r.refunded_points)";
     private static final String FROZEN = "greatest(0,r.reserved_points-r.settled_points-r.released_points)";
@@ -178,15 +178,26 @@ public class TeamPointService {
         long count=groups.stream().mapToLong(Totals::count).sum();
         params.add(20L*Math.max(0L,(long)page-1));
         var rows=jdbcTemplate.query("select e.id,t.id,u.nickname,p.name,r.scene,r.business_type,m.name,r.status,"
-            +SPENT+","+FROZEN+",e.created_at"+SOURCES+filter+" order by e.created_at desc,r.id desc limit 20 offset ?",
+            +SPENT+","+FROZEN+",e.created_at,e.status,r.created_at,"+"""
+            case when r.status='SETTLEMENT_REVIEW_REQUIRED' then
+              (select max(case when l.error_message like '%OutputAudioSensitiveContentDetected%' then '音频审核失败'
+                when l.error_message like '%OutputVideoSensitiveContentDetected%' then '视频审核失败'
+                when l.error_message like '%No available compatible accounts%' then '无可用账号'
+                when l.error_message like '%HTTP 503%' then '供应商不可用'
+                when l.error_message like '%HTTP 400%' then '请求异常' end)
+               from ai_call_log l where l.tenant_id=r.tenant_id and l.execution_id=e.id) end
+            """+SOURCES+filter+" order by e.created_at desc,r.id desc limit 20 offset ?",
             (rs,n)->new Detail(rs.getLong(1),rs.getObject(2,Long.class),rs.getString(3),rs.getString(4),
                 usageScene(rs.getString(5),rs.getString(6)),rs.getString(7),rs.getString(8),rs.getBigDecimal(9),
-                rs.getBigDecimal(10),rs.getTimestamp(11).toLocalDateTime()),params.toArray());
+                rs.getBigDecimal(10),rs.getTimestamp(11).toLocalDateTime(),rs.getString(14)!=null?rs.getString(14):switch(rs.getString(12)) {
+                    case "CANCELED" -> "任务已取消"; case "TIMED_OUT" -> "查询超时"; case "SUCCEEDED" -> "已完成待核账";
+                    case "FAILED" -> "失败待核账"; default -> "处理中";
+                },rs.getTimestamp(13).toLocalDateTime()),params.toArray());
         return new Report(team,totals,groups,rows,count);
     }
 
     public record Review(long id, LocalDateTime time, boolean automatic, String outcome,
-                         long execution, long task, String member, String project) {}
+                         long execution, long task, String member, String project, String scene, boolean script) {}
     public record Reviews(List<Review> rows, long total) {}
 
     @Transactional(readOnly=true)
@@ -201,7 +212,7 @@ public class TeamPointService {
              left join app_user u on u.id=r.user_id
              left join ai_execution_task e on e.id=r.execution_id and e.tenant_id=r.tenant_id
              left join project p on p.id=e.project_id and p.tenant_id=r.tenant_id
-             where a.tenant_id=? and r.business_type='SCRIPT_ANALYSIS_TASK'
+             where a.tenant_id=?
             """ + switch (source) {
                 case "ALL" -> "";
                 case "AUTO" -> " and a.actor_id is null";
@@ -210,10 +221,11 @@ public class TeamPointService {
             };
         long total = jdbcTemplate.queryForObject("select count(*)"+from, Long.class, tenant);
         var rows = jdbcTemplate.query("""
-            select a.id,a.created_at,a.actor_id is null,a.outcome,r.execution_id,r.business_id,u.nickname,p.name
+            select a.id,a.created_at,a.actor_id is null,a.outcome,r.execution_id,r.business_id,u.nickname,p.name,r.scene,r.business_type
             """+from+" order by a.id desc limit 20 offset ?",
             (rs,n) -> new Review(rs.getLong(1),rs.getTimestamp(2).toLocalDateTime(),rs.getBoolean(3),
-                rs.getString(4),rs.getLong(5),rs.getLong(6),rs.getString(7),rs.getString(8)),
+                rs.getString(4),rs.getLong(5),rs.getLong(6),rs.getString(7),rs.getString(8),
+                usageScene(rs.getString(9),rs.getString(10)),"SCRIPT_ANALYSIS_TASK".equals(rs.getString(10))),
             tenant,20L*Math.max(0L,(long)page-1));
         return new Reviews(rows,total);
     }
@@ -250,7 +262,7 @@ public class TeamPointService {
         return description.toString();
     }
 
-    private String usageScene(String scene, String businessType) {
+    static String usageScene(String scene, String businessType) {
         for (AiBusinessScene value : AiBusinessScene.values()) {
             if (value.code().equals(scene)) return value.displayName();
         }
@@ -259,6 +271,8 @@ public class TeamPointService {
                 case "script_analysis" -> "剧本分析";
                 case "ai_image_generate" -> "图片生成";
                 case "ai_video_generate" -> "视频生成";
+                case "free_creation_video" -> "自由创作视频";
+                case "free_creation_image" -> "自由创作图片";
                 case "video_decomposition_video_analysis" -> "视频拆剧：视频理解";
                 case "video_decomposition_draft_generation" -> "视频拆剧：剧本草稿生成";
                 default -> null;

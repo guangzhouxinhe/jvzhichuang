@@ -53,6 +53,23 @@ public class AsyncImageCoordinator {
 
     public AsyncImageTaskStore.State state(Long executionId) { return store.find(executionId); }
 
+    public String reviewStatus(AsyncImageTaskStore.State state, AiProviderConcurrencyLimiter limiter) {
+        var snapshot = state.snapshot();
+        var route = router.route(snapshot.modelId(),AiCapability.IMAGE);
+        if (!snapshot.providerId().equals(route.provider().getId()) || !snapshot.origin().equals(route.providerConfig().getBaseUrl())
+            || !snapshot.modelCode().equals(route.model().getModelCode()) || !snapshot.providerCode().equals(route.provider().getCode())
+            || !snapshot.keyCipher().equals(route.providerConfig().getApiKeyCipher())) return "UNKNOWN";
+        var poll = limiter.execute(route.provider(), () -> http.poll(snapshot.origin(),secrets.requireDecrypted(snapshot.keyCipher()),
+            state.taskId(),snapshot.providerCode(),15));
+        if (poll.result()==null || ImageGenerationTimeout.MESSAGE.equals(poll.result().error())) return "UNKNOWN";
+        return switch (poll.result().status()) {
+            case "completed" -> "SUCCEEDED";
+            case "failed" -> "FAILED";
+            case "processing" -> "PENDING";
+            default -> "UNKNOWN";
+        };
+    }
+
     public AsyncImageTaskStore.State advance(AiExecutionContext context, AiInvocationRequest request) {
         claims.requireActive(context.claim());
         var state=store.find(context.task().id);

@@ -82,6 +82,38 @@ public class VideoQueryRecoveryService {
 
     private static final String RELEASE_PIN = "RELEASE_CANCELED_VIDEO_ASSET_PIN";
 
+    // Reuse the original receipt checks without reopening production or downloading a result.
+    public String reviewReceipt(AiExecutionTaskEntity task) {
+        var domain = binding(task,owner(task,false)).path("domain");
+        var route = router.route(domain.get(1).asLong(),AiCapability.VIDEO);
+        AiVideoRouteIdentity.require(domain.get(4).asText(),route);
+        String external = domain.get(3).asText();
+        if (!external.matches("[A-Za-z0-9_-]{1,200}") ||
+            !(route.adapter() instanceof SeedanceArkVideoProviderAdapter ||
+              route.adapter() instanceof com.antshorttv.video.GptProtoVideoProviderAdapter)) throw invalid();
+        return external;
+    }
+
+    public String reviewStatus(AiExecutionTaskEntity task, String expected, AiProviderConcurrencyLimiter limiter) throws Exception {
+        var domain = binding(task,owner(task,false)).path("domain");
+        var route = router.route(domain.get(1).asLong(),AiCapability.VIDEO);
+        AiVideoRouteIdentity.require(domain.get(4).asText(),route);
+        if (!expected.equals(domain.get(3).asText()) || !expected.matches("[A-Za-z0-9_-]{1,200}")) throw invalid();
+        var result = limiter.executeChecked(route.provider(), () -> {
+            if (route.adapter() instanceof SeedanceArkVideoProviderAdapter ark)
+                return ark.poll(route.providerConfig(),route.model(),expected,"point-review-"+task.id+"-"+task.executionVersion);
+            if (route.adapter() instanceof com.antshorttv.video.GptProtoVideoProviderAdapter gpt) return gpt.poll(expected);
+            throw invalid();
+        });
+        if (result.response()==null) return "PENDING";
+        var video=result.response();
+        return switch (video.status()) {
+            case "SUCCEEDED" -> "SUCCEEDED";
+            case "FAILED","CANCELED" -> "FAILED";
+            default -> "UNKNOWN";
+        };
+    }
+
     public String checkCanceledTerminal(long executionId,int version,long operator,HttpServletRequest request) {
         JsonNode original=transactions.execute(tx->canceledBinding(executionId,version));
         if(original==null)return "RELEASED";

@@ -5,11 +5,12 @@ import PointsReport from './PointsReport';
 const api = vi.hoisted(() => ({ request: vi.fn(), tenant: 10, detail: vi.fn(), review: vi.fn(), admin: true }));
 beforeEach(() => {
   vi.resetAllMocks();
+  sessionStorage.clear();
   api.tenant = 10;
   api.admin = true;
 });
 vi.mock('@umijs/max', () => ({
-  request: api.request, useAccess: () => ({ canViewProductionTasks: true, canReviewScriptSettlement: api.admin }),
+  request: api.request, useAccess: () => ({ canViewProductionTasks: true, canReviewPoints: api.admin }),
   useModel: () => ({ initialState: { currentTenantId: api.tenant } }),
 }));
 vi.mock('../tasks/service', () => ({ taskDetail: api.detail, reviewScriptSettlement: api.review }));
@@ -20,7 +21,7 @@ async function openFrozen() {
     task: i === 7 ? undefined : i + 1, execution: 100 + i, scene: i === 7 ? '视频' : '剧本解析',
     status: i === 8 ? 'RESERVED' : 'SETTLEMENT_REVIEW_REQUIRED', spent: 1, frozen: i === 9 ? 0 : 1.25,
   }));
-  api.request.mockResolvedValue({ data: { team: true, groups: [], rows, total: rows.length } });
+  api.request.mockResolvedValue({ data: { team: true, totals: {review:9,spent:1,frozen:8}, groups: [], rows, total: rows.length } });
   const view = render(<PointsReport />);
   await screen.findByText('团队消耗');
   fireEvent.click(screen.getByText('冻结与待复核'));
@@ -28,60 +29,63 @@ async function openFrozen() {
   return view;
 }
 
-function detail(id: number, reason = 'RELEASE', version = 11) {
-  return { taskKey: `SCRIPT_ANALYSIS:${id}`, scriptRecovery: { executionId: 99 + id,
-    settlement: { status: 'SETTLEMENT_REVIEW_REQUIRED', reason, canReview: true, frozenPoints: 1.25, version } } };
-}
-
-it('previews only exempt calls, rechecks before each release and distinguishes uncertain writes', async () => {
+it('previews across pages and submits only the eligible immutable decisions', async () => {
   await openFrozen();
   expect(await screen.findByLabelText('选择执行 #108')).toBeDisabled();
   expect(screen.getByLabelText('选择执行 #109')).toBeDisabled();
-  api.detail.mockImplementation(async (_, key: string) => {
-    const id = Number(key.split(':')[1]);
-    const result = detail(id, id === 2 ? 'SETTLE' : id === 3 ? 'USAGE_UNVERIFIED' : 'RELEASE');
-    if (id === 4) result.scriptRecovery.executionId++;
-    if (id === 5) result.scriptRecovery.settlement.canReview = false;
-    if (id === 6 && api.review.mock.calls.length) result.scriptRecovery.settlement.version++;
-    return result;
-  });
-  api.review.mockResolvedValueOnce({ taskKey: 'SCRIPT_ANALYSIS:1', scriptRecovery: {
-    executionId: 100, settlement: { status: 'RELEASED', frozenPoints: 0 },
-  } }).mockRejectedValueOnce(new Error('timeout'));
-  fireEvent.click(screen.getAllByRole('checkbox')[0]);
-  fireEvent.click(screen.getByText('批量复核解冻'));
-  await screen.findByText('可解冻 3 笔，共 3.75 积分，跳过 5 笔');
-  expect(api.review).not.toHaveBeenCalled();
-  expect(screen.getByRole('button', { name: '确认解冻' })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText('批量复核原因'), { target: { value: '核对免计' } });
-  fireEvent.click(screen.getByRole('button', { name: '确认解冻' }));
-  await screen.findByText('已解冻 1 笔，跳过 6 笔，待核实 1 笔');
-  expect(api.review.mock.calls).toEqual([1, 7].map(id => [10, `SCRIPT_ANALYSIS:${id}`, {
-    executionId: 99 + id, version: 11, action: 'RELEASE', note: '批量解冻：核对免计',
-  }]));
-  fireEvent.click(screen.getByText('完成并刷新'));
-  await waitFor(() => expect(api.request).toHaveBeenCalledTimes(3));
-  expect(await screen.findByLabelText('选择执行 #100')).not.toBeChecked();
+  const rows=['RELEASE','SETTLE','QUERY','MANUAL'].map((action,i)=>({execution:i+1,action,revision:'v'+i,frozen:2,charge:i===1?0.75:0}));
+  api.request.mockResolvedValueOnce({success:true,data:rows}).mockResolvedValueOnce({success:true,data:'batch-1'})
+    .mockResolvedValueOnce({success:true,data:[{execution:1,status:'DONE',message:'RELEASED'},{execution:2,status:'SKIPPED'},{execution:3,status:'UNKNOWN'}]});
+  fireEvent.click(screen.getByText('复核全部筛选结果'));
+  await screen.findByText('预计扣款 0.75');
+  expect(screen.getByText('解冻 3.25')).toBeInTheDocument();
+  expect(api.request).toHaveBeenLastCalledWith('/api/tenants/10/points/review/preview',expect.objectContaining({data:expect.objectContaining({all:true})}));
+  expect(screen.getByRole('button',{name:'确认提交后台'})).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('批量复核原因'),{target:{value:'核查'}});
+  fireEvent.click(screen.getByRole('button',{name:'确认提交后台'}));
+  await screen.findByText(/已处理 3\/3 笔，跳过 1 笔，待核实 1 笔/);
+  expect(api.request).toHaveBeenCalledWith('/api/tenants/10/points/review/batches',expect.objectContaining({data:{note:'核查',
+    items:rows.slice(0,3).map(({execution,action,revision})=>({execution,action,revision}))}}));
+  expect(api.request).toHaveBeenLastCalledWith('/api/tenants/10/points/review/batches/batch-1',expect.anything());
 });
 
 it('stops a pending preview on team switch and hides batch actions without permission', async () => {
-  const view = await openFrozen();
-  api.detail.mockImplementation(() => new Promise(() => {}));
-  fireEvent.click(await screen.findByLabelText('选择执行 #100'));
+  const view=await openFrozen();
+  await screen.findByLabelText('选择执行 #100');
+  api.request.mockImplementationOnce(()=>new Promise(()=>{}));
+  fireEvent.click(screen.getByLabelText('选择执行 #100'));
   fireEvent.click(screen.getByText('批量复核解冻'));
-  await screen.findByText('正在复核 0/1 笔');
-  api.tenant = 20;
-  api.admin = false;
+  await screen.findByText('正在核对冻结和调用记录…');
+  const options=api.request.mock.calls.at(-1)?.[1];
+  expect(options.data.ids).toEqual([100]);
+  api.tenant=20;
+  api.admin=false;
   view.rerender(<PointsReport />);
-  expect(api.detail.mock.calls[0][2].aborted).toBe(true);
+  expect(options.signal.aborted).toBe(true);
   await screen.findByText('团队消耗');
   fireEvent.click(screen.getByText('冻结与待复核'));
   await screen.findByText(/任务明细 · 冻结与待复核/);
   expect(screen.queryByText('批量复核解冻')).toBeNull();
-  expect(api.review).not.toHaveBeenCalled();
+});
+
+it('opens a video without a script id and requires confirmation before querying the original receipt',async()=>{
+  await openFrozen();
+  await screen.findByText(/视频 #107/);
+  api.request.mockResolvedValueOnce({success:true,data:{action:'QUERY',execution:107,revision:'v1',frozen:1.25,settled:2,reserved:3.25,
+    taskStatus:'FAILED',receipt:'original',reason:'待核账',usage:{},calls:[],history:[]}}).mockResolvedValueOnce({success:true,data:'QUERY_FAILED'});
+  fireEvent.click(screen.getByText(/视频 #107/));
+  await screen.findByText(/供应商原单：original/);
+  expect(screen.getByText('核对处理结果').closest('button')).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('复核原因'),{target:{value:'核账'}});
+  fireEvent.click(screen.getByText('核对处理结果'));
+  expect(api.request).toHaveBeenLastCalledWith('/api/tenants/10/points/review/107',expect.objectContaining({method:'GET'}));
+  fireEvent.click(await screen.findByText('确认处理'));
+  await screen.findByText(/原任务失败，待核账/);
+  expect(api.request).toHaveBeenCalledWith('/api/tenants/10/points/review/107',expect.objectContaining({data:expect.objectContaining({action:'QUERY',revision:'v1',note:'核账'})}));
 });
 
 it('opens all frozen tasks, rejects stale task details and resets admin data on team change', async () => {
+  api.admin=false;
   api.request.mockImplementation(async (url: string) => {
     if (url.endsWith('/reviews')) return { data: { total: 1, rows: [
       { id: 2, automatic: true, outcome: 'DEFERRED', task: 51, execution: 90 },

@@ -300,13 +300,45 @@ public class AiPointSettlementService {
         outstanding = reservation.reservedPoints
             .subtract(reservation.settledPoints)
             .subtract(reservation.releasedPoints);
+        workbenchPolicy.recordSettlement(reservation, calculatedActual, cumulative);
+        return finishSettlement(reservation, outstanding, actual, attemptId, callLogId, idempotencyKey);
+    }
+
+    BigDecimal reviewCharge(AiPointReservationEntity r, Map<AiUsageMetric, BigDecimal> usage) {
+        if (r.pointPriceVersionId == null || usage.isEmpty()) return null;
+        var dims = AiAccountingJson.read(r.dimensionsJson);
+        var components = matchedModelComponents(r.pointPriceVersionId, dims);
+        if (components.isEmpty() || components.stream().anyMatch(c -> c.pointRate.signum() > 0
+            && !usage.containsKey(AiUsageMetric.valueOf(c.metric)))) return null;
+        var price = calculateModelPointPrice(r.pointPriceVersionId, usage, dims)
+            .multiply(r.discountRate == null ? BigDecimal.ONE : r.discountRate).setScale(8, RoundingMode.HALF_UP);
+        return workbenchPolicy.settlement(r, price, true);
+    }
+
+    // The operator specifies the incremental, post-discount amount, never a new total.
+    AiPointReservationEntity settleReviewed(Long id, BigDecimal amount, String key) {
+        var r = requireReservationForUpdate(id);
+        BigDecimal remaining = r.reservedPoints.subtract(r.settledPoints).subtract(r.releasedPoints);
+        if (!"SETTLEMENT_REVIEW_REQUIRED".equals(r.status) || amount == null || amount.signum() <= 0
+            || amount.scale() > 8 || amount.compareTo(remaining) > 0 || ledgerExists(r,key+":settle"))
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,"本次扣款必须大于零且不超过剩余冻结积分。");
+        if (r.workbenchProjectId != null) {
+            if (amount.compareTo(workbenchPolicy.estimateRemaining(r.tenantId,r.workbenchProjectId)) > 0)
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,"超过项目可扣上限。");
+            if (r.workbenchBaselinePoints == null) r.workbenchBaselinePoints = r.settledPoints;
+            r.workbenchAssessedPoints = (r.workbenchAssessedPoints == null ? r.settledPoints : r.workbenchAssessedPoints).add(amount);
+        }
+        return finishSettlement(r,remaining,amount,null,null,key);
+    }
+
+    private AiPointReservationEntity finishSettlement(AiPointReservationEntity reservation, BigDecimal outstanding,
+        BigDecimal actual,Long attemptId,Long callLogId,String idempotencyKey) {
         BigDecimal released = outstanding.subtract(actual);
         BigDecimal trialConsumed = reservation.trialReservedPoints.min(actual);
         accountingService.restoreTrialFunds(reservation.tenantId, reservation.trialReservedPoints.subtract(trialConsumed));
         reservation.trialReservedPoints = BigDecimal.ZERO;
         reservation.trialSettledPoints = reservation.trialSettledPoints.add(trialConsumed);
         accountingService.settleFunds(reservation.tenantId, outstanding, released, actual);
-        workbenchPolicy.recordSettlement(reservation, calculatedActual, cumulative);
         reservation.status = "SETTLED";
         reservation.settledPoints = reservation.settledPoints.add(actual);
         reservation.releasedPoints = reservation.releasedPoints.add(released);

@@ -6,6 +6,14 @@ describe('access', () => {
     const state = { currentUser: { userid: '1' }, selectedTenant: { membership: { status: 'ACTIVE' } },
       bootstrap: { platform: { roles: ['PLATFORM_ADMIN'] } }, tenantPermissions: ['MENU:PRODUCTION_TASKS'],
       platformPermissions: ['PLATFORM_SCRIPT_SETTLEMENT_REVIEW'] };
+    expect(access(state).canReviewPoints).toBe(false);
+    const full = { ...state, platformPermissions: [...state.platformPermissions, 'PLATFORM_POINT_REVIEW'] };
+    expect(access(full).canReviewPoints).toBe(true);
+    expect(access({ ...full, tenantPermissions: [] }).canReviewPoints).toBe(false);
+    expect(access({ ...full, selectedTenant: null }).canReviewPoints).toBe(false);
+    expect(access({ ...full, bootstrap: { ...full.bootstrap, session: { impersonation: {
+      administratorId: 1, administratorName: '管理员', tenantId: 9,
+    } } } }).canReviewPoints).toBe(false);
     expect(access(state).canReviewScriptSettlement).toBe(true);
     expect(access({ ...state, selectedTenant: null }).canReviewScriptSettlement).toBe(false);
     expect(access({ ...state, tenantPermissions: [] }).canReviewScriptSettlement).toBe(false);
