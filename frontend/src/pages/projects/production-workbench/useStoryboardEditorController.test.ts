@@ -30,6 +30,37 @@ const setup = () => {
 };
 
 describe('storyboard editor ownership', () => {
+  it('chains prompt and reference versions in edit order even when the requests overlap', async () => {
+    const { editor, shot, callbacks } = setup();
+    editor.loadDrafts([{ ...shot, editVersion: 'v1' }]);
+    const write = pending();
+    api.updateStoryboard.mockReturnValueOnce(write.promise).mockResolvedValueOnce({ data: 'v4' });
+    api.replaceStoryboardAssetReferences.mockResolvedValueOnce({ data: [], editVersion: 'v3' });
+    const first = editor.saveFields(shot, { videoPrompt: '第一次' });
+    const refs = editor.replaceReferences(callbacks.readShot(), []);
+    const last = editor.saveFields(shot, { videoPrompt: '第二次' });
+    await vi.waitFor(() => expect(api.updateStoryboard).toHaveBeenCalledTimes(1));
+    expect(api.replaceStoryboardAssetReferences).not.toHaveBeenCalled();
+    write.resolve({ data: 'v2' });
+    await Promise.all([first, refs, last]);
+    expect(api.replaceStoryboardAssetReferences).toHaveBeenCalledWith(10, 1, [], 'v2');
+    expect(api.updateStoryboard).toHaveBeenLastCalledWith(10, 1, expect.objectContaining({ videoPrompt: '第二次' }), 'v3');
+    expect(api.updateStoryboard.mock.calls[1][2].characters).toBeUndefined();
+    expect(editor.editVersionFor(1)).toBe('v4');
+    expect(editor.getStatus(1)).toBe('saved');
+  });
+
+  it('preserves the draft and original version on a real reference conflict', async () => {
+    const { editor, shot } = setup();
+    editor.loadDrafts([{ ...shot, editVersion: 'original' }]);
+    editor.updateDraft(1, { videoPrompt: '未提交' });
+    api.replaceStoryboardAssetReferences.mockRejectedValueOnce({ info: { errorCode: 'SCRIPT_VERSION_CONFLICT' } });
+    await editor.replaceReferences(shot, []);
+    expect(editor.getStatus(1)).toBe('conflict');
+    expect(editor.editVersionFor(1)).toBe('original');
+    expect(editor.drafts.get(1).videoPrompt).toBe('未提交');
+  });
+
   it.each([false, true])('withholds the persisted binding identity while a variant save is pending (failure=%s)', async (failure) => {
     const { editor, callbacks, shot } = setup();
     const original: StoryboardAssetReference = { id: 91, assetType: 'CHARACTER', assetId: 7, variantId: 71,

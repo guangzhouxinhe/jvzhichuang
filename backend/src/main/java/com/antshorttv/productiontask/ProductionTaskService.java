@@ -15,6 +15,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class ProductionTaskService {
     @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.script.ScriptTaskRecoveryService scriptRecovery;
+    @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.freecreation.FreeCreationService freeCreations;
     @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.freecreation.FreeCreationMediaService freeCreationMedia;
@@ -55,6 +57,7 @@ public class ProductionTaskService {
 
     Access access(long tenantId) {
         TenantContext c=tenants.requireActiveMember(tenantId);
+        if (c.isPlatformReader()) return new Access(c,true,permissions.permissionCodes(c));
         boolean team="OWNER".equals(c.memberType()) || jdbc.queryForObject("""
             select count(*) from member_role mr join `role` r on r.id=mr.role_id
             where mr.member_id=? and r.tenant_id=? and r.code='ADMIN' and r.role_type='SYSTEM'
@@ -77,7 +80,13 @@ public class ProductionTaskService {
             if(!ProductionTaskSources.TYPES.contains(q.type())) throw invalid();
             where.append(" and t.type=:type");p.put("type",q.type());
         }
-        if(q.statusGroup()!=null && !q.statusGroup().isBlank()) {
+        if ("SCRIPT_SETTLEMENT_REVIEW".equals(q.statusGroup())) {
+            where.append("""
+                 and t.type='SCRIPT_ANALYSIS' and exists (
+                   select 1 from ai_point_reservation r where r.tenant_id=t.tenant_id and r.execution_id=t.execution_id
+                     and r.status='SETTLEMENT_REVIEW_REQUIRED')
+                """);
+        } else if(q.statusGroup()!=null && !q.statusGroup().isBlank()) {
             if(!List.of("QUEUED","RUNNING","WAITING_USER","SUCCEEDED","PARTIAL","FAILED","CANCELED").contains(q.statusGroup())) throw invalid();
             where.append(" and t.status_group=:state");p.put("state",q.statusGroup());
         }
@@ -130,7 +139,35 @@ public class ProductionTaskService {
     }
 
     public Map<String,Object> detail(long tenantId,String key) {
-        Access a=access(tenantId);return present(a,List.of(requireRow(a,key))).get(0);
+        Access a=access(tenantId);
+        Map<String,Object> row=requireRow(a,key);
+        Map<String,Object> detail=present(a,List.of(row)).get(0);
+        if (!a.context.isPlatformReader() && "SCRIPT_ANALYSIS".equals(row.get("type")) && !Boolean.TRUE.equals(detail.get("restricted"))
+            && canReadContent(a,row)) detail.put("scriptRecovery",scriptRecovery.describe(a.context,number(row,"id")));
+        return detail;
+    }
+
+    public com.antshorttv.script.ScriptTaskRecoveryService.DispatchScope scriptDispatchPreview(long tenant, String key) {
+        Access a=access(tenant);
+        return scriptRecovery.preview(a.context,scriptRecoveryTask(a,key));
+    }
+
+    public Map<String,Object> controlScriptDispatch(long tenant, String key, long version, long revision, boolean paused, String reason) {
+        Access a=access(tenant);
+        scriptRecovery.control(a.context,scriptRecoveryTask(a,key),version,revision,paused,reason);
+        return detail(tenant,key);
+    }
+
+    public Map<String,Object> reviewScriptSettlement(long tenant, String key, long execution, String note, boolean confirm) {
+        Access a=access(tenant);
+        scriptRecovery.review(a.context,scriptRecoveryTask(a,key),execution,note,confirm);
+        return detail(tenant,key);
+    }
+
+    private long scriptRecoveryTask(Access a,String key) {
+        Map<String,Object> row=requireRow(a,key);
+        if (!"SCRIPT_ANALYSIS".equals(row.get("type")) || !canReadContent(a,row)) throw denied();
+        return number(row,"id");
     }
 
     /** Bounded, task-scoped read model. It never calls production services or writes state. */
@@ -266,7 +303,7 @@ public class ProductionTaskService {
         String type=String.valueOf(row.get("type"));
         if(type.equals("VIRTUAL_AVATAR")) return MenuAuthorization.allows(codes, "ELEMENT:VIEW");
         if(type.equals("IMAGE")) return MenuAuthorization.allows(codes, "AI_IMAGE_TASK:VIEW");
-        if(type.equals("VIDEO") || type.equals("SUBTITLE_ERASE")) return MenuAuthorization.allows(codes, "AI_VIDEO_TASK:VIEW");
+        if(List.of("VIDEO","SUBTITLE_ERASE","VIDEO_ENHANCE").contains(type)) return MenuAuthorization.allows(codes, "AI_VIDEO_TASK:VIEW");
         if(type.equals("SCRIPT_ANALYSIS")) return MenuAuthorization.allows(codes, "SCRIPT:VIEW");
         if(type.equals("STORYBOARD_BATCH") || type.equals("STORYBOARD_ITEM")) return MenuAuthorization.allows(codes, "STORYBOARD:VIEW");
         if(type.equals("SCRIPT_OPERATION")) {
@@ -288,8 +325,9 @@ public class ProductionTaskService {
             var revision=one("select e.updated_at revision from free_creation f join ai_execution_task e on e.id=f.execution_id where f.tenant_id=? and f.id=?",tenant,number(row,"id"));
             return text(revision.get("revision"));
         }
-        if("SUBTITLE_ERASE".equals(row.get("type"))) {
-            return text(one("select e.updated_at revision from subtitle_erase_task t join ai_execution_task e on e.id=t.execution_id where t.tenant_id=? and t.id=?",
+        if(List.of("VIDEO_ENHANCE","SUBTITLE_ERASE").contains(row.get("type"))) {
+            var postTable="VIDEO_ENHANCE".equals(row.get("type"))?"video_enhance_task":"subtitle_erase_task";
+            return text(one("select e.updated_at revision from "+postTable+" t join ai_execution_task e on e.id=t.execution_id where t.tenant_id=? and t.id=?",
                 tenant,number(row,"id")).get("revision"));
         }
         String table=switch(String.valueOf(row.get("type"))) {
@@ -332,7 +370,7 @@ public class ProductionTaskService {
             case "VIRTUAL_AVATAR" -> avatarSections(tenant,id);
             case "IMAGE" -> imageSections(tenant,id);
             case "VIDEO" -> videoSections(tenant,id,resultTaskId(row));
-            case "SUBTITLE_ERASE" -> subtitleEraseSections(tenant,id);
+            case "SUBTITLE_ERASE", "VIDEO_ENHANCE" -> processedVideoSections(tenant,id,"VIDEO_ENHANCE".equals(row.get("type")));
             case "SCRIPT_ANALYSIS" -> analysisSections(tenant,id);
             case "REVIEW" -> reviewSections(tenant,id);
             case "VIDEO_DECOMPOSITION", "VIDEO_EPISODE" -> decompositionSections(tenant,id,String.valueOf(row.get("type")));
@@ -402,16 +440,21 @@ public class ProductionTaskService {
             section("references","参考素材","IMAGE",references.isEmpty()?"NOT_RECORDED":"AVAILABLE",null,List.of(),references,false));
     }
 
-    private List<Map<String,Object>> subtitleEraseSections(long tenant,long id) {
-        var task=one("select t.*,e.error_message,e.status execution_status from subtitle_erase_task t join ai_execution_task e on e.id=t.execution_id where t.tenant_id=? and t.id=?",tenant,id);
+    private List<Map<String,Object>> processedVideoSections(long tenant,long id,boolean enhance) {
+        String table=enhance?"video_enhance_task":"subtitle_erase_task";
+        var task=one("select t.*,e.error_message,e.status execution_status from "+table+" t join ai_execution_task e on e.id=t.execution_id where t.tenant_id=? and t.id=?",tenant,id);
         var source=jdbc.queryForList("select id,video_url,cover_url thumbnail_url,width,height,is_selected from ai_video_result where tenant_id=? and project_id=? and id=? and status='ACTIVE'",
             tenant,number(task,"project_id"),number(task,"source_result_id"));
         var output=jdbc.queryForList("select id,video_url,cover_url thumbnail_url,width,height,is_selected from ai_video_result where tenant_id=? and project_id=? and id=? and status='ACTIVE'",
             tenant,number(task,"project_id"),number(task,"result_id"));
         return List.of(section("submission","来源视频","VIDEO",source.isEmpty()?"DELETED":"AVAILABLE",null,List.of(),media(source,"video_url",number(task,"project_id"),"VIDEO"),false),
-            section("settings","擦除设置","FIELDS","AVAILABLE",null,fields("擦除方式","REGION".equals(task.get("method"))?"指定区域擦除":"智能擦除",
+            enhance ? section("settings","增强设置","FIELDS","AVAILABLE",null,fields("处理方式",
+                Math.min(number(task,"source_width"),number(task,"source_height"))<1080?"综合增强 + 超分辨率":"综合增强",
+                "原始分辨率",task.get("source_width")+" × "+task.get("source_height"),"来源视频版本",task.get("source_result_id"),
+                "失败原因",failure(task.get("error_message"))),List.of(),false)
+            : section("settings","擦除设置","FIELDS","AVAILABLE",null,fields("擦除方式","REGION".equals(task.get("method"))?"指定区域擦除":"智能擦除",
                 "处理版本","PRO".equals(task.get("quality"))?"精细化版":"标准版","来源视频版本",task.get("source_result_id"),"失败原因",failure(task.get("error_message"))),List.of(),false),
-            section("results","擦除结果","VIDEO",output.isEmpty()?("SUCCEEDED".equals(task.get("execution_status"))&&task.get("result_id")!=null?"DELETED":"FAILED".equals(task.get("execution_status"))?"NOT_RECORDED":"PENDING"):"AVAILABLE",null,List.of(),
+            section("results",enhance?"增强结果":"擦除结果","VIDEO",output.isEmpty()?("SUCCEEDED".equals(task.get("execution_status"))&&task.get("result_id")!=null?"DELETED":"FAILED".equals(task.get("execution_status"))?"NOT_RECORDED":"PENDING"):"AVAILABLE",null,List.of(),
                 media(output,"video_url",number(task,"project_id"),"VIDEO"),false));
     }
 
@@ -648,8 +691,9 @@ public class ProductionTaskService {
             item.put("rootExecutionId",view?number(row,"root_execution_id"):null);
             item.put("sourceExecutionId",view?number(row,"source_execution_id"):null);
             String destination=view?destination(type,number(row,"id"),project,(String)row.get("subtype")):null;
+            if(a.context.isPlatformReader() && destination!=null && !destination.startsWith("/projects/")) destination=null;
             if(type.equals("IMAGE") && (!MenuAuthorization.allows(effective, "AI_IMAGE_TASK:VIEW") || !mediaDestinations.contains((String)item.get("taskKey")))) destination=null;
-            if(type.equals("SUBTITLE_ERASE") && !MenuAuthorization.allows(effective, "AI_VIDEO_TASK:VIEW")) destination=null;
+            if(List.of("SUBTITLE_ERASE","VIDEO_ENHANCE").contains(type) && !MenuAuthorization.allows(effective, "AI_VIDEO_TASK:VIEW")) destination=null;
             if(type.equals("VIDEO") && (!MenuAuthorization.allows(effective, "AI_VIDEO_TASK:VIEW") || !mediaDestinations.contains((String)item.get("taskKey")))) destination=null;
             if(List.of("STORYBOARD_BATCH","STORYBOARD_ITEM").contains(type) && !MenuAuthorization.allows(effective, "STORYBOARD:VIEW")) destination=null;
             if(type.equals("VIRTUAL_AVATAR") && !MenuAuthorization.allows(effective, "ELEMENT:VIEW")) destination=null;
@@ -661,13 +705,13 @@ public class ProductionTaskService {
             item.put("warningSummary",view && warning?"已生成内容含警告，请返回业务查看说明。":null);
             if(view && !ProductionTaskSources.KNOWN_STATES.contains(String.valueOf(row.get("domain_status")))) item.put("warningSummary","历史任务状态无法识别，已归入异常任务，请返回业务核实。");
             List<String> actions=new ArrayList<>();if(destination!=null) actions.add("OPEN");
-            if(view && creator.equals(a.context.userId())) {
+            if(view && !a.context.isPlatformReader() && creator.equals(a.context.userId())) {
                 if(type.equals("FREE_CREATION")) actions.addAll(com.antshorttv.freecreation.FreeCreationService.controlActions(
                     "QUEUED".equals(state)?"PENDING":String.valueOf(row.get("domain_status"))));
                 boolean active=List.of("QUEUED","RUNNING").contains(state);
                 if(type.equals("VIRTUAL_AVATAR") && state.equals("FAILED") && truth(row.get("retryable"))
                     && Set.of("ELEMENT:VIEW","ELEMENT:EDIT","AI_SERVICE:USE").stream().allMatch(code->MenuAuthorization.allows(effective,code))) actions.add("RETRY");
-                if(type.equals("SUBTITLE_ERASE") && state.equals("FAILED") && truth(row.get("retryable"))
+                if(List.of("SUBTITLE_ERASE","VIDEO_ENHANCE").contains(type) && state.equals("FAILED") && truth(row.get("retryable"))
                     && Set.of("AI_VIDEO_TASK:VIEW","AI_VIDEO_TASK:CREATE","AI_SERVICE:USE").stream().allMatch(code->MenuAuthorization.allows(effective,code))) actions.add("RETRY");
                 if(type.equals("IMAGE") && active && number(row,"execution_id")!=null && MenuAuthorization.allows(effective, "AI_IMAGE_TASK:CANCEL")) actions.add("CANCEL");
                 if(type.equals("VIDEO") && active && !"智能虚拟化中".equals(row.get("phase")) && MenuAuthorization.allows(effective, "AI_VIDEO_TASK:CANCEL")) actions.add("CANCEL");
@@ -736,7 +780,7 @@ public class ProductionTaskService {
         if(type.equals("REVIEW")) return "/script-review/tasks/"+id;
         if(type.startsWith("VIDEO_DECOMPOSITION")||type.equals("VIDEO_EPISODE")) return "/video-script-decomposition";
         if(project==null) return null;
-        if(type.equals("SUBTITLE_ERASE")) {
+        if(List.of("SUBTITLE_ERASE","VIDEO_ENHANCE").contains(type)) {
             if(subtype==null || !subtype.matches("[0-9]+:[0-9]+")) return null;
             String[] target=subtype.split(":");
             return "/projects/"+project+"/production-workbench/storyboard?episodeNo="+target[0]+"&current=1&storyboardId="+target[1];

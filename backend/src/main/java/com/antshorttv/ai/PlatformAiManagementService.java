@@ -191,6 +191,15 @@ public class PlatformAiManagementService {
         String message;
         if (config == null || !"ENABLED".equals(config.getStatus())) {
             message = "服务配置不可用。";
+        } else if (com.antshorttv.video.HappyWanVideoProviderAdapter.CODE.equalsIgnoreCase(provider.getCode())) {
+            try {
+                new com.antshorttv.video.HappyWanVideoProviderAdapter(aiSecretCodec, new com.fasterxml.jackson.databind.ObjectMapper())
+                    .testConnection(config);
+                status = "SUCCESS";
+                message = "HappyWan 任务查询接口连接及鉴权通过；未发起视频生成。";
+            } catch (Exception exception) {
+                message = exception.getMessage() == null ? "连接测试失败。" : exception.getMessage();
+            }
         } else if (AgCloudImageAdapter.CODE.equalsIgnoreCase(provider.getCode())) {
             try {
                 AiModelEntity model = aiModelMapper.selectOne(new LambdaQueryWrapper<AiModelEntity>()

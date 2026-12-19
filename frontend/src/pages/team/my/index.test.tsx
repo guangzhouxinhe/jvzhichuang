@@ -155,7 +155,7 @@ describe('MyTeams', () => {
   it('shows actionable first-use guidance instead of an empty management table', async () => {
     render(<MyTeams />);
     expect(
-      await screen.findByRole('heading', { name: '欢迎使用剧智创' }),
+      await screen.findByRole('heading', { name: '欢迎使用剧小助' }),
     ).toBeInTheDocument();
     expect(screen.getByText(/一个人也可以创建个人团队/)).toBeInTheDocument();
     expect(screen.getByText(/联系团队管理员获取邀请链接/)).toBeInTheDocument();
@@ -167,7 +167,7 @@ describe('MyTeams', () => {
     localStorage.setItem('currentTenantId', '42');
     localStorage.setItem('accessToken', 'do-not-touch');
     render(<MyTeams />);
-    await screen.findByRole('heading', { name: '欢迎使用剧智创' });
+    await screen.findByRole('heading', { name: '欢迎使用剧小助' });
     const update = mocks.setInitialState.mock.calls[0][0];
     expect(
       update({
@@ -200,9 +200,9 @@ describe('MyTeams', () => {
     mocks.queryMyTenants.mockRejectedValueOnce(new Error('offline'));
     render(<MyTeams />);
     expect(await screen.findByRole('alert')).toHaveTextContent('团队加载失败');
-    expect(screen.queryByText('欢迎使用剧智创')).not.toBeInTheDocument();
+    expect(screen.queryByText('欢迎使用剧小助')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '重新加载' }));
-    expect(await screen.findByText('欢迎使用剧智创')).toBeInTheDocument();
+    expect(await screen.findByText('欢迎使用剧小助')).toBeInTheDocument();
   });
 
   it('preserves management tabs and actions for existing teams', async () => {
@@ -216,7 +216,7 @@ describe('MyTeams', () => {
     expect(
       screen.getByRole('button', { name: '团队设置' }),
     ).toBeInTheDocument();
-    expect(screen.queryByText('欢迎使用剧智创')).not.toBeInTheDocument();
+    expect(screen.queryByText('欢迎使用剧小助')).not.toBeInTheDocument();
   });
 
   it('offers an icon picker instead of a logo address when creating a team', async () => {

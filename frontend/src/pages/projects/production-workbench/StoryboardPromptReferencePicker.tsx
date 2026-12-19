@@ -1,6 +1,7 @@
 import { Button, Empty, Flex, Select, Spin, Tabs, Tag } from 'antd';
 import { useState } from 'react';
 import LazyMediaImage from '@/components/LazyMediaImage';
+import { shortAudioError } from '@/utils/reference-audio';
 import VideoFrameReferencePicker from './VideoFrameReferencePicker';
 import usePromptVoiceLabels, { type PromptVoiceBinding } from './usePromptVoiceLabels';
 import type {
@@ -148,7 +149,10 @@ export default function StoryboardPromptReferencePicker({
                 </Button>
               ) : null}
             </Flex>
-          ) : choices(references[mediaType].map((reference) => ({ reference }))),
+          ) : choices(references[mediaType].map((reference: Reference & { durationSeconds?: number }) => {
+            const status = mediaType === 'AUDIO' ? shortAudioError(reference.durationSeconds) : undefined;
+            return { reference, disabled: !!status, status };
+          })),
         })), { key: 'VIDEO_FRAME', label: '视频帧', children: activeTab === 'VIDEO_FRAME'
           ? <VideoFrameReferencePicker key={projectId} projectId={projectId} onSelect={onSelect} /> : null },
         ...(onVoice ? [{ key: 'VOICE', label: '角色音色', children: <Flex vertical gap={8}>

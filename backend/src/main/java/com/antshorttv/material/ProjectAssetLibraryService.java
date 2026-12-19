@@ -63,6 +63,15 @@ public class ProjectAssetLibraryService {
             if (MenuAuthorization.allows(codes, "AI_VIDEO_TASK:VIEW")) {
                 queries.add(shotVideoQuery("AI_VIDEO_RESULT", "ai_video_result", "ai_video_task", "项目生成"));
                 args.add(tenantId); args.add(projectId);
+                queries.add("""
+                    select id, 'VIDEO_MATERIAL' as resource_type, 'OTHER' as category,
+                           name as asset_name, '' as variant_name, '本地上传' as source_type,
+                           false as current_image, null as episode_no, null as shot_no, duration_seconds, updated_at
+                      from material
+                     where tenant_id=? and project_id=? and material_type='VIDEO' and source_type='LOCAL_UPLOAD'
+                       and status='ACTIVE' and deleted_at is null and storage_path is not null
+                    """);
+                args.add(tenantId); args.add(projectId);
             }
             if (MenuAuthorization.allows(codes, "SHOT_COMPOSE:VIEW")) {
                 queries.add(shotVideoQuery("SHOT_COMPOSE_RESULT", "shot_compose_result", "shot_compose_task", "镜头合成"));
@@ -212,6 +221,7 @@ public class ProjectAssetLibraryService {
         String resource = switch (kind) {
             case "AI_IMAGE_RESULT" -> "ai-image-results";
             case "AI_VIDEO_RESULT" -> "ai-video-results";
+            case "VIDEO_MATERIAL" -> "video-materials";
             case "SHOT_COMPOSE_RESULT" -> "shot-compose-results";
             case "EPISODE_VIDEO_VERSION" -> "episode-video-versions";
             case "PROJECT_AUDIO_ASSET" -> "audio-assets";
@@ -222,10 +232,11 @@ public class ProjectAssetLibraryService {
         String name = row.getString("asset_name");
         String variant = row.getString("variant_name");
         if (variant != null && !variant.isBlank()) name += " · " + variant;
-        String download = image ? base + "/download-file"
+        String download = permissions.contains(MenuAuthorization.PLATFORM_TEAM_READ) ? null
+            : image ? base + "/download-file"
             : "AI_VIDEO_RESULT".equals(kind) && MenuAuthorization.allows(permissions, "AI_VIDEO_RESULT:DOWNLOAD") ? base + "/download-file" : null;
         return new LibraryItem(id, kind, name, row.getString("category"), row.getString("source_type"),
-            audio ? "" : base + (image ? "/thumbnail" : "/cover"), base + (image ? "/display" : "/playback"), download,
+            audio || "VIDEO_MATERIAL".equals(kind) ? "" : base + (image ? "/thumbnail" : "/cover"), base + (image ? "/display" : "/playback"), download,
             row.getObject("episode_no", Integer.class), row.getObject("shot_no", Integer.class),
             row.getObject("duration_seconds", Double.class), row.getBoolean("current_image"),
             row.getTimestamp("updated_at").toLocalDateTime());

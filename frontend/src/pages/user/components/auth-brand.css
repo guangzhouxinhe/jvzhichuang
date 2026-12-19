@@ -1,0 +1,45 @@
+@font-face {
+  font-family: "Auth Wordmark";
+  src: url("/fonts/auth-wordmark-black.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 900;
+  font-display: swap;
+  unicode-range: U+5267, U+52A9, U+5C0F;
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  margin-bottom: 28px;
+}
+
+.auth-brand__mark {
+  display: block;
+  flex: none;
+  width: 92px;
+  height: 92px;
+  filter: drop-shadow(0 10px 24px rgb(21 210 216 / 20%));
+}
+
+.auth-brand__wordmark {
+  margin: 0;
+  color: #b7ffe9;
+  font-family:
+    "Auth Wordmark", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC",
+    sans-serif;
+  font-size: 72px;
+  font-style: normal;
+  /* The global theme sets a default weight with !important. */
+  font-weight: 900 !important;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+@supports (background-clip: text) {
+  .auth-brand__wordmark {
+    background: linear-gradient(106deg, #76caff, #bffcf6 55%, #c1ffb6);
+    background-clip: text;
+    color: transparent;
+  }
+}

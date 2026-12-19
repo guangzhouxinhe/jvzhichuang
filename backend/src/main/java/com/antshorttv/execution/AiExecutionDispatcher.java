@@ -47,7 +47,7 @@ public class AiExecutionDispatcher {
         LocalDateTime now = LocalDateTime.now();
         claimService.recoverExpiredClaims(now);
         int dispatched = 0;
-        for (var type : List.of(AiExecutionPoolType.TEXT, AiExecutionPoolType.IMAGE, AiExecutionPoolType.IMAGE_PUBLICATION, AiExecutionPoolType.VIDEO_SUBMIT, AiExecutionPoolType.VIDEO_QUERY)) {
+        for (var type : AiExecutionPoolType.values()) {
             List<AiExecutionTaskEntity> candidates = candidates(now, type, cursors.get(type));
             if (candidates.isEmpty()) {
                 boolean scanned = cursors.remove(type) != null;
@@ -90,11 +90,15 @@ public class AiExecutionDispatcher {
     }
 
     private QueryWrapper<AiExecutionTaskEntity> typedPending(LocalDateTime now, AiExecutionPoolType type) {
+        if (type == AiExecutionPoolType.AUDIO_PREPARE) return pending(now).eq("phase", "AUDIO_PREPARE");
         if (type == AiExecutionPoolType.VIDEO_SUBMIT || type == AiExecutionPoolType.VIDEO_QUERY) {
             String presence=type == AiExecutionPoolType.VIDEO_QUERY ? "not " : "";
-            return pending(now).eq("task_type", "VIDEO").and(q->q
+            return pending(now).eq("task_type", "VIDEO")
+                .and(q -> q.isNull("phase").or().ne("phase", "AUDIO_PREPARE")).and(q->q
                 .eq("business_type", "FREE_CREATION")
                 .apply("exists (select 1 from free_creation f where f.execution_id = ai_execution_task.id and f.external_task_id is " + presence + "null)")
+                .or().eq("business_type", "VIDEO_ENHANCE")
+                .apply("exists (select 1 from video_enhance_task ve where ve.execution_id = ai_execution_task.id and ve.provider_task_id is " + presence + "null)")
                 .or().eq("business_type", "SUBTITLE_ERASE")
                 .apply("exists (select 1 from subtitle_erase_task se where se.execution_id = ai_execution_task.id and se.provider_task_id is " + presence + "null)"));
         }

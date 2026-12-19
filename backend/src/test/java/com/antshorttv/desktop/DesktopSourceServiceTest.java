@@ -49,7 +49,8 @@ class DesktopSourceServiceTest {
         member = new TenantMemberEntity(); member.setId(1L); member.setStatus("ACTIVE"); member.setMemberType("OWNER");
         when(members.selectByTenantIdAndUserId(1L,1L)).thenReturn(member);
         guard = mock(ProjectPermissionGuard.class);
-        service = new DesktopSourceService(jdbc,new TenantContextResolver(tenants,members,principal),guard);
+        service = new DesktopSourceService(jdbc,new TenantContextResolver(tenants,members,principal,
+            mock(com.antshorttv.platform.PlatformAuthorizationService.class)),guard);
     }
 
     @Test void syncIsIdempotentPartialSafeAndExplicitCompleteRetiresOmissions() {

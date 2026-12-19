@@ -16,6 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class VideoFrameCaptureService {
     private static final int MAX_BYTES = 20 * 1024 * 1024;
+    // The result may store the requested duration; the encoded container can have a short tail.
+    private static final double ENCODED_TAIL_ALLOWANCE_SECONDS = 0.1;
     private final JdbcTemplate jdbc;
     private final MediaUploadSessionService uploads;
     private final ObjectStorageService storage;
@@ -70,7 +72,7 @@ public class VideoFrameCaptureService {
         Source source=source(tenantId,projectId,resultId);
         if(!Double.isFinite(timeSeconds) || timeSeconds<0 || source.durationSeconds()==null
             || !Double.isFinite(source.durationSeconds()) || source.durationSeconds()<=0
-            || timeSeconds>source.durationSeconds())
+            || timeSeconds>source.durationSeconds()+ENCODED_TAIL_ALLOWANCE_SECONDS)
             throw new BusinessException(ErrorCode.VALIDATION_ERROR,"截帧时间必须在视频时长范围内。");
         var upload=uploads.requireCompleted(userId,tenantId,projectId,sessionToken);
         // Serialize retries across application instances. The current read below also sees a prior commit

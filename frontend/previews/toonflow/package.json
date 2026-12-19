@@ -23,6 +23,7 @@
     "suncalc": "2.1.1",
     "three": "0.184.0",
     "vue": "3.5.42",
+    "vue-draggable-plus": "0.6.1",
     "yuka": "0.7.8",
     "zod": "4.6.7"
   },

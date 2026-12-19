@@ -122,7 +122,7 @@ export default function AssetNormalizationPanel(props: Props) {
         minWidth: 128,
         paddingInline: 20,
         borderRadius: 22,
-        background: '#fff',
+        background: 'var(--app-color-bg-container)',
         fontSize: 14,
         lineHeight: '22px',
         boxShadow: '0 2px 8px rgb(0 0 0 / 5%)',

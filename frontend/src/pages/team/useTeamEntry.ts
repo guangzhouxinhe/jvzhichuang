@@ -9,7 +9,7 @@ export const useTeamEntry = () => {
   const [pendingTenantId, setPendingTenantId] = useState<number>();
   const currentTenantId = initialState?.currentTenantId;
   const selectedTenantId = initialState?.selectedTenant?.tenant.id;
-  const membershipStatus = initialState?.selectedTenant?.membership.status;
+  const membershipStatus = initialState?.selectedTenant?.membership?.status;
   const tenants = initialState?.tenants;
   const destination = workspaceLandingPath(access(initialState));
 

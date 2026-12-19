@@ -15,6 +15,7 @@ import {
   registerProjectAudio,
 } from '@/pages/asset-library/audio-service';
 import { getCurrentTenantId } from '@/services/account-team/auth';
+import { shortAudioError } from '@/utils/reference-audio';
 import {
   type MediaUploadHandle,
   startMediaUpload,
@@ -36,6 +37,7 @@ type Props = {
   sourceName: string;
   projectName?: string;
   onClose: () => void;
+  onSaved?: (audio: AudioReference) => void;
 };
 type Clip = {
   file: File;
@@ -58,6 +60,7 @@ function ExtractionDialog({
   sourceName,
   projectName = '当前项目',
   onClose,
+  onSaved,
 }: Props) {
   const source = videoFrameSource(projectId, resultId);
   const id = useId();
@@ -319,7 +322,10 @@ function ExtractionDialog({
       if (signal.aborted) return;
       if (!response.success || !response.data)
         throw new Error(response.errorMessage || '音频保存失败，请重试。');
+      const invalid = shortAudioError(response.data.durationSeconds);
+      if (invalid) throw new Error(invalid);
       setSaved(response.data);
+      onSaved?.(response.data);
     } catch (reason) {
       if (!signal.aborted)
         setError(
@@ -731,7 +737,7 @@ function ExtractionDialog({
         <p className="video-audio-hint">
           <InfoCircleOutlined aria-hidden="true" />
           <span>
-            建议选择清晰的单人对白，背景配乐及其他声音会一并保留。单次最多30秒。
+            请选择 1.5～30 秒的清晰单人对白，背景配乐及其他声音会一并保留。
           </span>
         </p>
       </div>

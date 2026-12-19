@@ -78,6 +78,9 @@ springdoc:
   swagger-ui:
     path: /swagger-ui.html
 
+video-enhance:
+  upscale-template: ${MPS_UPSCALE_TEMPLATE:1879556}
+  native-template: ${MPS_NATIVE_TEMPLATE:1879557}
 object-storage:
   # Keep CDN as the default; COS mode uses expiring CAM instance-role credentials.
   delivery-mode: ${OBJECT_STORAGE_DELIVERY_MODE:cdn}

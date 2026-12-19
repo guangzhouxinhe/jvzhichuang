@@ -521,6 +521,41 @@ class StoryboardToolDataServiceTest {
     }
 
     @Test
+    void bindsParenthesizedSourceSpeechWithoutChangingTheLine() throws Exception {
+        Long lu = insertCharacter("陆曼青", "陆曼青");
+        Long fang = insertCharacter("方素兰", "方素兰");
+        String first = "陆曼青（笑）：快坐！";
+        String second = "方素兰 (走进客厅里): 是谁送来的？";
+        String episodeSource = first + "\n" + second + "\n结束";
+        jdbc.update("update script_episode set content=? where id=?", episodeSource, episodeId);
+        ToolExecutionContext execution = context();
+        execution.runState().put("currentEpisodeContent", episodeSource);
+        execution.runState().put("currentEpisodeSourceSegments", segmenter.segment(episodeSource));
+        service.saveEpisodeStoryboards(execution, validPayload());
+        JsonNode document = json.readTree(jdbc.queryForObject(
+            "select prompt_document_json from storyboard where episode_id=? and deleted_at is null", String.class, episodeId));
+        var sounds = java.util.stream.StreamSupport.stream(document.path("nodes").spliterator(), false)
+            .filter(node -> "dialogue".equals(node.path("type").asText())).toList();
+        assertThat(sounds).extracting(node -> node.path("speakerId").asLong()).containsExactly(lu, fang);
+        assertThat(sounds).extracting(node -> node.path("text").asText()).containsExactly(first, second);
+        assertThat(sounds).allSatisfy(node -> {
+            assertThat(node.path("speakerResolution").asText()).isEqualTo("RESOLVED");
+            assertThat(node.path("voiceMode").asText()).isEqualTo("INHERIT");
+        });
+
+        Long other = insertCharacter("其他角色", "其他角色");
+        jdbc.update("update character_asset set content_json=? where id=?", "{\"aliases\":[{\"name\":\"陆曼青\"}]}", other);
+        service.saveEpisodeStoryboards(execution, validPayload());
+        JsonNode ambiguous = json.readTree(jdbc.queryForObject(
+            "select prompt_document_json from storyboard where episode_id=? and deleted_at is null", String.class, episodeId));
+        assertThat(java.util.stream.StreamSupport.stream(ambiguous.path("nodes").spliterator(), false)
+            .filter(node -> first.equals(node.path("text").asText())).toList()).singleElement().satisfies(node -> {
+                assertThat(node.hasNonNull("speakerId")).isFalse();
+                assertThat(node.path("speakerResolution").asText()).isEqualTo("AMBIGUOUS");
+            });
+    }
+
+    @Test
     void ignoresMergedCharactersWhenBindingSpeech() throws Exception {
         Long active = insertCharacter("Serena", "serena");
         Long merged = insertCharacter("Old Serena", "old serena");
@@ -806,6 +841,9 @@ class StoryboardToolDataServiceTest {
         ((ObjectNode) payload.path("storyboards").get(0).path("shots").get(0))
             .put("performance", "下颌收紧。").put("emotion", "目光迟疑。").put("camera", "保持固定。");
 
+        assertThatThrownBy(() -> service.saveEpisodeStoryboards(execution, payload))
+            .isInstanceOf(WorkflowToolValidationException.class).hasMessageContaining("整数秒");
+        ((ObjectNode) payload.at("/storyboards/0/shots/2")).put("durationSeconds", 3.2);
         service.saveEpisodeStoryboards(execution, payload);
         var row = jdbc.queryForMap("""
             select video_prompt,prompt_document_json from storyboard

@@ -7,6 +7,13 @@ import java.util.stream.Collectors;
 
 /** Maps internal business operations to assignable menus. Operation IDs are never persisted as grants. */
 public final class MenuAuthorization {
+    public static final String PLATFORM_TEAM_READ = "PLATFORM_TEAM_READ";
+    private static final Set<String> TEAM_READ_OPERATIONS = Set.of(
+        "PROJECT:VIEW", "PROJECT_MEMBER:VIEW", "PROJECT_ROLE:VIEW", "SCRIPT:VIEW", "ELEMENT:VIEW",
+        "STORYBOARD:VIEW", "PROJECT_AI_CONFIG_VIEW", "AI_VIDEO_TASK:VIEW", "AI_VOICE_TASK:VIEW",
+        "SUBTITLE:VIEW", "SHOT_COMPOSE:VIEW", "EPISODE_COMPOSE:VIEW", "EPISODE_VERSION:VIEW",
+        "AI_IMAGE_TASK:VIEW", "MENU:ASSET_LIBRARY", "MENU:PRODUCTION_TASKS"
+    );
     public static final Set<String> MENUS = RbacMenuPermissions.ALL.stream()
         .map(RbacPermissionDefinition::code).collect(Collectors.toUnmodifiableSet());
     private static final Map<String, Set<String>> OPERATIONS;
@@ -41,6 +48,7 @@ public final class MenuAuthorization {
 
     public static boolean allows(Set<String> granted, String operation) {
         if (granted == null || operation == null) return false;
+        if (granted.contains(PLATFORM_TEAM_READ)) return TEAM_READ_OPERATIONS.contains(operation);
         Set<String> required = MENUS.contains(operation) ? Set.of(operation) : OPERATIONS.get(operation);
         return required != null && required.stream().anyMatch(granted::contains);
     }

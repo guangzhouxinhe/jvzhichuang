@@ -49,6 +49,7 @@ public class ProjectAudioService {
             Long.class, tenantId, projectId, sessionToken);
         if (!existing.isEmpty()) return reference(tenantId, projectId, "PROJECT_AUDIO_ASSET", existing.get(0));
         BigDecimal duration = inspect(upload);
+        com.antshorttv.video.ReferenceAudioPlan.requireSource(duration, "参考音频");
         var key = new GeneratedKeyHolder();
         jdbc.update(connection -> {
             var statement = connection.prepareStatement("""
@@ -121,6 +122,7 @@ public class ProjectAudioService {
         normalization.requireReady(tenantId, projectId);
         long canonical = requireCharacter(tenantId, projectId, characterId, true);
         var audio = reference(tenantId, sourceProjectId, type, id);
+        com.antshorttv.video.ReferenceAudioPlan.requireSource(audio.durationSeconds(), audio.name());
         jdbc.update("""
             insert into character_voice_reference
               (tenant_id,project_id,character_id,source_project_id,resource_type,resource_id,updated_by,created_at,updated_at)

@@ -1,7 +1,9 @@
 import type { Settings as LayoutSettings } from '@ant-design/pro-components';
 import type { RequestConfig, RunTimeLayoutConfig } from '@umijs/max';
 import { history, Link } from '@umijs/max';
-import { App as AntdApp } from 'antd';
+import { App as AntdApp, ConfigProvider } from 'antd';
+import { flowTheme } from './flowTheme';
+import './flow-theme.css';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import React from 'react';
@@ -115,6 +117,11 @@ export const layout: RunTimeLayoutConfig = ({
       ...toBootstrapState(response.data),
     }));
     setCurrentTenantId(tenantId);
+    if (response.data.selectedTenant.membership === null) {
+      history.replace('/projects/list');
+    } else if (initialState?.selectedTenant?.membership === null) {
+      history.replace('/');
+    }
   };
 
   const hasNoTeams = Boolean(initialState?.currentUser) && initialState?.tenants?.length === 0;
@@ -234,7 +241,9 @@ export const layout: RunTimeLayoutConfig = ({
       ),
     menuFooterRender: (props) =>
       props?.collapsed ? null : (
-        <SidebarAccount currentUser={initialState?.currentUser} currentTenantId={initialState?.currentTenantId} />
+        <SidebarAccount currentUser={initialState?.currentUser} currentTenantId={
+          initialState?.selectedTenant?.membership === null ? undefined : initialState?.currentTenantId
+        } />
       ),
     // Replace ProLayout's default ErrorBoundary with our offline-aware version,
     // so chunk load errors show friendly messages instead of "Something went wrong."
@@ -243,8 +252,7 @@ export const layout: RunTimeLayoutConfig = ({
     // 自定义 403 页面
     // unAccessible: <div>unAccessible</div>,
     ...initialState?.settings,
-    ...(/^\/short-drama-creation\/?$/.test(history.location.pathname) &&
-      initialState?.selectedTenant && {
+    ...(initialState?.currentUser && !isAuthenticationPath(history.location.pathname) && {
         menuRender: false as const,
         headerRender: false as const,
         footerRender: false as const,
@@ -253,6 +261,7 @@ export const layout: RunTimeLayoutConfig = ({
         childrenRender: (children: React.ReactNode) => (
           <React.Suspense fallback={null}>
             <FlowFrame
+              pathname={history.location.pathname}
               key={`${initialState.currentUser?.userid}:${initialState.currentTenantId}`}
               state={initialState}
               onChange={refreshTenantContext}
@@ -280,12 +289,14 @@ export function rootContainer(container: React.ReactNode) {
     <>
       <SystemMonitoring />
       <OfflineBanner />
-      <AntdApp>
-        <ImpersonationBanner />
-        <PointEstimateProvider>
-          <ErrorBoundary>{container}</ErrorBoundary>
-        </PointEstimateProvider>
-      </AntdApp>
+      <ConfigProvider theme={flowTheme}>
+        <AntdApp>
+          <ImpersonationBanner />
+          <PointEstimateProvider>
+            <ErrorBoundary>{container}</ErrorBoundary>
+          </PointEstimateProvider>
+        </AntdApp>
+      </ConfigProvider>
     </>
   );
 }

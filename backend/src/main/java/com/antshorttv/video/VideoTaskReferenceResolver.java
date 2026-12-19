@@ -41,6 +41,7 @@ public class VideoTaskReferenceResolver {
             case "ASSET_VISUAL_VARIANT" -> imageVariant(tenantId, projectId, reference.sourceId());
             case "STORYBOARD_FIRST_FRAME" -> storyboardFirstFrame(tenantId, projectId, reference.sourceId());
             case "VIDEO_FRAME" -> videoFrame(tenantId, projectId, reference);
+            case "PROJECT_AUDIO_ASSET" -> projectAudio(tenantId, projectId, reference);
             case "IMAGE_MATERIAL", "VIDEO_MATERIAL", "AUDIO_MATERIAL" ->
                 material(tenantId, projectId, reference);
             default -> throw invalid(reference, "不支持的素材来源。");
@@ -138,6 +139,14 @@ public class VideoTaskReferenceResolver {
                and deleted_at is null and status = 'ACTIVE'
             """, reference.sourceId(), tenantId, projectId, expectedType);
         return requireOne(rows, reference.displayName() + "不存在、已删除或类型不匹配。");
+    }
+
+    private Map<String, Object> projectAudio(Long tenantId, Long projectId, StoryboardPromptCompiler.Reference reference) {
+        if (!"AUDIO".equals(reference.mediaType())) throw invalid(reference, "上传音频必须作为音频引用。");
+        return requireOne(jdbc.queryForList("""
+            select name display_name, storage_path, mime_type, file_size, duration_seconds
+              from project_audio_asset where id=? and tenant_id=? and project_id=? and status='ACTIVE'
+            """, reference.sourceId(), tenantId, projectId), "项目音频不存在、已删除或不可用。");
     }
 
     private Map<String, Object> requireOne(List<Map<String, Object>> rows, String message) {

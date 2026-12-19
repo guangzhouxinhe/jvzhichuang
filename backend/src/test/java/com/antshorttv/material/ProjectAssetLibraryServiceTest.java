@@ -6,6 +6,12 @@ import com.antshorttv.common.BusinessException;
 import com.antshorttv.common.ErrorCode;
 import com.antshorttv.project.*;
 import com.antshorttv.security.TenantContext;
+import com.antshorttv.rbac.ProjectPermissionGuard;
+import com.antshorttv.storage.MediaUploadSessionService;
+import com.antshorttv.storage.ObjectStorageProperties;
+import com.antshorttv.storage.VerifiedMediaUpload;
+import com.qcloud.cos.COS;
+import com.qcloud.cos.model.ciModel.mediaInfo.MediaInfoRequest;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -187,6 +193,38 @@ class ProjectAssetLibraryServiceTest {
         assertThat(service.list(91001L,91002L,"IMAGE","ALL",null,null,99,24).items().data()).isEmpty();
         jdbc.update("update asset_visual_variant set deleted_at=now() where id=91201");
         assertThat(service.list(91001L,91002L,"IMAGE","CHARACTER",null,null,1,24).items().total()).isZero();
+    }
+
+    @Test
+    void canvasVideoIsBoundOnceAndPlayableOnlyWithinItsProject() throws Exception {
+        var permissions = mock(ProjectPermissionGuard.class);
+        var uploads = mock(MediaUploadSessionService.class);
+        var cos = mock(COS.class, RETURNS_DEEP_STUBS);
+        var videos = new ProjectVideoUploadService(jdbc, permissions, uploads, cos, mock(ObjectStorageProperties.class));
+        String path = "materials/91001/91002/uploads/202612/canvas-video/v1/original.mp4";
+        jdbc.update("""
+            insert into media_upload_session(tenant_id,project_id,user_id,session_token,object_key,file_name,
+                content_type,status,expires_at,created_at,updated_at)
+            values (91001,91002,99,'canvas-video',?,'local.mp4','video/mp4','COMPLETED',now(),now(),now())
+            """, path);
+        when(permissions.require(91001L, 91002L, "STORYBOARD:EDIT"))
+            .thenReturn(new TenantContext(99L, 91001L, 98L, "MEMBER"));
+        when(uploads.requireCompleted(99L, 91001L, 91002L, "canvas-video"))
+            .thenReturn(new VerifiedMediaUpload("canvas-video", path, "video/mp4", 1234L, "etag"));
+        var stream = cos.generateMediainfo(any(MediaInfoRequest.class)).getMediaInfo().getStream().getMediaInfoVideoList().get(0);
+        when(stream.getWidth()).thenReturn("1920");
+        when(stream.getHeight()).thenReturn("1080");
+        when(stream.getFps()).thenReturn("30000/1001");
+        when(stream.getDuration()).thenReturn("9.50");
+        var saved = videos.upload(91001L, 91002L, "canvas-video", "local.mp4");
+        assertThat(videos.upload(91001L, 91002L, "canvas-video", "retry.mp4")).isEqualTo(saved);
+        assertThat(service.list(91001L,91002L,"VIDEO",null,null,"local.mp4",1,24).items().data())
+            .singleElement().satisfies(item -> {
+                assertThat(item.resourceType()).isEqualTo("VIDEO_MATERIAL");
+                assertThat(item.previewUrl()).isEqualTo("/api/projects/91002/video-materials/" + saved.materialId() + "/playback");
+                assertThat(item.durationSeconds()).isEqualTo(9.5);
+            });
+        assertThat(service.list(91001L,91003L,"VIDEO",null,null,"local.mp4",1,24).items().data()).isEmpty();
     }
 
     @Test

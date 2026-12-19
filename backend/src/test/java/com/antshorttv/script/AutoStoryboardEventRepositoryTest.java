@@ -16,6 +16,7 @@ class AutoStoryboardEventRepositoryTest {
         jdbc = new JdbcTemplate(new DriverManagerDataSource(
             "jdbc:h2:mem:auto_storyboard_event;MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
         AssetNormalizationTestSchema.gates(jdbc);
+        AssetNormalizationTestSchema.dispatchScope(jdbc);
         jdbc.execute("drop table if exists episode_auto_storyboard_event");
         jdbc.execute("""
             create table episode_auto_storyboard_event (
@@ -66,12 +67,31 @@ class AutoStoryboardEventRepositoryTest {
     @Test
     void recoversAConsumerCrashAfterClaimBeforeDispatchOutcome() {
         var draft = new AutoStoryboardEventRepository.Draft(
-            7L, 8L, 9L, 10L, "episode-1", "fp-crash", 20L, 30L, 40L);
+            7L, 8L, 9L, 10L, "episode-1", "fp", 20L, 30L, 40L);
         long id = repository.recordPending(draft);
         repository.claimNext().orElseThrow();
         jdbc.update("update episode_auto_storyboard_event set updated_at=timestampadd(second,-180,now()) where id=?", id);
 
         assertThat(repository.recoverStaleDispatching(120)).isEqualTo(1);
         assertThat(repository.claimNext().orElseThrow().id()).isEqualTo(id);
+    }
+
+    @Test
+    void resumeOnlyClaimsCurrentVersionAndIgnoresOtherTenantControls() {
+        long id = repository.recordPending(new AutoStoryboardEventRepository.Draft(
+            7L, 8L, 9L, 10L, "episode-1", "fp", 20L, 30L, 40L));
+        jdbc.update("insert into script_storyboard_dispatch_control(tenant_id,project_id,script_version_id,paused) values (7,8,90,true)");
+        assertThat(repository.claimNext()).isEmpty();
+        jdbc.update("insert into script_storyboard_dispatch_control(tenant_id,project_id,script_version_id,paused) values (77,8,90,false)");
+        assertThat(repository.claimNext()).isEmpty();
+        jdbc.update("insert into script_storyboard_dispatch_control(tenant_id,project_id,script_version_id,paused) values (7,8,90,false)");
+        jdbc.update("update script set current_version_id=91");
+        assertThat(repository.claimNext()).isEmpty();
+        jdbc.update("update script set current_version_id=90");
+        jdbc.update("update project set status='ARCHIVED'");
+        assertThat(repository.claimNext()).isEmpty();
+        jdbc.update("update project set status='ACTIVE'");
+        assertThat(repository.claimNext().orElseThrow().id()).isEqualTo(id);
+        assertThat(repository.claimNext()).isEmpty();
     }
 }

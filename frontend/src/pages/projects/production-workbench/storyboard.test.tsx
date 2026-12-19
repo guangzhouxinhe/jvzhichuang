@@ -21,6 +21,9 @@ const mocks = vi.hoisted(() => ({
   previewContinuation: vi.fn(),
   startContinuation: vi.fn(),
   querySubtitleEraseTasks: vi.fn(),
+  queryEnhancements: vi.fn(),
+  previewEnhancement: vi.fn(),
+  createEnhancement: vi.fn(),
   createSubtitleEraseTask: vi.fn(),
   retrySubtitleEraseTask: vi.fn(),
   locationSearch: '',
@@ -151,6 +154,12 @@ vi.mock('@/components/AiExecutionStatus', () => ({
   ),
 }));
 
+vi.mock('./video-enhance-service', () => ({
+  queryEnhancements: mocks.queryEnhancements,
+  previewEnhancement: mocks.previewEnhancement,
+  createEnhancement: mocks.createEnhancement,
+  retryEnhancement: vi.fn(),
+}));
 vi.mock('./subtitle-erase-service', () => ({
   querySubtitleEraseTasks: mocks.querySubtitleEraseTasks,
   createSubtitleEraseTask: mocks.createSubtitleEraseTask,
@@ -900,6 +909,7 @@ describe('ProductionWorkbench script page', () => {
   beforeEach(() => {
     localStorage.clear();
   mocks.querySubtitleEraseTasks.mockResolvedValue([]);
+  mocks.queryEnhancements.mockResolvedValue([]);
     mocks.confirmPointEstimates.mockResolvedValue({ estimatedPoints: 10 });
     mocks.locationSearch = '';
     mocks.projectId = '1';
@@ -1347,6 +1357,43 @@ describe('ProductionWorkbench script page', () => {
     await waitFor(() => expect(document.getElementById('storyboard-121')).toHaveFocus());
     expect(screen.getByRole('button', { name: '跳转到分镜21' })).toHaveAttribute('aria-current', 'location');
     expect(screen.getByRole('textbox', { name: '分镜21视频提示词' })).toBeInTheDocument();
+  });
+
+  it('enhances the displayed historical version and preserves the selected original', async () => {
+    mocks.outletContext = { project: { id: 1, capabilities: { canEdit: true } } };
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    const old = { id: 900, taskId: 90, storyboardId: 101, videoUrl: '/old.mp4', status: 'ACTIVE', isSelected: true };
+    const historical = { ...old, id: 902, videoUrl: '/historical.mp4', isSelected: false };
+    const response = await mocks.queryStoryboardEditorPage();
+    setupWorkspaceResponse({ storyboards: [{ ...response.data.storyboards[0], currentVideoResultId: 900, currentVideoUrl: '/old.mp4' }] });
+    const media = (extra: object[] = []) => ({ data: { imageTasks: [], voiceTasks: [], assetVisuals: [],
+      videoTasks: [{ id: 90, storyboardId: 101, status: 'SUCCEEDED', results: [old] }],
+      videoHistory: [{ storyboardId: 101, data: [...extra, historical, old], current: 1, pageSize: 8, total: 2 + extra.length }],
+    } });
+    mocks.queryStoryboardMedia.mockResolvedValue(media());
+    const pending = { id: 77, storyboardId: 101, sourceResultId: 902, status: 'PENDING' };
+    mocks.previewEnhancement.mockResolvedValue({ width: 720, height: 1280, duration: 9, upscale: true });
+    mocks.createEnhancement.mockImplementation(async () => { mocks.queryEnhancements.mockResolvedValue([pending]); return pending; });
+    render(<ProductionWorkbench />);
+    fireEvent.click(await screen.findByRole('button', { name: '预览分镜1视频版本902' }));
+    const enhance = screen.getByRole('button', { name: '画质增强' });
+    expect(enhance.previousElementSibling).toHaveAttribute('aria-label', '取视频帧');
+    expect(enhance.nextElementSibling).toHaveAttribute('aria-label', '提取音色');
+    fireEvent.click(enhance);
+    await screen.findByText('综合增强 + 超分辨率');
+    expect(mocks.createEnhancement).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '开始增强' }));
+    await screen.findByText('画质增强排队中');
+    expect(mocks.createEnhancement).toHaveBeenCalledWith(1, 902, expect.any(String));
+    const result = { ...historical, id: 903, processingType: 'VIDEO_ENHANCE', sourceResultId: 902, width: 1080, height: 1920, durationSeconds: 9, videoUrl: '/hd.mp4' };
+    mocks.queryEnhancements.mockResolvedValue([{ ...pending, status: 'SUCCEEDED', result }]);
+    mocks.queryStoryboardMedia.mockResolvedValue(media([result]));
+    fireEvent.focus(window);
+    const version = await screen.findByRole('button', { name: '预览分镜1视频版本903' });
+    await waitFor(() => expect(version).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.getByText('1080p · 9s')).toBeInTheDocument();
+    expect(screen.getByText('当前分镜').closest('button')).toHaveAttribute('aria-label', '预览分镜1视频版本900');
+    expect(mocks.bindAiVideoResultToStoryboard).not.toHaveBeenCalled();
   });
 
   it('erases the previewed historical version and previews its result without changing the selected video', async () => {

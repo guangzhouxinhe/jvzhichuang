@@ -79,7 +79,9 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
             if("VIDEO".equals(creation.mediaType) && !"SUCCEEDED".equals(result.path("status").asText())) {
                 String error=result.path("errorMessage").asText("");
                 boolean rejected=VolcengineProviderCodes.isArk(creation.providerCode) && SeedanceRealPersonRejection.matches(error);
-                settle(context,creation,result.path("completionTokens").asLong()>0?AiSettlementOutcome.PROVIDER_BILLED_FAILURE:AiSettlementOutcome.TRANSPORT_UNKNOWN);
+                settle(context,creation,HappyWanVideoProviderAdapter.CODE.equals(creation.providerCode)
+                    ?AiSettlementOutcome.PROVIDER_REJECTION
+                    :result.path("completionTokens").asLong()>0?AiSettlementOutcome.PROVIDER_BILLED_FAILURE:AiSettlementOutcome.TRANSPORT_UNKNOWN);
                 if(rejected)enqueueRecovery(context,creation,error);
                 throw new IllegalStateException(error.isBlank()?"视频服务商生成失败，请调整提示词后重试。":FreeCreationErrorMessages.forProviderFailure(error));
             }
@@ -172,24 +174,37 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
                 creation.videoRequestSnapshotJson=task.requestSnapshotJson;save(context,creation);
             }
             beginProvider(context,creation);
-            response=invocations.invokeProviderNative(request,creation.prompt,route->useSandAi
+            response=invocations.invokeProviderNative(request,creation.prompt,route->route.adapter() instanceof HappyWanVideoProviderAdapter happyWan
+                ?happyWan.submit(route.providerConfig(),route.model(),task)
+                :useSandAi
                 ?sandAi.submit(route.providerConfig(),route.model(),task,request.idempotencyKey())
                 :seedance
                 ?ark.submit(route.providerConfig(),route.model(),task,request.idempotencyKey())
                 :videoProvider.submit(route.providerConfig(),route.model(),task,request.idempotencyKey()));
         } else {
-            response=invocations.invokeProviderNative(request,creation.externalTaskId,route->useSandAi
-                ?sandAi.poll(route.providerConfig(),route.model(),creation.externalTaskId,request.idempotencyKey())
-                :seedance
-                ?ark.poll(route.providerConfig(),route.model(),creation.externalTaskId,request.idempotencyKey())
-                :videoProvider.poll(route.providerConfig(),route.model(),creation.externalTaskId,request.idempotencyKey()));
+            try {
+                response=invocations.invokeProviderNative(request,creation.externalTaskId,route->route.adapter() instanceof HappyWanVideoProviderAdapter happyWan
+                    ?happyWan.poll(route.providerConfig(),creation.externalTaskId)
+                    :useSandAi
+                    ?sandAi.poll(route.providerConfig(),route.model(),creation.externalTaskId,request.idempotencyKey())
+                    :seedance
+                    ?ark.poll(route.providerConfig(),route.model(),creation.externalTaskId,request.idempotencyKey())
+                    :videoProvider.poll(route.providerConfig(),route.model(),creation.externalTaskId,request.idempotencyKey()));
+            } catch (AiGatewayException failure) {
+                if (!HappyWanVideoProviderAdapter.CODE.equals(creation.providerCode) || isRejection(failure)) throw failure;
+                throw new AiExecutionDeferredException("HappyWan 查询暂未确认，稍后继续查询。", HappyWanVideoProviderAdapter.POLL_INTERVAL);
+            }
         }
         claims.requireActive(context.claim());
         if(response.providerExecutionState()==AiProviderExecutionState.ACCEPTED) {
             if(response.externalTaskId()==null || response.externalTaskId().isBlank()) throw new IllegalStateException("视频服务商没有返回任务标识。");
             creation.externalTaskId=response.externalTaskId();
             if(creation.billingAttemptId==null) {creation.billingAttemptId=context.claim().attemptId();creation.billingCallLogId=response.aiCallLogId();}
-            save(context,creation);phase(context,"QUERY");throw new AiExecutionDeferredException("视频正在生成。");
+            save(context,creation);phase(context,"QUERY");
+            if (HappyWanVideoProviderAdapter.CODE.equals(creation.providerCode)) {
+                throw new AiExecutionDeferredException("视频正在生成。", response.pollAfter());
+            }
+            throw new AiExecutionDeferredException("视频正在生成。");
         }
         if(response.response()==null) throw new IllegalStateException("视频服务商未返回生成结果。");
         creation.billingAttemptId=context.claim().attemptId();
@@ -228,6 +243,13 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
             return Map.of(AiUsageMetric.OUTPUT_TOKEN,result.path("completionTokens").decimalValue());
         }
         if(!"SUCCEEDED".equals(result.path("status").asText())) return Map.of();
+        if (HappyWanVideoProviderAdapter.CODE.equals(creation.providerCode)) {
+            JsonNode metadata = service.read(result.path("metadataJson").asText(null));
+            BigDecimal seconds = HappyWanVideoProviderAdapter.positive(metadata.path("billedVideoSeconds"));
+            if (seconds == null || !result.path("resolution").asText().equalsIgnoreCase(
+                service.read(creation.parametersJson).path("resolution").asText())) return Map.of();
+            return Map.of(AiUsageMetric.CALL, BigDecimal.ONE, AiUsageMetric.VIDEO_SECOND, seconds);
+        }
         BigDecimal duration=result.path("durationSeconds").isNumber()?result.path("durationSeconds").decimalValue():
             BigDecimal.valueOf(service.read(creation.parametersJson).path("durationSeconds").asInt());
         return Map.of(AiUsageMetric.CALL,BigDecimal.ONE,AiUsageMetric.VIDEO_SECOND,duration);
@@ -248,7 +270,9 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
             creation.billingCallLogId,creation.modelId);
         for(var entry:usage.entrySet()) {
             var dims=entry.getKey()==AiUsageMetric.CALL?Map.<String,String>of():dimensions(creation);
-            var command=entry.getKey()==AiUsageMetric.OUTPUT_TOKEN?AiUsageCommand.providerReported(correlation,entry.getKey(),entry.getValue().toPlainString(),dims,LocalDateTime.now()):
+            var command=entry.getKey()==AiUsageMetric.OUTPUT_TOKEN
+                || (entry.getKey()==AiUsageMetric.VIDEO_SECOND && HappyWanVideoProviderAdapter.CODE.equals(creation.providerCode))
+                ?AiUsageCommand.providerReported(correlation,entry.getKey(),entry.getValue().toPlainString(),dims,LocalDateTime.now()):
                 entry.getKey()==AiUsageMetric.CALL || entry.getKey()==AiUsageMetric.INPUT_IMAGE?AiUsageCommand.requestDerived(correlation,entry.getKey(),entry.getValue().toPlainString(),dims,LocalDateTime.now()):
                     AiUsageCommand.resultMeasured(correlation,entry.getKey(),entry.getValue().toPlainString(),dims,LocalDateTime.now());
             accounting.recordIfAbsent(command);

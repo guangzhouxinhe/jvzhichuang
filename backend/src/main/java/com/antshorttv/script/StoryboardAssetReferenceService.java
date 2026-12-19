@@ -40,6 +40,14 @@ public class StoryboardAssetReferenceService {
         Long storyboardId,
         ReplaceStoryboardAssetReferencesRequest request
     ) {
+        return replace(tenantId, projectId, storyboardId, request, null).references();
+    }
+
+    public record SavedReferences(List<StoryboardAssetReferenceResponse> references, String editVersion) {}
+
+    @Transactional
+    public SavedReferences replace(Long tenantId, Long projectId, Long storyboardId,
+        ReplaceStoryboardAssetReferencesRequest request, String expectedVersion) {
         TenantContext context = permissionGuard.require(tenantId, projectId, "STORYBOARD:EDIT");
         if(propProduction!=null) propProduction.lockProject(tenantId,projectId);
         StoryboardScope storyboard = requireStoryboard(tenantId, projectId, storyboardId);
@@ -75,11 +83,25 @@ public class StoryboardAssetReferenceService {
             entity.createdBy = context.userId();
             entities.add(entity);
         }
+        if (expectedVersion != null) {
+            StoryboardEditVersion.check(expectedVersion, lockEditVersion(tenantId, projectId, storyboardId));
+        }
         repository.replace(tenantId, projectId, storyboardId, entities, now);
         synchronizeLegacyFields(tenantId, projectId, storyboardId, resolved);
-        return repository.listActive(tenantId, projectId, storyboardId).stream()
+        var saved = repository.listActive(tenantId, projectId, storyboardId).stream()
             .map(entity -> responseForPersisted(tenantId, projectId, entity))
             .toList();
+        return new SavedReferences(saved, lockEditVersion(tenantId, projectId, storyboardId));
+    }
+
+    private String lockEditVersion(Long tenantId, Long projectId, Long storyboardId) {
+        var versions = jdbc.query("""
+            select episode_no,shot_no,visual_description,characters,scene,props,dialogue,duration_seconds,
+                   image_prompt,video_prompt,prompt_document_json from storyboard
+             where tenant_id=? and project_id=? and id=? and deleted_at is null for update
+            """, (row, index) -> StoryboardEditVersion.read(row), tenantId, projectId, storyboardId);
+        if (versions.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND, "分镜不存在。");
+        return versions.get(0);
     }
 
     public List<StoryboardAssetReferenceResponse> list(
@@ -190,23 +212,27 @@ public class StoryboardAssetReferenceService {
         Long variantId,
         boolean lock
     ) {
-        var own = variants(tenantId, projectId, type, assetId, lock).stream()
+        var active = variants(tenantId, projectId, type, assetId, lock);
+        var own = active.stream()
             .filter(item -> item.id().equals(variantId))
             .findFirst();
         if (own.isPresent()) return own.get();
+        boolean ordinaryProp = type == StoryboardReferenceAssetType.PROP
+            && (propProduction == null || propProduction.policy(tenantId, projectId, assetId).isEmpty());
+        if ((ordinaryProp || type == StoryboardReferenceAssetType.CHARACTER) && jdbc.queryForObject("""
+            select count(*) from asset_visual_variant where id=? and tenant_id=? and project_id=?
+              and asset_type=? and asset_id=? and deleted_at is not null
+            """, Long.class, variantId, tenantId, projectId, type.name(), assetId) > 0) {
+            return active.stream().filter(VariantRef::primary).findFirst()
+                .orElseThrow(() -> StoryboardAssetReferenceValidation.invalid(ordinaryProp
+                    ? "该道具暂无默认形态，请重新选择。" : "该人物暂无默认形象，请重新选择。"));
+        }
         if (type == StoryboardReferenceAssetType.PROP && propProduction != null) {
             var target=propProduction.target(tenantId,projectId,assetId,variantId,null);
             if (!target.scene() && !target.unresolved() && target.variantId()!=null)
                 return variants(tenantId,projectId,type,target.assetId(),lock).stream()
                     .filter(v -> v.id().equals(target.variantId())).findFirst()
                     .orElseThrow(() -> StoryboardAssetReferenceValidation.invalid("制作形态不存在。"));
-        }
-        if (type == StoryboardReferenceAssetType.CHARACTER && jdbc.queryForObject("""
-            select count(*) from asset_visual_variant where id=? and tenant_id=? and project_id=?
-              and asset_type='CHARACTER' and asset_id=? and deleted_at is not null
-            """,Long.class,variantId,tenantId,projectId,assetId)>0) {
-            return variants(tenantId, projectId, type, assetId, lock).stream().filter(VariantRef::primary).findFirst()
-                .orElseThrow(()->StoryboardAssetReferenceValidation.invalid("该人物暂无默认形象，请重新选择。"));
         }
         throw StoryboardAssetReferenceValidation.invalid("视觉形象不属于所选素材或已确认的制作关系。");
     }

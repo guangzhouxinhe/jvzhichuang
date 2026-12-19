@@ -1,10 +1,10 @@
-.video-frame-modal .ant-modal-container { background: linear-gradient(#f4f5ff, #fff 170px); padding: 16px; }
+.video-frame-modal .ant-modal-container { background: linear-gradient(var(--app-color-primary-bg), var(--app-color-bg-container) 170px); padding: 16px; }
 .video-frame-modal .ant-modal-header { background: transparent; margin-bottom: 20px; }
 .video-frame-stage { position: relative; display: flex; justify-content: center; height: min(45vh, 390px); min-height: 190px; overflow: hidden; border-radius: 12px; background: #000; }
 .video-frame-stage video { width: 100%; height: 100%; object-fit: contain; }
 .video-frame-playback { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 8px 18px; border-radius: 28px; background: rgb(30 30 30 / 65%); }
 .video-frame-playback button { display: grid; place-items: center; width: 28px; height: 32px; padding: 0; border: 0; background: transparent; color: #fff; cursor: pointer; }
-.video-frame-playback .video-frame-play { width: 34px; height: 34px; border-radius: 50%; background: #fff; color: #46455b; }
+.video-frame-playback .video-frame-play { width: 34px; height: 34px; border-radius: 50%; background: var(--app-color-bg-container); color: #46455b; }
 .video-frame-playback button:disabled { opacity: .4; cursor: not-allowed; }
 .video-frame-timeline { margin-top: 16px; padding: 12px 20px; border: 1px solid #eeedfa; border-radius: 16px; }
 .video-frame-ticks { display: flex; justify-content: space-between; color: #757b96; font-size: 11px; }

@@ -24,6 +24,7 @@ class StoryboardAssetReferenceServiceTest {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private StoryboardAssetReferenceRepository repository;
     @Autowired private StoryboardAssetReferenceLegacyResolver legacyResolver;
+    @Autowired private PropProductionService propProduction;
     private StoryboardAssetReferenceService service;
 
     @BeforeEach
@@ -65,6 +66,43 @@ class StoryboardAssetReferenceServiceTest {
         var result=service.replace(9901L,9911L,9921L,new ReplaceStoryboardAssetReferencesRequest(List.of(command("CHARACTER",9931L,9950L,"VISIBLE",0))));
         assertThat(result.get(0).variantId()).isEqualTo(9941L);
         assertThat(jdbc.queryForObject("select variant_id from storyboard_asset_reference where storyboard_id=9921 and retired_at is null",Long.class)).isEqualTo(9941L);
+    }
+
+    @Test
+    void addingCharacterReplacesDeletedPropVariantOnlyForItsOwnProp() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "propProduction", propProduction);
+        jdbc.update("""
+            insert into asset_visual_variant (id,tenant_id,project_id,asset_type,asset_id,name,source_type,generation_status,is_primary,created_by,created_at,updated_at,deleted_at)
+            values (9950,9901,9911,'PROP',9933,'旧手机','MANUAL','COMPLETED',false,1,now(),now(),now()),
+                   (9951,9901,9911,'PROP',9935,'其他道具','MANUAL','COMPLETED',false,1,now(),now(),now())
+            """);
+        jdbc.update("update asset_visual_variant set generation_status='COMPLETED',current_image_url='/phone.png' where id=9943");
+        var character = command("CHARACTER", 9931L, 9941L, "VISIBLE", 0);
+        var saved = service.replace(9901L, 9911L, 9921L, new ReplaceStoryboardAssetReferencesRequest(List.of(
+            character, command("PROP", 9933L, 9950L, "VISIBLE", 0))));
+        assertThat(saved).extracting(StoryboardAssetReferenceResponse::variantId).containsExactlyInAnyOrder(9941L, 9943L);
+        assertThat(saved).extracting(StoryboardAssetReferenceResponse::resolutionStatus).containsOnly("RESOLVED");
+        assertThatThrownBy(() -> service.replace(9901L, 9911L, 9921L, new ReplaceStoryboardAssetReferencesRequest(
+            List.of(character, command("PROP", 9933L, 9951L, "VISIBLE", 0))))).isInstanceOf(BusinessException.class);
+        assertThat(repository.listActive(9901L, 9911L, 9921L)).extracting(item -> item.variantId)
+            .containsExactlyInAnyOrder(9941L, 9943L);
+    }
+
+    @Test
+    void referenceSaveReturnsTheNextEditVersionAndRejectsStaleClears() {
+        String original = jdbc.queryForObject("select * from storyboard where id=9921",
+            (row, index) -> StoryboardEditVersion.read(row));
+        var saved = service.replace(9901L, 9911L, 9921L, new ReplaceStoryboardAssetReferencesRequest(
+            List.of(command("CHARACTER", 9931L, 9941L, "VISIBLE", 0))), original);
+        assertThat(saved.editVersion()).isNotEqualTo(original);
+        var clear = new ReplaceStoryboardAssetReferencesRequest(List.of());
+        assertThatThrownBy(() -> service.replace(9901L, 9911L, 9921L, clear, original))
+            .isInstanceOfSatisfying(BusinessException.class, error ->
+                assertThat(error.getErrorCode()).isEqualTo(com.antshorttv.common.ErrorCode.SCRIPT_VERSION_CONFLICT));
+        assertThat(repository.listActive(9901L, 9911L, 9921L)).hasSize(1);
+        var cleared = service.replace(9901L, 9911L, 9921L, clear, saved.editVersion());
+        assertThat(cleared.references()).isEmpty();
+        assertThat(cleared.editVersion()).isNotEqualTo(saved.editVersion());
     }
 
     @Test

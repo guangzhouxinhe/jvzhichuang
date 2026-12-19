@@ -176,7 +176,7 @@ export class WorkspaceController {
     return this.refresh();
   }
   async loginCloud(projectId?: number) {
-    if (!this.client) throw new Error('剧智创连接尚未就绪，请重启客户端。');
+    if (!this.client) throw new Error('剧小助连接尚未就绪，请重启客户端。');
     if (
       projectId !== undefined &&
       !this.targets.some((project) => project.id === projectId)
@@ -197,7 +197,7 @@ export class WorkspaceController {
     const login = new BrowserWindow({
       width: 1160,
       height: 820,
-      title: '登录剧智创 · 完成后关闭此窗口',
+      title: '登录剧小助 · 完成后关闭此窗口',
       webPreferences: {
         partition,
         contextIsolation: true,
@@ -322,16 +322,16 @@ export class WorkspaceController {
         page.total < 0 ||
         (total !== undefined && total !== page.total)
       )
-        throw new Error('剧智创项目分页格式无效。');
+        throw new Error('剧小助项目分页格式无效。');
       total = page.total;
       for (const project of page.data) {
         if (!Number.isSafeInteger(project.id) || ids.has(project.id))
-          throw new Error('剧智创项目分页重复，未加载不完整清单。');
+          throw new Error('剧小助项目分页重复，未加载不完整清单。');
         ids.add(project.id);
       }
       projects.push(...page.data);
       if (projects.length > total)
-        throw new Error('剧智创项目分页数量超过总数。');
+        throw new Error('剧小助项目分页数量超过总数。');
       if (projects.length === total) {
         this.projects = sources;
         this.targets = projects;
@@ -339,7 +339,7 @@ export class WorkspaceController {
       }
       if (!page.data.length) break;
     }
-    throw new Error('剧智创项目分页未完整返回，请重试。');
+    throw new Error('剧小助项目分页未完整返回，请重试。');
   }
   async selectTeam(id: number) {
     this.idle();
@@ -362,13 +362,13 @@ export class WorkspaceController {
     }
   }
   private requireConnection() {
-    if (!this.client) throw new Error('请先配置并登录剧智创。');
+    if (!this.client) throw new Error('请先配置并登录剧小助。');
     return this.client;
   }
   requireClient() {
     const client = this.requireConnection();
     if (!this.authenticated || !client.tenantId)
-      throw new Error('请先登录并选择剧智创团队。');
+      throw new Error('请先登录并选择剧小助团队。');
     return client;
   }
   assetIdentity() {

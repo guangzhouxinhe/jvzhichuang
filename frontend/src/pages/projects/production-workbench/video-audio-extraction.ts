@@ -1,4 +1,5 @@
 import type { Project } from '@/services/account-team/types';
+import { shortAudioError } from '@/utils/reference-audio';
 
 export const MAX_SOURCE_BYTES = 100 * 1024 * 1024;
 export const MAX_CLIP_SECONDS = 30;
@@ -59,6 +60,8 @@ export function validateAudioRange(
   ) {
     throw new Error('请选择视频范围内有效的起止时间，结束时间须大于开始时间。');
   }
+  const tooShort = shortAudioError(Number((end - start).toFixed(9)));
+  if (tooShort) throw new Error(tooShort);
   if (end - start > MAX_CLIP_SECONDS)
     throw new Error('单次最多提取30秒，请缩短选段。');
 }

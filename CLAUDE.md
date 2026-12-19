@@ -20,6 +20,16 @@ Other: `npm run openapi` (regenerate `src/services/`), `npm run simple` (**irrev
 - **TypeScript strict** · **Node ≥ 22** · **`package-lock.json`** (not yarn/pnpm)
 - **`.umi` dir is auto-generated** — delete `src/.umi` and restart if dev server acts up
 
+## 发布防覆盖规则
+
+所有会话、分支和工作树共用[发布手册的防覆盖检查](docs/antv-deployment-runbook.md#防覆盖检查)，包括仅前端发布和紧急修复。
+
+- **先确认线上版本。** 分别记录正在提供服务的前端和后端。不得将本地 `HEAD`、远端默认分支或最新备份标签直接当作线上版本。
+- **先提交再构建。** 正式发布所需的源码、配置模板和新增资源必须纳入 Git 并推送到 GitHub，从干净检出构建。禁止用未跟踪文件、旧工作树或临时改包替代正式发布。
+- **缺失修复就停止。** 核对候选提交、实际产物及历史修复。发现未回写的线上补丁，先补入源码并验证。仅凭 Git 祖先关系或服务健康检查不能判定通过。
+- **统一发布入口。** 禁止各会话绕过发布流程直接覆盖线上文件。切换前持同一发布锁复查基线，发生变化则停止，重新整合、构建和验证。
+- **验证并留档。** 运行受影响功能的回归检查，记录版本、变更、产物哈希、验证结果及回滚目标。发布后从公网核对实际加载的资源。
+
 ## Architecture Essentials
 
 **Config**: `config/config.ts` (defineConfig), `config/routes.ts` (declarative routes). Route `name` → `menu.xxx` i18n key; `access` field gates visibility.

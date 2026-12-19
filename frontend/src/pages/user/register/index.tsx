@@ -103,7 +103,7 @@ const Register: FC = () => {
           style={{
             margin: '0 0 52px',
             textAlign: 'center',
-            color: '#252830',
+            color: 'var(--app-color-text)',
             fontSize: 28,
             fontWeight: 800,
             lineHeight: 1.35,
@@ -116,7 +116,7 @@ const Register: FC = () => {
         <div
           style={{
             marginBottom: 22,
-            color: '#252830',
+            color: 'var(--app-color-text)',
             fontSize: 16,
             lineHeight: 1.5,
             fontWeight: 700,
@@ -136,15 +136,15 @@ const Register: FC = () => {
               size="large"
               placeholder="可自定义您的团队名称（选填）"
               prefix={
-                <span style={{ color: '#202124', marginRight: 8 }}>
+                <span style={{ color: 'var(--app-color-text)', marginRight: 8 }}>
                   团队名称:
                 </span>
               }
               style={{
                 height: 48,
                 borderRadius: 8,
-                background: 'rgba(255, 255, 255, 0.72)',
-                borderColor: '#e3e5ee',
+                background: 'var(--app-color-bg-container)',
+                borderColor: 'var(--app-color-border)',
                 boxShadow: 'none',
                 fontSize: 14,
               }}
@@ -156,15 +156,15 @@ const Register: FC = () => {
               size="large"
               placeholder="若有邀请码，可填写（选填）"
               prefix={
-                <span style={{ color: '#202124', marginRight: 8 }}>
+                <span style={{ color: 'var(--app-color-text)', marginRight: 8 }}>
                   邀请码:
                 </span>
               }
               style={{
                 height: 48,
                 borderRadius: 8,
-                background: 'rgba(255, 255, 255, 0.72)',
-                borderColor: '#e3e5ee',
+                background: 'var(--app-color-bg-container)',
+                borderColor: 'var(--app-color-border)',
                 boxShadow: 'none',
                 fontSize: 14,
               }}
@@ -181,7 +181,7 @@ const Register: FC = () => {
               height: 48,
               borderRadius: 8,
               border: 0,
-              background: 'linear-gradient(90deg, #b469f3 0%, #6548ef 100%)',
+              background: 'var(--flow-shine)',
               boxShadow: 'none',
               fontSize: 16,
               fontWeight: 700,
@@ -222,7 +222,7 @@ const Register: FC = () => {
         style={{
           margin: '0 0 8px',
           textAlign: 'center',
-          color: '#2b2d33',
+          color: 'var(--app-color-text)',
           fontSize: 28,
           fontWeight: 700,
           lineHeight: 1.35,
@@ -236,7 +236,7 @@ const Register: FC = () => {
         style={{
           marginBottom: 28,
           textAlign: 'center',
-          color: '#6b7280',
+          color: 'var(--app-color-text-secondary)',
           fontSize: 14,
           lineHeight: 1.5,
         }}
@@ -247,7 +247,7 @@ const Register: FC = () => {
       <div
         style={{
           marginBottom: 24,
-          color: '#1f2329',
+          color: 'var(--app-color-text)',
           fontSize: 16,
           lineHeight: 1.5,
           fontWeight: 500,
@@ -285,14 +285,14 @@ const Register: FC = () => {
             size="large"
             placeholder="请输入手机号"
             prefix={
-              <span style={{ color: '#202124', marginRight: 8 }}>手机号:</span>
+              <span style={{ color: 'var(--app-color-text)', marginRight: 8 }}>手机号:</span>
             }
             onChange={(event) => setMobile(event.target.value)}
             style={{
               height: 48,
               borderRadius: 8,
-              background: 'rgba(255, 255, 255, 0.72)',
-              borderColor: '#e3e5ee',
+              background: 'var(--app-color-bg-container)',
+              borderColor: 'var(--app-color-border)',
               boxShadow: 'none',
               fontSize: 14,
             }}
@@ -308,7 +308,7 @@ const Register: FC = () => {
             size="large"
             placeholder="请输入验证码"
             prefix={
-              <span style={{ color: '#202124', marginRight: 8 }}>验证码:</span>
+              <span style={{ color: 'var(--app-color-text)', marginRight: 8 }}>验证码:</span>
             }
             suffix={
               <Button
@@ -330,8 +330,8 @@ const Register: FC = () => {
             style={{
               height: 48,
               borderRadius: 8,
-              background: 'rgba(255, 255, 255, 0.72)',
-              borderColor: '#e3e5ee',
+              background: 'var(--app-color-bg-container)',
+              borderColor: 'var(--app-color-border)',
               boxShadow: 'none',
               fontSize: 14,
             }}
@@ -347,13 +347,13 @@ const Register: FC = () => {
             size="large"
             placeholder="请输入昵称"
             prefix={
-              <span style={{ color: '#202124', marginRight: 8 }}>昵称:</span>
+              <span style={{ color: 'var(--app-color-text)', marginRight: 8 }}>昵称:</span>
             }
             style={{
               height: 48,
               borderRadius: 8,
-              background: 'rgba(255, 255, 255, 0.72)',
-              borderColor: '#e3e5ee',
+              background: 'var(--app-color-bg-container)',
+              borderColor: 'var(--app-color-border)',
               boxShadow: 'none',
               fontSize: 14,
             }}
@@ -372,13 +372,13 @@ const Register: FC = () => {
             size="large"
             placeholder="请输入至少8位密码"
             prefix={
-              <span style={{ color: '#202124', marginRight: 8 }}>密码:</span>
+              <span style={{ color: 'var(--app-color-text)', marginRight: 8 }}>密码:</span>
             }
             style={{
               height: 48,
               borderRadius: 8,
-              background: 'rgba(255, 255, 255, 0.72)',
-              borderColor: '#e3e5ee',
+              background: 'var(--app-color-bg-container)',
+              borderColor: 'var(--app-color-border)',
               boxShadow: 'none',
               fontSize: 14,
             }}
@@ -394,7 +394,7 @@ const Register: FC = () => {
             height: 48,
             borderRadius: 8,
             border: 0,
-            background: 'linear-gradient(90deg, #c498f4 0%, #9c8bf1 100%)',
+            background: 'var(--flow-shine)',
             boxShadow: 'none',
             fontSize: 16,
             fontWeight: 600,
@@ -404,7 +404,7 @@ const Register: FC = () => {
         </Button>
 
         <div style={{ marginTop: 16, textAlign: 'right' }}>
-          <Link to="/user/login" style={{ color: '#202124', fontSize: 14 }}>
+          <Link to="/user/login" style={{ color: 'var(--app-color-text)', fontSize: 14 }}>
             使用已有账户登录
           </Link>
         </div>

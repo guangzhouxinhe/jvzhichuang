@@ -3,20 +3,23 @@ import { history } from '@umijs/max';
 import { useState } from 'react';
 import {
   isEraseActive,
-  type SubtitleEraseTask,
 } from './subtitle-erase-service';
+import type { EnhanceTask } from './video-enhance-service';
 import './SubtitleEraseModal.css';
 
 export default function SubtitleEraseStatus({
   tasks,
   onRetry,
+  enhance = false,
 }: {
-  tasks: SubtitleEraseTask[];
+  tasks: EnhanceTask[];
+  enhance?: boolean;
   onRetry: (id: number) => Promise<void>;
 }) {
   const [retrying, setRetrying] = useState<number>(),
     [error, setError] = useState('');
   const active = tasks.filter(isEraseActive);
+  const name = enhance ? '画质增强' : '字幕擦除';
   const shown = active.length
     ? active
     : tasks
@@ -29,18 +32,18 @@ export default function SubtitleEraseStatus({
         return (
           <div
             key={task.id}
-            className={`subtitle-erase-task${failed ? ' is-failed' : ''}`}
+            className={`subtitle-erase-task${enhance ? ' video-enhance-task' : ''}${failed ? ' is-failed' : ''}`}
             role="status"
           >
             <div>
               <strong>
                 {failed
-                  ? '字幕擦除失败'
+                  ? `${name}失败`
                   : task.status === 'PENDING'
-                    ? '字幕擦除排队中'
+                    ? `${name}排队中`
                     : task.phase === 'ERASE_PUBLISH'
                       ? '擦除结果转存中'
-                      : '字幕擦除中'}
+                      : task.phase === 'ENHANCE_PUBLISH' ? '生成增强版封面中' : `${name}中`}
               </strong>
               <p>
                 {failed
@@ -75,7 +78,7 @@ export default function SubtitleEraseStatus({
                     .finally(() => setRetrying(undefined));
                 }}
               >
-                重试擦除
+                {enhance ? '重试增强' : '重试擦除'}
               </Button>
             ) : null}
           </div>

@@ -122,7 +122,9 @@ import {
   useStoryboardVideoSettings,
   type VideoGenerationSettings,
 } from './useStoryboardVideoSettings';
-import useSubtitleEraseTasks from './useSubtitleEraseTasks';
+import useSubtitleEraseTasks, { useVideoProcessingTasks } from './useSubtitleEraseTasks';
+import VideoEnhanceModal from './VideoEnhanceModal';
+import { queryEnhancements, retryEnhancement, type EnhanceTask, type EnhanceSource } from './video-enhance-service';
 import VideoFrameCaptureModal from './VideoFrameCaptureModal';
 import VideoAudioExtractionModal from './VideoAudioExtractionModal';
 import { canExtractVideoAudio } from './video-audio-extraction';
@@ -195,7 +197,11 @@ const ProductionWorkbenchStoryboard = () => {
   const [erasedPreviews, setErasedPreviews] = useState<
     Record<number, AiVideoResult>
   >({});
+  const [enhanceSource, setEnhanceSource] = useState<EnhanceSource>();
+  const [enhancedPreviews, setEnhancedPreviews] = useState<Record<number, AiVideoResult>>({});
   useEffect(() => {
+    setEnhanceSource(undefined);
+    setEnhancedPreviews({});
     setSubtitleErase(undefined);
     setErasedPreviews({});
   }, [projectId]);
@@ -915,6 +921,7 @@ const ProductionWorkbenchStoryboard = () => {
           mediaType: 'AUDIO' as const,
           sourceType: 'AUDIO_MATERIAL',
           sourceId: result.materialId as number,
+          durationSeconds: result.durationSeconds ?? undefined,
           displayName: `${task.speakerName || '分镜旁白'}音频`,
         })),
     );
@@ -1284,6 +1291,19 @@ const ProductionWorkbenchStoryboard = () => {
     (item) => item.shotPlan?.diagnostics,
   )?.shotPlan?.diagnostics;
 
+  const enhancementFinished = async (task: EnhanceTask) => {
+    const result = task.result;
+    if (!result) return;
+    setEnhancedPreviews((previous) => ({ ...previous, [task.storyboardId]: result }));
+    await reloadVideoTasks(task.storyboardId);
+    message.success('画质增强完成，可预览并选用新版本');
+  };
+  const enhancement = useVideoProcessingTasks(
+    projectId, workspace.storyboards.map((item) => item.id),
+    Boolean(videoTasks.length || Object.values(videoHistories).some((page) => page.total > 0) ||
+      workspace.storyboards.some((shot) => shot.currentVideoResultId)),
+    enhancementFinished, queryEnhancements, retryEnhancement,
+  );
   const erasure = useSubtitleEraseTasks(
     projectId,
     workspace.storyboards.map((item) => item.id),
@@ -2525,7 +2545,12 @@ const ProductionWorkbenchStoryboard = () => {
           stopActiveVideo();
           setSubtitleErase({ resultId, storyboardNo });
         },
+        enhance: (source) => {
+          stopActiveVideo();
+          setEnhanceSource(source);
+        },
       }}
+      enhancement={{ tasks: enhancement.tasks, preview: enhancedPreviews, retry: enhancement.retry }}
       erasure={{
         tasks: erasure.tasks,
         previews: erasedPreviews,
@@ -2546,7 +2571,7 @@ const ProductionWorkbenchStoryboard = () => {
             minHeight: 0,
             overflowY: 'auto',
             borderRight: '1px solid var(--app-color-border, #e7e9f0)',
-            background: '#fff',
+            background: 'var(--app-color-bg-container)',
             paddingTop: 20,
           }}
         >
@@ -2568,10 +2593,10 @@ const ProductionWorkbenchStoryboard = () => {
                   borderRadius: 6,
                   border:
                     episode === activeEpisode
-                      ? '1px solid #5454ff'
-                      : '1px solid #dfe5f1',
-                  background: episode === activeEpisode ? '#5454ff' : '#fff',
-                  color: episode === activeEpisode ? '#fff' : '#1f2937',
+                      ? '1px solid var(--app-color-primary)'
+                      : '1px solid var(--app-color-border)',
+                  background: episode === activeEpisode ? 'var(--app-color-primary-bg)' : 'transparent',
+                  color: episode === activeEpisode ? 'var(--app-color-primary)' : 'var(--app-color-text)',
                   fontWeight: 600,
                   cursor: 'pointer',
                 }}
@@ -2754,6 +2779,21 @@ const ProductionWorkbenchStoryboard = () => {
               onClose={() => setAudioExtraction(undefined)}
             />
           ) : null}
+          {enhanceSource ? (
+            <VideoEnhanceModal key={`${projectId}:${enhanceSource.resultId}`} projectId={projectId} {...enhanceSource}
+              onClose={() => setEnhanceSource(undefined)}
+              onSubmitted={(task) => {
+                setEnhanceSource(undefined);
+                enhancement.upsert(task);
+                if (task.result) void enhancementFinished(task);
+                else if (['PENDING', 'RUNNING'].includes(task.status)) message.success('画质增强任务已提交');
+                else message.warning(task.errorMessage || '请在任务中心查看已有任务');
+                void enhancement.refresh();
+              }} />
+          ) : null}
+          {enhancement.error && <div role="alert" className="subtitle-erase-load-error">
+            画质增强状态更新失败 <button type="button" onClick={() => void enhancement.refresh()}>刷新</button>
+          </div>}
           {subtitleErase ? (
             <SubtitleEraseModal
               key={`${projectId}:${subtitleErase.resultId}`}
@@ -2849,7 +2889,7 @@ const ProductionWorkbenchStoryboard = () => {
                 </Typography.Title>
               </Flex>
               <Flex align="center" gap={8} wrap>
-              <Button disabled={(!currentEpisodeId && !visibleStoryboards.length) || project?.capabilities?.canEdit !== true} onClick={() => {
+              <Button className="storyboard-canvas-entry" disabled={(!currentEpisodeId && !visibleStoryboards.length) || project?.capabilities?.canEdit !== true} onClick={() => {
                 stopActiveVideo();
                 setToonflow({ projectId, target: { kind: 'canvas', id: currentEpisodeId ?? activeEpisode, legacy: !currentEpisodeId } });
               }}>本集画布</Button>
@@ -3183,6 +3223,7 @@ const ProductionWorkbenchStoryboard = () => {
               thumbnails={referenceThumbnails} onSelect={onSelect} onVoice={onVoice} onLoadVariants={loadAssetVariants} />,
           })}
           uploaded={(reference) => setUploadedImageReferences((previous) => [...previous, reference])}
+          onShotPatch={patchStoryboard}
           onDirector={(shot) => setToonflow({ projectId, target: { kind: 'scene', id: shot.id, shot }, returnTo: toonflow.target })}
           onBack={(id, position) => {
             if (toonflow.returnTo) { setToonflow({ projectId, target: toonflow.returnTo }); return; }

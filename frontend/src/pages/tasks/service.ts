@@ -20,7 +20,23 @@ export type Task = {
   warningSummary?: string;
   childCounts: Record<string, number>;
   allowedActions: string[];
+  scriptRecovery?: ScriptRecovery;
 };
+export type ScriptRecovery = {
+  executionId?: number;
+  analysis: { status: string; progress: number; stage?: string; normalizationStatus: string; recognized: number; total: number };
+  settlement: {
+    status: string; reason?: string; frozenPoints: number; settledPoints: number;
+    recordedCalls: number; confirmedCalls: number; unverifiedAttempts: number;
+    canReview: boolean; lastReviewNote?: string;
+  };
+  dispatch: {
+    status: string; total: number; pending: number; dispatched: number; generationFailed: number;
+    protectedCount: number; dispatchFailed: number; blockedFunds: number; deferred: number; inFlight: number;
+    version: number; controlRevision: number; reason?: string; operator?: string; changedAt?: string; canControl: boolean;
+  };
+};
+export type DispatchPreview = { episodes: number; estimatedPoints: number; availablePoints?: number };
 export type TaskPage = {
   items: Task[];
   total: number;
@@ -78,6 +94,16 @@ export const taskSummary = (
 ) => read<Summary>(`${base(tenant)}/summary`, { params: query, signal });
 export const taskDetail = (tenant: number, key: string, signal?: AbortSignal) =>
   read<Task>(`${base(tenant)}/${encodeURIComponent(key)}`, { signal });
+const recoveryUrl = (tenant: number, key: string, segment: string) =>
+  `${base(tenant)}/${encodeURIComponent(key)}/recovery/${segment}`;
+export const previewScriptDispatch = (tenant: number, key: string, signal?: AbortSignal) =>
+  read<DispatchPreview>(recoveryUrl(tenant, key, 'dispatch'), { signal });
+export const controlScriptDispatch = (tenant: number, key: string,
+  data: { version: number; revision: number; paused: boolean; reason: string }) =>
+  read<Task>(recoveryUrl(tenant, key, 'dispatch'), { method: 'POST', data });
+export const reviewScriptSettlement = (tenant: number, key: string,
+  data: { executionId: number; note: string; confirmSettlement: boolean }) =>
+  read<Task>(recoveryUrl(tenant, key, 'settlement'), { method: 'POST', data });
 export const taskContent = (tenant: number, key: string, signal?: AbortSignal) =>
   read<TaskContent>(`${base(tenant)}/${encodeURIComponent(key)}/content`, { signal });
 export const taskContentSection = (tenant: number, key: string, sectionKey: string, offset: number, signal?: AbortSignal) =>

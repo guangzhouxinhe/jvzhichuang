@@ -8,6 +8,8 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class AiExecutionWorker {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.video.ReferenceAudioPreparation audioPreparation;
     private final AiExecutionService executionService;
     private final AiExecutionClaimService claimService;
     private final AiExecutionHandlerRegistry handlerRegistry;
@@ -41,6 +43,12 @@ public class AiExecutionWorker {
         Long executionId = claim.executionId();
         String claimToken = claim.claimToken();
         AiExecutionTaskEntity task = executionService.requireTask(executionId);
+        if (com.antshorttv.video.ReferenceAudioPlan.PHASE.equals(claim.phase())) {
+            try (AiExecutionLeaseKeeper.Lease lease = leaseKeeper.keepAlive(claim)) {
+                audioPreparation.run(new AiExecutionContext(task, claim));
+            }
+            return;
+        }
         AiExecutionHandler handler = handlerRegistry.require(task.scene);
         try (AiExecutionLeaseKeeper.Lease lease = leaseKeeper.keepAlive(claim)) {
             try {
@@ -57,7 +65,7 @@ public class AiExecutionWorker {
                 );
             } catch (AiExecutionDeferredException exception) {
                 lease.assertOwned();
-                claimService.defer(claim, exception.getMessage(), LocalDateTime.now());
+                claimService.defer(claim, exception.getMessage(), LocalDateTime.now(), exception.delay());
             } catch (AiExecutionClaimLostException exception) {
                 throw exception;
             } catch (RuntimeException exception) {

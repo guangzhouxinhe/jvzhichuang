@@ -11,7 +11,7 @@ export default function access(
         platformPermissions?: string[];
         bootstrap?: { platform: { roles: string[] }; session?: Pick<BootstrapSession, 'impersonation'> };
         selectedTenant?: {
-          membership?: { status?: string; memberType?: string };
+          membership?: { status?: string; memberType?: string } | null;
           roles?: string[];
         } | null;
       }
@@ -29,6 +29,13 @@ export default function access(
     (initialState?.selectedTenant?.membership?.memberType === 'OWNER' || initialState?.selectedTenant?.roles?.includes('ADMIN') === true || hasMenu('TENANT_WORKFLOW_SKILLS_MANAGE'));
   const canViewTenantWorkflowSkills = canManageTenantWorkflowSkills;
   const canUseProjectFeatures = hasMenu('PROJECTS') || hasMenu('SHORT_DRAMA_CREATION');
+  const canBrowseOtherTeam =
+    Boolean(currentUser) &&
+    initialState?.selectedTenant?.membership === null &&
+    !initialState?.bootstrap?.session?.impersonation &&
+    initialState?.bootstrap?.platform.roles.includes('PLATFORM_ADMIN') === true &&
+    tenantPermissions.includes('PLATFORM_TEAM_READ');
+  const canReadProjectFeatures = canUseProjectFeatures || canBrowseOtherTeam;
   const canUseDramaAdministration =
     hasActiveTenant &&
     initialState?.bootstrap?.platform.roles.includes('PLATFORM_ADMIN') === true;
@@ -46,10 +53,10 @@ export default function access(
     canManageTenantWorkflowSkills,
     canViewTenantWorkflowSkills,
     canManageRoles: currentUser && hasMenu('TEAM_MANAGEMENT'),
-    canUseProjectCenter: hasMenu('PROJECTS'),
+    canUseProjectCenter: hasMenu('PROJECTS') || canBrowseOtherTeam,
     canUseShortDramaCreation: hasMenu('SHORT_DRAMA_CREATION'),
-    canViewAssetLibrary: hasMenu('ASSET_LIBRARY'),
-    canViewProductionTasks: hasMenu('PRODUCTION_TASKS'),
+    canViewAssetLibrary: hasMenu('ASSET_LIBRARY') || canBrowseOtherTeam,
+    canViewProductionTasks: hasMenu('PRODUCTION_TASKS') || canBrowseOtherTeam,
     canViewTeamManagement:
       Boolean(currentUser) &&
       (!initialState?.selectedTenant || hasMenu('TEAM_MANAGEMENT')),
@@ -60,7 +67,7 @@ export default function access(
       currentUser &&
       hasMenu('VIDEO_DECOMPOSITION'),
     canViewScriptReview: hasMenu('SCRIPT_REVIEW'),
-    canViewProjects: hasMenu('PROJECTS'),
+    canViewProjects: hasMenu('PROJECTS') || canBrowseOtherTeam,
     canViewDramas:
       canUseDramaAdministration && hasMenu('DRAMA_LIBRARY'),
     canManageDramas:
@@ -153,11 +160,11 @@ export default function access(
       currentUser &&
       platformPermissions.includes('PLATFORM_AI_WORKFLOW_SKILL_EDIT'),
     canViewProjectAiConfig:
-      currentUser && canUseProjectFeatures,
+      currentUser && canReadProjectFeatures,
     canEditProjectAiConfig:
       currentUser && canUseProjectFeatures,
     canViewAiImageTasks:
-      currentUser && canUseProjectFeatures,
+      currentUser && canReadProjectFeatures,
     canCreateAiImageTasks:
       currentUser &&
       canUseProjectFeatures,
@@ -167,13 +174,13 @@ export default function access(
     canAiRewriteScript:
       currentUser &&
       canUseProjectFeatures,
-    canViewElements: currentUser && canUseProjectFeatures,
+    canViewElements: currentUser && canReadProjectFeatures,
     canAiExtractElements:
       currentUser &&
       canUseProjectFeatures,
     canEditElements: currentUser && canUseProjectFeatures,
     canViewStoryboards:
-      currentUser && canUseProjectFeatures,
+      currentUser && canReadProjectFeatures,
     canAiBreakdownStoryboards:
       currentUser &&
       canUseProjectFeatures,
@@ -183,7 +190,7 @@ export default function access(
       currentUser &&
       canUseProjectFeatures,
     canViewAiVideoTasks:
-      currentUser && canUseProjectFeatures,
+      currentUser && canReadProjectFeatures,
     canCreateAiVideoTasks:
       currentUser &&
       canUseProjectFeatures,
@@ -198,7 +205,7 @@ export default function access(
     canDownloadAiVideoResults:
       currentUser && canUseProjectFeatures,
     canViewEpisodeComposeTasks:
-      currentUser && canUseProjectFeatures,
+      currentUser && canReadProjectFeatures,
     canCreateEpisodeComposeTasks:
       currentUser && canUseProjectFeatures,
     canCancelEpisodeComposeTasks:
@@ -206,7 +213,7 @@ export default function access(
     canDeleteEpisodeComposeTasks:
       currentUser && canUseProjectFeatures,
     canViewEpisodeVersions:
-      currentUser && canUseProjectFeatures,
+      currentUser && canReadProjectFeatures,
     canSetCurrentEpisodeVersion:
       currentUser && canUseProjectFeatures,
     canDownloadEpisodeVersions:

@@ -2,16 +2,23 @@ import { request } from '@umijs/max';
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import { createPortal } from 'react-dom';
 import { startMediaUpload } from '@/services/mediaUpload';
+import { getCurrentTenantId } from '@/services/account-team/auth';
 import type { AssetLibraryResponse } from '@/pages/asset-library/service';
 import type { AudioReference, EffectiveStoryboardVoice } from '@/pages/asset-library/audio-service';
 import type { MediaPage } from '@/services/media/paging';
+import { createCreation, getCreation, getCreationDownload } from '@/pages/free-creation/api';
+import { loadCreationModels } from '@/pages/free-creation/service';
+import { draftError, newDraft, requestFromDraft } from '@/pages/free-creation/draft';
 import type { VideoGenerationSettings } from './useStoryboardVideoSettings';
 import MaterialPromptEditor from './MaterialPromptEditor';
-import { queryStoryboardEditorPage, type AiVideoResult, type AiVideoTask, type ApiResponse, type EpisodeComposeItem, type EpisodeVideoVersion, type StoryboardPromptDocument, type StoryboardShot } from './service';
+import { downloadAiVideoResult, queryStoryboardEditorPage, type AiVideoResult, type AiVideoTask, type ApiResponse, type EpisodeComposeItem, type EpisodeVideoVersion, type StoryboardAssetReference, type StoryboardPromptDocument, type StoryboardShot } from './service';
 import { bindStoryboardImageUpload } from './storyboard-image-upload';
-import { getStoryboardPrompt, getStoryboardScriptText } from './storyboard-model';
+import { getReferenceDisplayFields, getStoryboardPrompt, getStoryboardScriptText } from './storyboard-model';
 import { promptText } from './storyboard-references';
 import type { StoryboardEditorController } from './useStoryboardEditorController';
+import VideoFrameCaptureModal from './VideoFrameCaptureModal';
+import VideoAudioExtractionModal from './VideoAudioExtractionModal';
+import { canvasPromptMention, creationReference, saveCanvasMaterial, uploadCanvasMedia, type CanvasBinding, type CanvasCreation, type CanvasInput, type CanvasReference } from './toonflow-media';
 import './toonflow-workbench.css';
 
 export type ToonflowTarget = { kind: 'canvas'; id: number; legacy?: boolean } | { kind: 'scene'; id: number; shot: StoryboardShot };
@@ -35,6 +42,7 @@ type Props = {
   promptFor: (shot: StoryboardShot) => StoryboardPromptDocument;
   promptOptions: (shot: StoryboardShot) => Pick<PromptEditorProps, 'characters' | 'referenceThumbnails' | 'renderReferencePicker'>;
   uploaded: (node: Extract<StoryboardPromptDocument['nodes'][number], { type: 'mention' }>) => void;
+  onShotPatch: (id: number, patch: Partial<StoryboardShot>) => void;
   onBack: (id?: number, position?: number) => void;
   onDirector: (shot: StoryboardShot) => void;
 };
@@ -55,6 +63,8 @@ export default function StoryboardToonflow(props: Props) {
   const [problem, setProblem] = useState('');
   const [retry, setRetry] = useState(0);
   const [selected, setSelected] = useState<StoryboardShot>();
+  const [frameCapture, setFrameCapture] = useState<{ resultId: number; storyboardNo: number; from?: string }>();
+  const [audioExtraction, setAudioExtraction] = useState<{ resultId: number; sourceName: string; from?: string }>();
   const [submitting, setSubmitting] = useState(false);
   const [promptError, setPromptError] = useState('');
   const [description, setDescription] = useState('');
@@ -215,7 +225,7 @@ export default function StoryboardToonflow(props: Props) {
           return [...new Map(result.filter((shot) => shot.episodeNo === episodeNo && (!shot.episodeId || (!item.legacy && shot.episodeId === item.id)))
             .map((shot) => [shot.id, shot])).values()];
         };
-        const entry = '/toonflow-editors/editor.js?view=2';
+        const entry = '/toonflow-editors/editor.js?view=5';
         const [stored, loaded, module] = await Promise.all([documentRequest, loadShots(), import(/* webpackIgnore: true */ entry) as Promise<{ mountEditor: MountEditor }>]);
         if (!live) return;
         saveState.current.revision = stored.revision;
@@ -241,6 +251,102 @@ export default function StoryboardToonflow(props: Props) {
         const host = await module.mountEditor(element, item.kind, item.kind === 'canvas' ? {
           episode: display(), layout: stored.data, onLayout: changeDocument, projectId,
           chain,
+          loadCreationModels: () => loadCreationModels(abort.signal),
+          submitCreation: async (data: CanvasCreation) => {
+            const model = (await loadCreationModels(abort.signal)).find(candidate => candidate.id === data.modelId && candidate.serviceType === data.mediaType);
+            const draft = newDraft(model);
+            draft.prompt = data.prompt;
+            Object.assign(draft.parameters, data.parameters);
+            for (const [index, ref] of data.references.entries()) {
+              draft.references.push(await creationReference(projectId, ref, index, abort.signal));
+            }
+            const error = draftError(draft, model);
+            if (error) throw new Error(error);
+            return createCreation(requestFromDraft(draft, data.mediaType, data.requestId), abort.signal);
+          },
+          loadCreation: (id: number) => getCreation(id, abort.signal),
+          downloadCreation: (id: number, outputId: number) => getCreationDownload(id, outputId, abort.signal),
+          downloadVideo: (id: number) => downloadAiVideoResult(projectId, id),
+          saveCreationImage: async (id: number, outputId: number, name: string) => {
+            const attempt = await getCreation(id, abort.signal);
+            if (attempt.mediaType !== 'IMAGE' || !attempt.outputs.some(output => output.id === outputId)) {
+              throw new Error('找不到当前生成图片。');
+            }
+            if (!loaded[0]) throw new Error('本集添加分镜后才能保存图片素材。');
+            const tenantId = getCurrentTenantId();
+            const response = await fetch(`/api/free-creations/${id}/outputs/${outputId}/download-file`, {
+              headers: tenantId ? { 'X-Tenant-Id': String(tenantId) } : undefined,
+              signal: abort.signal,
+            });
+            if (!response.ok) throw new Error('读取生成图片失败。');
+            const image = await response.blob();
+            if (!['image/png', 'image/jpeg', 'image/webp'].includes(image.type)) throw new Error('当前图片格式无法入库。');
+            const suffix = image.type === 'image/jpeg' ? 'jpg' : image.type.split('/')[1];
+            return uploadCanvasMedia(projectId, loaded[0].id, new File([image], `${name.slice(0, 170)}.${suffix}`, { type: image.type }), 'IMAGE');
+          },
+          uploadAssets: (file: File, kind: CanvasReference['kind'], progress?: (percent: number) => void) =>
+            uploadCanvasMedia(projectId, loaded[0]?.id, file, kind, progress),
+          saveMaterial: (reference: CanvasReference) => saveCanvasMaterial(projectId, reference),
+          openVideoFrame: (resultId: number, shotId?: number, from?: string) => {
+            const shot = loaded.find(entry => entry.id === shotId);
+            setFrameCapture({ resultId, storyboardNo: shot?.storyboardNo || shot?.shotNo || 0, from });
+          },
+          openVideoAudio: (resultId: number, shotId?: number, from?: string) => {
+            const shot = loaded.find(entry => entry.id === shotId);
+            setAudioExtraction({ resultId, sourceName: shot ? `分镜 ${shot.storyboardNo || shot.shotNo}` : `视频 ${resultId}`, from });
+          },
+          changeShotReference: async (id: number, reference: CanvasReference | CanvasInput | CanvasBinding, add: boolean) => {
+            if (!await savePrompt()) throw new Error('请先保存当前分镜修改。');
+            const shot = loaded.find(entry => entry.id === id);
+            if (!shot) throw new Error('找不到当前分镜。');
+            if ('bindingId' in reference && reference.bindingId) {
+              const endpoint = `storyboards/${id}/asset-references`;
+              const current = await get<StoryboardAssetReference[]>(endpoint);
+              const incoming = reference.binding;
+              if (add && !incoming?.assetId) throw new Error('请先绑定项目资产。');
+              if (!add && !current.some(binding => binding.id === reference.bindingId)) {
+                throw new Error('分镜引用已更新，请重新打开画布。');
+              }
+              const sameAsset = (binding: StoryboardAssetReference) => binding.assetId === incoming?.assetId
+                && binding.assetType === incoming?.assetType && binding.variantId === incoming?.variantId;
+              if (add && current.some(sameAsset)) throw new Error('当前分镜已使用该资产。');
+              const next = current.filter(binding => add || binding.id !== reference.bindingId).map(({
+                  assetType, assetId, variantId, referenceRole, sortOrder, sourceName,
+                }) => ({ assetType, assetId, variantId, referenceRole, sortOrder, sourceName }));
+              if (add && incoming) next.push({ ...incoming, sourceName: incoming.sourceName, variantId: incoming.variantId,
+                assetId: incoming.assetId, sortOrder: Math.max(0, ...next.map(entry => entry.sortOrder)) + 1 });
+              const assetReferences = unwrap(await editor.saveReferences(shot, next));
+              const editVersion = editor.editVersionFor(id) ?? shot.editVersion;
+              const patch = { ...getReferenceDisplayFields(assetReferences), assetReferences, editVersion };
+              const saved = savedShotFields.current.get(id);
+              if (saved) saved.editVersion = editVersion;
+              Object.assign(shot, patch);
+              latest.current.onShotPatch(id, patch);
+              setShots([...loaded]);
+              mounted.current?.update({ episode: display() });
+              return add ? { binding: assetReferences.find(sameAsset) ?? incoming } : undefined;
+            }
+            if ('bindingId' in reference) throw new Error('分镜引用无效。');
+            const current = editor.drafts.get(id)?.promptDocument ?? latest.current.promptFor(shot);
+            const mention = await canvasPromptMention(projectId, reference);
+            const matches = (node: StoryboardPromptDocument['nodes'][number]) => node.type === 'mention'
+              && node.bindingSource !== 'FORMAL' && node.sourceType === mention.sourceType && node.sourceId === mention.sourceId;
+            if (add === current.nodes.some(matches)) return add ? mention : undefined;
+            const promptDocument: StoryboardPromptDocument = { ...current, nodes: add
+              ? [...current.nodes, { type: 'text', text: '\n' }, mention]
+              : current.nodes.filter(node => !matches(node)) };
+            const videoPrompt = promptText(promptDocument);
+            const snapshot = { ...shot, ...savedShotFields.current.get(id), editVersion: editor.editVersionFor(id) ?? shot.editVersion };
+            const previousDraft = editor.drafts.get(id);
+            editor.markSnapshotEdited(snapshot);
+            if (!await editor.saveFields(snapshot, { promptDocument, videoPrompt }, true)) {
+              if (previousDraft) editor.updateDraft(id, previousDraft);
+              throw new Error(editor.getStatus(id) === 'conflict' ? '分镜已在其他页面更新，请刷新后再修改引用。' : '分镜引用保存失败。');
+            }
+            if (add) latest.current.uploaded(mention);
+            mounted.current?.update({ episode: display() });
+            return add ? mention : undefined;
+          },
           loadVoice: (shotId: number, characterId: number, variantId: number | undefined, bound: boolean, signal: AbortSignal) => bound
             ? get<EffectiveStoryboardVoice>(`storyboards/${shotId}/characters/${characterId}/voice-reference`, { variantId }, signal)
             : get<AudioReference | null>(`characters/${characterId}/voice-reference`, undefined, signal).then(audio => ({ audio, overridden: false })),
@@ -313,7 +419,7 @@ export default function StoryboardToonflow(props: Props) {
 
   return createPortal(
     <div className="toonflow-workbench dark" role="dialog" aria-modal="true" aria-label={props.target.kind === 'canvas' ? '本集画布' : '3D导演台'}>
-      <link rel="stylesheet" href="/toonflow-editors/editor.css" />
+      <link rel="stylesheet" href="/toonflow-editors/editor.css?view=5" />
       <div className="toonflow-workbench-mount" ref={target} />
       {loading && <div className="toonflow-workbench-status" role="status">正在加载… <button type="button" onClick={() => props.onBack()}>返回</button></div>}
       {problem && <div className="toonflow-workbench-status" role="alert">{problem}{' '}
@@ -331,6 +437,17 @@ export default function StoryboardToonflow(props: Props) {
         }}>退出</button>
       </div>}
       {!loading && !problem && props.target.kind === 'canvas' && shots.length === 0 && <div className="toonflow-workbench-status" role="status">本集暂无分镜</div>}
+      {frameCapture && <VideoFrameCaptureModal projectId={props.projectId}
+        resultId={frameCapture.resultId} storyboardNo={frameCapture.storyboardNo} onClose={() => setFrameCapture(undefined)}
+        onSaved={frame => mounted.current?.update({ addedMedia: { from: frameCapture.from,
+          name: `视频 #${frameCapture.resultId} · ${frame.timeSeconds.toFixed(2)} 秒截帧`,
+          reference: { kind: 'IMAGE', id: frame.id, resourceType: 'AI_IMAGE_RESULT', category: 'VIDEO_FRAME' },
+        } })} />}
+      {audioExtraction && <VideoAudioExtractionModal projectId={props.projectId} projectName={props.projectName}
+        resultId={audioExtraction.resultId} sourceName={audioExtraction.sourceName} onClose={() => setAudioExtraction(undefined)}
+        onSaved={audio => mounted.current?.update({ addedMedia: { from: audioExtraction.from, name: audio.name,
+          reference: { kind: 'AUDIO', id: audio.resourceId, resourceType: audio.resourceType },
+        } })} />}
       {selected && <section className="toonflow-workbench-prompt" aria-label="编辑分镜">
         <header>分镜 {selected.storyboardNo || selected.shotNo}</header>
         <label className="toonflow-shot-field">镜头描述

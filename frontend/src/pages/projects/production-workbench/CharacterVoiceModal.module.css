@@ -293,6 +293,9 @@
   color: var(--app-color-primary, #6258ed);
   flex-shrink: 0;
 }
+.invalidAudio {
+  color: var(--app-color-error, #e05252);
+}
 .duration {
   flex-shrink: 0;
   color: var(--app-color-text-tertiary, #9296aa);

@@ -79,7 +79,8 @@ class AiExecutionWorkerTest {
 
         verify(fixture.claims).defer(
             org.mockito.ArgumentMatchers.any(AiExecutionClaim.class),
-            org.mockito.ArgumentMatchers.eq("wait"), org.mockito.ArgumentMatchers.any(LocalDateTime.class));
+            org.mockito.ArgumentMatchers.eq("wait"), org.mockito.ArgumentMatchers.any(LocalDateTime.class),
+            org.mockito.ArgumentMatchers.eq(java.time.Duration.ofSeconds(10)));
         verify(fixture.claims, never()).markFailed(
             org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
             org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),

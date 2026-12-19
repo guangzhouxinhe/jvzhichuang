@@ -5,6 +5,7 @@ import {
   retrySubtitleEraseTask,
   type SubtitleEraseTask,
 } from './subtitle-erase-service';
+import type { EnhanceTask } from './video-enhance-service';
 
 export default function useSubtitleEraseTasks(
   projectId: number,
@@ -12,11 +13,23 @@ export default function useSubtitleEraseTasks(
   enabled: boolean,
   onComplete: (task: SubtitleEraseTask) => void | Promise<void>,
 ) {
+  return useVideoProcessingTasks(projectId, storyboardIds, enabled, onComplete,
+    querySubtitleEraseTasks, retrySubtitleEraseTask);
+}
+
+export function useVideoProcessingTasks<T extends EnhanceTask>(
+  projectId: number,
+  storyboardIds: number[],
+  enabled: boolean,
+  onComplete: (task: T) => void | Promise<void>,
+  query: (project: number, ids: number[], signal: AbortSignal) => Promise<T[]>,
+  retryRequest: (project: number, id: number, key: string) => Promise<T>,
+) {
   const key = storyboardIds.join(','),
     scope = `${projectId}:${key}`;
-  const [tasks, setTasks] = useState<SubtitleEraseTask[]>([]),
+  const [tasks, setTasks] = useState<T[]>([]),
     [error, setError] = useState('');
-  const known = useRef<SubtitleEraseTask[]>([]),
+  const known = useRef<T[]>([]),
     activeScope = useRef(scope),
     request = useRef<AbortController | undefined>(undefined);
   const retryKeys = useRef(new Map<number, string>());
@@ -25,7 +38,7 @@ export default function useSubtitleEraseTasks(
     mounted = useRef(true);
   activeScope.current = scope;
   completed.current = onComplete;
-  const upsert = useCallback((task: SubtitleEraseTask) => {
+  const upsert = useCallback((task: T) => {
     known.current = [
       task,
       ...known.current.filter((item) => item.id !== task.id),
@@ -39,7 +52,7 @@ export default function useSubtitleEraseTasks(
     request.current = controller;
     const requestedScope = `${projectId}:${key}`;
     try {
-      const next = await querySubtitleEraseTasks(
+      const next = await query(
         projectId,
         key.split(',').map(Number),
         controller.signal,
@@ -80,10 +93,10 @@ export default function useSubtitleEraseTasks(
         activeScope.current === requestedScope
       )
         setError(
-          failure instanceof Error ? failure.message : '字幕擦除任务加载失败',
+          failure instanceof Error ? failure.message : '视频处理任务加载失败',
         );
     }
-  }, [projectId, key, enabled]);
+  }, [projectId, key, enabled, query]);
   useEffect(() => {
     mounted.current = true;
     known.current = [];
@@ -116,7 +129,7 @@ export default function useSubtitleEraseTasks(
     const requestedScope = activeScope.current;
     const key = retryKeys.current.get(id) || crypto.randomUUID();
     retryKeys.current.set(id, key);
-    const next = await retrySubtitleEraseTask(projectId, id, key);
+    const next = await retryRequest(projectId, id, key);
     retryKeys.current.delete(id);
     if (mounted.current && activeScope.current === requestedScope) {
       upsert(next);

@@ -2,7 +2,7 @@ import { Button, Modal } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { type MediaUploadHandle, startMediaUpload } from '@/services/mediaUpload';
 import { captureVideoFrame, formatFrameTime, generateVideoThumbnails, type CapturedVideoFrame, type VideoThumbnail } from './video-frame-capture';
-import { saveVideoFrame, videoFrameSource } from './video-frame-service';
+import { saveVideoFrame, videoFrameSource, type SavedVideoFrame } from './video-frame-service';
 import './VideoFrameCaptureModal.css';
 
 export function FrameCameraIcon() {
@@ -10,8 +10,8 @@ export function FrameCameraIcon() {
 }
 
 type PendingFrame = CapturedVideoFrame & { sessionToken?: string; upload?: MediaUploadHandle };
-export default function VideoFrameCaptureModal({ projectId, resultId, storyboardNo, onClose }: {
-  projectId: number; resultId: number; storyboardNo: number; onClose: () => void;
+export default function VideoFrameCaptureModal({ projectId, resultId, storyboardNo, onClose, onSaved }: {
+  projectId: number; resultId: number; storyboardNo: number; onClose: () => void; onSaved?: (frame: SavedVideoFrame) => void;
 }) {
   const source = videoFrameSource(projectId, resultId);
   const video = useRef<HTMLVideoElement>(null);
@@ -94,10 +94,14 @@ export default function VideoFrameCaptureModal({ projectId, resultId, storyboard
       }
       if (signal.aborted) return;
       setProgress(100);
-      await saveVideoFrame(projectId, resultId, frame.sessionToken, frame.timeSeconds, signal);
-      if (!signal.aborted) { pending.current = undefined; setSaved(value => value + 1); }
+      const result = await saveVideoFrame(projectId, resultId, frame.sessionToken, frame.timeSeconds, signal);
+      if (!signal.aborted) { pending.current = undefined; setSaved(value => value + 1); onSaved?.(result); }
     } catch (error) {
-      if (!signal.aborted) setSaveError(error instanceof Error ? error.message : '截图保存失败，请重试');
+      if (!signal.aborted) {
+        const detail = error as { response?: { data?: { errorMessage?: string } }; info?: { errorMessage?: string } } | undefined;
+        setSaveError(detail?.response?.data?.errorMessage || detail?.info?.errorMessage ||
+          (error instanceof Error ? error.message : '截图保存失败，请重试'));
+      }
     } finally {
       busy.current = false;
       if (active.current && !signal.aborted) setSaving(false);

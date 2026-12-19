@@ -20,6 +20,8 @@ See `proposal.md` for motivation and scope. The application already has an indep
 
 ## Decisions
 
+See [Hypit 裁剪与前端规划](./hypit-integration.md) for the licensing gate, module boundaries, Studio interaction design, and proposed rollout. This is a planning supplement, not approval to vendor or deploy Hypit.
+
 ### Dedicated page, separate workflow contract
 
 Add a first-level `爆款复刻` route adjacent to `视频拆剧` in the creation menu, following existing permission-driven menu visibility and request guards. Keep recreation task and shot-draft APIs separate from screenplay decomposition because the latter returns immutable screenplay text and has different review/import semantics. Reuse its verified COS upload sessions and the existing `VIDEO_UNDERSTANDING` model routing and AI call accounting where the request/result contracts permit. Add only the recreation-specific task lifecycle, editable shot structure, source time range and source-asset mapping needed by the new flow.

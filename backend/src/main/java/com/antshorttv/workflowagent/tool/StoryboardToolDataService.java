@@ -5,6 +5,7 @@ import com.antshorttv.common.ErrorCode;
 import com.antshorttv.project.StoryboardSkillVersion;
 import com.antshorttv.script.StoryboardAssetReferenceEntity;
 import com.antshorttv.script.StoryboardAssetReferenceRepository;
+import com.antshorttv.script.StoryboardSpeakerPrefix;
 import com.antshorttv.workflowagent.skill.StoryboardPromptLayout;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -446,6 +447,10 @@ public class StoryboardToolDataService {
             if (total.compareTo(skillVersion.minimumBoardDuration()) < 0 || total.compareTo(new BigDecimal("15")) > 0) {
                 throw validation("STORYBOARD_DURATION_OUT_OF_RANGE", storyboardNo, null, null,
                     "每个正式分镜总时长必须为 " + skillVersion.minimumBoardDuration() + " 至 15 秒。");
+            }
+            if (layout != null && total.stripTrailingZeros().scale() > 0) {
+                throw validation("STORYBOARD_DURATION_NOT_INTEGER", storyboardNo, null, null,
+                    "当前分镜各镜合计 " + total + " 秒，请按实际动作与对白调整为整数秒，单镜可为小数。");
             }
             bindExplicitVoices(context, validatedBoard);
             MaterialSet materials = resolveMaterials(context, board, index);
@@ -1099,8 +1104,17 @@ public class StoryboardToolDataService {
             var prefix = Pattern.compile("^([^\\r\\n:：]{1,80})[：:]\\s*(.+)$").matcher(sound.path("text").asText().strip());
             if (!prefix.matches()) { sound.put("speakerResolution", "UNCONFIRMED"); continue; }
             String name = prefix.group(1).strip();
-            var matches = characters.stream().filter(row -> name.equals(row.get("name"))
-                || aliases(row.get("content_json")).contains(name)).toList();
+            var matches = matchingSpeakers(characters, name);
+            if (matches.isEmpty()) {
+                String withoutNotes = StoryboardSpeakerPrefix.withoutTrailingNotes(name);
+                if (!withoutNotes.isEmpty() && !withoutNotes.equals(name)) {
+                    matches = matchingSpeakers(characters, withoutNotes);
+                }
+                String speaker = StoryboardSpeakerPrefix.speakerName(name, sound.path("kind").asText());
+                if (matches.isEmpty() && !speaker.isBlank() && !speaker.equals(withoutNotes)) {
+                    matches = matchingSpeakers(characters, speaker);
+                }
+            }
             if (matches.size() != 1) {
                 sound.put("speakerResolution", matches.isEmpty() ? "UNCONFIRMED" : "AMBIGUOUS");
                 continue;
@@ -1109,6 +1123,11 @@ public class StoryboardToolDataService {
                 .put("speakerName", String.valueOf(matches.get(0).get("name")))
                 .put("voiceMode", "INHERIT").put("speakerResolution", "RESOLVED");
         }
+    }
+
+    private List<Map<String, Object>> matchingSpeakers(List<Map<String, Object>> characters, String name) {
+        return characters.stream().filter(row -> name.equals(row.get("name"))
+            || aliases(row.get("content_json")).contains(name)).toList();
     }
 
     private void bindExplicitVoices(ToolExecutionContext context, ObjectNode board) {

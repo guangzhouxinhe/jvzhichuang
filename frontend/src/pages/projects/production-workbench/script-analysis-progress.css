@@ -104,7 +104,7 @@
   place-items: center;
   border: 5px solid #e1e5f1;
   border-radius: 50%;
-  background: #fff;
+  background: var(--app-color-bg-container);
   color: #24324a;
   font-size: 14px;
   font-weight: 700;

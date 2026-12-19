@@ -113,13 +113,17 @@ public class FreeCreationService {
         item.modelId=prepared.route().model().getId(); item.modelName=prepared.route().model().getName();
         item.providerCode=prepared.route().provider().getCode(); item.prompt=request.prompt().trim();
         item.avatarRecoverySourceCreationId=recoverySource;
-        item.videoRequestSnapshotJson=snapshot==null?null:snapshot.toString();
+        item.videoRequestSnapshotJson=snapshot==null?
+            (prepared.audioChanges().isEmpty()?null:videoTask(prepared.route().model().getId(),item.providerCode,
+                prepared.route().model().getModelCode(),item.prompt,prepared.parameters(),prepared.references(),false,
+                prepared.audioChanges()).requestSnapshotJson):snapshot.toString();
         item.parametersJson=prepared.parameters().toString(); item.createdAt=LocalDateTime.now(); item.updatedAt=item.createdAt;
         creations.insert(item); media.attach(item.id,prepared.references());
         if(snapshot!=null && avatarAssets!=null)avatarAssets.pinFreeCreation(item.id,snapshot);
         var execution=executions.createWithReservation(new AiExecutionCreateCommand(tenantId,context.userId(),null,
             "IMAGE".equals(item.mediaType)?"free_creation_image":"free_creation_video",item.mediaType,"FREE_CREATION",item.id,
-            item.modelId,"SUBMIT","free:"+context.userId()+":"+request.requestId(),request.requestId(),true,"{}"),
+            item.modelId, snapshot == null && !prepared.audioChanges().isEmpty()
+                ? ReferenceAudioPlan.PHASE : "SUBMIT","free:"+context.userId()+":"+request.requestId(),request.requestId(),true,"{}"),
             prepared.usage(),prepared.dimensions());
         item.executionId=execution.id; creations.updateById(item); return present(context,item);
     }
@@ -191,6 +195,10 @@ public class FreeCreationService {
         if("CANCEL".equals(action)) {
             if("CANCELED".equals(task.status)) return present(context,source);
             requireAction(task,action);
+            if(HappyWanVideoProviderAdapter.CODE.equals(source.providerCode)
+                && (source.providerStartedAt!=null || !"PENDING".equals(task.status))) {
+                throw invalid("HappyWan 已提交或正在提交，请等待上游结果。");
+            }
             executions.cancel(task.id);
             return present(context,source);
         }
@@ -219,12 +227,14 @@ public class FreeCreationService {
     private Prepared prepare(TenantContext context,FreeCreationRequest request,boolean estimate) {
         AiModelRoute route=router.route(request.modelId(),request.mediaType());
         boolean sandAi=route.adapter() instanceof SandAiVideoProviderAdapter;
+        boolean happyWan=route.adapter() instanceof HappyWanVideoProviderAdapter;
         ObjectNode params=request.parameters()==null?json.createObjectNode():json.valueToTree(request.parameters());
         JsonNode config=read(route.model().getConfigJson());
         List<FreeCreationMediaEntity> refs=new ArrayList<>();
         for(var ref:request.references()==null?List.<FreeCreationRequest.Reference>of():request.references())
             refs.add(estimate && "IMAGE".equals(request.mediaType()) ? media.referenceForImageEstimate(context,ref) : media.reference(context,ref));
         Map<AiUsageMetric,BigDecimal> usage; Map<String,String> dimensions;
+        List<ReferenceAudioPlan.Change> audioChanges = List.of();
         if("IMAGE".equals(request.mediaType())) {
             allow(params,Set.of("count","aspectRatio","quality","outputFormat","size","negativePrompt"));
             for(var ref:refs) if(!"IMAGE".equals(ref.kind)) throw invalid("图片生成仅支持图片参考素材。");
@@ -254,9 +264,11 @@ public class FreeCreationService {
             if(!params.path("durationSeconds").isIntegralNumber() || !params.path("durationSeconds").canConvertToInt()) throw invalid("视频时长必须为整数。");
             if(!Set.of("1:1","3:4","4:3","9:16","16:9","21:9","adaptive").contains(params.path("aspectRatio").asText())) throw invalid("不支持的视频比例。");
             if(sandAi && "adaptive".equals(params.path("aspectRatio").asText())) throw invalid("该模型不支持自适应比例。");
-            if(sandAi || VolcengineProviderCodes.isArk(route.provider().getCode())) {
+            if(happyWan || sandAi || VolcengineProviderCodes.isArk(route.provider().getCode())) {
                 if(params.path("durationSeconds").asInt()==-1 && !videoValidator.constraints(route.model()).path("duration").path("intelligent").asBoolean()) throw invalid("所选模型不支持智能时长。");
-                videoValidator.validate(route.model(),params.path("durationSeconds").asInt(),params.path("resolution").asText(),resolved(refs,false));
+                var plan = ReferenceAudioPlan.prepare(resolved(refs,false),videoValidator.constraints(route.model()).path("audio"));
+                audioChanges = plan.changes();
+                videoValidator.validate(route.model(),params.path("durationSeconds").asInt(),params.path("resolution").asText(),plan.projected());
             } else {
                 requireInteger(params,"durationSeconds",1,60);
                 if(!Set.of("480p","720p","1080p","STANDARD","HD").contains(params.path("resolution").asText())) throw invalid("不支持的视频分辨率。");
@@ -267,7 +279,7 @@ public class FreeCreationService {
             if(max==-1) max=videoValidator.constraints(route.model()).path("duration").path("max").asInt();
             usage=videos.videoAuthorizedUsage(task,max); dimensions=videos.videoDimensions(task);
         }
-        return new Prepared(route,params,refs,usage,dimensions);
+        return new Prepared(route,params,refs,usage,dimensions,audioChanges);
     }
 
     public AiVideoTaskEntity videoTask(FreeCreationEntity creation,boolean urls) {
@@ -283,12 +295,18 @@ public class FreeCreationService {
 
     private AiVideoTaskEntity videoTask(Long modelId,String provider,String model,String prompt,JsonNode params,
         List<FreeCreationMediaEntity> refs,boolean urls) {
+        return videoTask(modelId,provider,model,prompt,params,refs,urls,List.of());
+    }
+
+    private AiVideoTaskEntity videoTask(Long modelId,String provider,String model,String prompt,JsonNode params,
+        List<FreeCreationMediaEntity> refs,boolean urls,List<ReferenceAudioPlan.Change> audioChanges) {
         AiVideoTaskEntity task=new AiVideoTaskEntity(); task.modelId=modelId; task.providerCode=provider; task.model=model;
         task.prompt=prompt; task.compiledPrompt=prompt; task.durationSeconds=params.path("durationSeconds").asInt();
         task.resolution=params.path("resolution").asText(); task.aspectRatio=params.path("aspectRatio").asText();
         task.generateAudio=params.path("generateAudio").asBoolean(); task.watermark=params.path("watermark").asBoolean();
         task.firstFrameUrl=refs.isEmpty()?"":urls?storage.modelAccessUrl(refs.get(0).objectKey,Duration.ofHours(1)):"";
         ObjectNode snapshot=json.createObjectNode(); snapshot.set("references",json.valueToTree(resolved(refs,urls)));
+        if(!audioChanges.isEmpty()) snapshot.set(ReferenceAudioPlan.SNAPSHOT_FIELD,json.valueToTree(audioChanges));
         task.requestSnapshotJson=snapshot.toString(); return task;
     }
 
@@ -513,5 +531,5 @@ public class FreeCreationService {
         }catch(Exception ex){throw invalid("生成参数格式不正确。");}
     }
     private static BusinessException invalid(String message) {return new BusinessException(ErrorCode.VALIDATION_ERROR,message);}
-    record Prepared(AiModelRoute route,ObjectNode parameters,List<FreeCreationMediaEntity> references,Map<AiUsageMetric,BigDecimal> usage,Map<String,String> dimensions) {}
+    record Prepared(AiModelRoute route,ObjectNode parameters,List<FreeCreationMediaEntity> references,Map<AiUsageMetric,BigDecimal> usage,Map<String,String> dimensions,List<ReferenceAudioPlan.Change> audioChanges) {}
 }

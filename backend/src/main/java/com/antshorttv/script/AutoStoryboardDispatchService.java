@@ -44,9 +44,11 @@ public class AutoStoryboardDispatchService {
     private void dispatch(AutoStoryboardEventRepository.Event event) {
         try {
             List<Map<String, Object>> episodes = jdbc.queryForList("""
-                select content_fingerprint, episode_no from script_episode
-                 where id=? and tenant_id=? and project_id=? and script_id=?
-                   and stable_key=? and status='ACTIVE' and retired_at is null
+                select ep.content_fingerprint, ep.episode_no, ep.script_version_id
+                  from script_episode ep join script s
+                    on s.id=ep.script_id and s.tenant_id=ep.tenant_id and s.current_version_id=ep.script_version_id
+                 where ep.id=? and ep.tenant_id=? and ep.project_id=? and ep.script_id=?
+                   and ep.stable_key=? and ep.status='ACTIVE' and ep.retired_at is null and s.deleted_at is null
                 """, event.episodeId(), event.tenantId(), event.projectId(), event.scriptId(),
                 event.episodeKey());
             if (episodes.isEmpty() || !event.sourceFingerprint().equals(
@@ -72,8 +74,7 @@ public class AutoStoryboardDispatchService {
                     "发起人无自动生成分镜权限。");
                 return;
             }
-            Long scriptVersionId = jdbc.queryForObject(
-                "select current_version_id from script where id=?", Long.class, event.scriptId());
+            Long scriptVersionId = ((Number) episodes.get(0).get("script_version_id")).longValue();
             String idempotencyKey = "auto-storyboard:" + event.policyVersion() + ":"
                 + event.tenantId() + ":" + event.scriptId() + ":" + event.episodeId()
                 + ":" + event.sourceFingerprint();

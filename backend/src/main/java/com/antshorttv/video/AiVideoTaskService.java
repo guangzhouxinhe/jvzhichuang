@@ -369,9 +369,7 @@ public class AiVideoTaskService {
         if(propProduction!=null) propProduction.lockProject(tenantId,projectId);
         StoryboardEntity storyboard = requireStoryboard(tenantId, projectId, request.storyboardId());
         AiModelRoute route = resolveVideoModel(tenantId, projectId, request.modelId());
-        PreparedVideoRequest prepared = isSeedance(route) || route.adapter() instanceof SandAiVideoProviderAdapter
-            ? prepareSeedanceRequest(project, storyboard, route, request)
-            : prepareLegacyRequest(storyboard, route, request);
+        PreparedVideoRequest prepared = prepareVideoRequest(project, storyboard, route, request);
         return persistPreparedTask(context, projectId, storyboard, route, request, prepared, servletRequest);
     }
 
@@ -400,6 +398,10 @@ public class AiVideoTaskService {
         task.firstFrameUrl = prepared.firstFrameUrl();
         task.lastFrameImageId = request.lastFrameImageId();
         task.lastFrameUrl = blankToNull(request.lastFrameUrl());
+        if (route.adapter() instanceof HappyWanVideoProviderAdapter) {
+            task.lastFrameUrl = task.lastFrameUrl == null || Boolean.TRUE.equals(request.textOnly())
+                ? null : materialFileAccessService.publicUrl(task.lastFrameUrl);
+        }
         task.durationSeconds = prepared.durationSeconds();
         task.aspectRatio = prepared.aspectRatio();
         task.resolution = prepared.resolution();
@@ -418,7 +420,8 @@ public class AiVideoTaskService {
         task.nextPollAt = now;
         aiVideoTaskMapper.insert(task);
         persistReferences(task, prepared.references(), now);
-        if(avatarAssets!=null && !(route.adapter() instanceof SandAiVideoProviderAdapter))avatarAssets.pinVideo(task.id,videoSnapshot(task));
+        if(avatarAssets!=null && !(route.adapter() instanceof SandAiVideoProviderAdapter)
+            && !(route.adapter() instanceof HappyWanVideoProviderAdapter))avatarAssets.pinVideo(task.id,videoSnapshot(task));
 
         AiExecutionTaskEntity execution = executionService.createWithReservation(
             new AiExecutionCreateCommand(
@@ -430,7 +433,7 @@ public class AiVideoTaskService {
                 "AI_VIDEO_TASK",
                 task.id,
                 task.modelId,
-                "VIDEO_SUBMIT",
+                videoSnapshot(task).has(ReferenceAudioPlan.SNAPSHOT_FIELD) ? ReferenceAudioPlan.PHASE : "VIDEO_SUBMIT",
                 "video-task:" + task.id,
                 UUID.randomUUID().toString(),
                 true,
@@ -520,7 +523,8 @@ public class AiVideoTaskService {
             task.id, task.status, "VIDEO_QUERY", Duration.ofMinutes(taskTimeoutMinutes));
         if (!claim.claimed()) return null;
         AiVideoTaskEntity owned = requireOwnedTask(task.id, claim);
-        if (respectNextPoll && owned.nextPollAt != null && owned.nextPollAt.isAfter(LocalDateTime.now())) {
+        if ((respectNextPoll || HappyWanVideoProviderAdapter.CODE.equals(owned.providerCode))
+            && owned.nextPollAt != null && owned.nextPollAt.isAfter(LocalDateTime.now())) {
             clearDomainClaim(owned);
             return null;
         }
@@ -549,6 +553,8 @@ public class AiVideoTaskService {
 
     private AiExecutionClaim admitSubmission(AiVideoTaskEntity task) {
         AiExecutionClaim claim = transactions.execute(status -> {
+            AiExecutionTaskEntity execution = executionTaskMapper.selectById(task.executionId);
+            if (execution != null && ReferenceAudioPlan.PHASE.equals(execution.phase)) return null;
             // Lock the domain row first, matching cancellation's lock order.
             AiTaskExecutionSupport.ClaimResult domain = executionSupport.claimAiVideoTask(
                 task.id, "PENDING", "VIDEO_SUBMIT", claimTimeout);
@@ -560,6 +566,8 @@ public class AiVideoTaskService {
                 clearDomainClaim(task);
                 return null;
             }
+            // Manual polling may have read the domain row before audio preparation completed.
+            task.requestSnapshotJson = requireOwnedTask(task.id, domain).requestSnapshotJson;
             task.status = "SUBMITTING";
             task.submittedAt = LocalDateTime.now();
             task.updatedAt = task.submittedAt;
@@ -662,6 +670,10 @@ public class AiVideoTaskService {
         if (!CANCELABLE_STATUSES.contains(snapshot.status)) {
             throw new BusinessException(ErrorCode.AI_VIDEO_TASK_STATUS_INVALID, "当前任务状态不可取消。");
         }
+        if (HappyWanVideoProviderAdapter.CODE.equals(snapshot.providerCode)
+            && !AiVideoTaskStatus.PENDING.name().equals(snapshot.status)) {
+            throw new BusinessException(ErrorCode.AI_VIDEO_TASK_STATUS_INVALID, "HappyWan 已提交或正在提交，请等待上游结果。");
+        }
         AiTaskExecutionSupport.ClaimResult claim = executionSupport.claimAiVideoTask(
             snapshot.id, snapshot.status, "VIDEO_CANCEL", claimTimeout);
         if (!claim.claimed()) {
@@ -736,7 +748,8 @@ public class AiVideoTaskService {
             source.prompt,
             source.negativePrompt,
             source.firstFrameImageId,
-            source.firstFrameUrl,
+            HappyWanVideoProviderAdapter.CODE.equals(source.providerCode) && !sourceSnapshot.path("references").isEmpty()
+                ? null : source.firstFrameUrl,
             source.lastFrameImageId,
             source.lastFrameUrl,
             source.durationSeconds,
@@ -995,6 +1008,16 @@ public class AiVideoTaskService {
         return prepareSeedanceRequest(project, storyboard, route, request, true);
     }
 
+    private PreparedVideoRequest prepareVideoRequest(
+        ProjectEntity project, StoryboardEntity storyboard, AiModelRoute route, CreateAiVideoTaskRequest request
+    ) {
+        if (isSeedance(route) || route.adapter() instanceof SandAiVideoProviderAdapter
+            || route.adapter() instanceof HappyWanVideoProviderAdapter) {
+            return prepareSeedanceRequest(project, storyboard, route, request);
+        }
+        return prepareLegacyRequest(storyboard, route, request);
+    }
+
     private PreparedVideoRequest prepareContinuationBase(ProjectEntity project, StoryboardEntity storyboard,
         AiModelRoute route, CreateAiVideoTaskRequest request) {
         return prepareSeedanceRequest(project, storyboard, route, request, false);
@@ -1002,7 +1025,9 @@ public class AiVideoTaskService {
 
     private PreparedVideoRequest prepareSeedanceRequest(ProjectEntity project, StoryboardEntity storyboard,
         AiModelRoute route, CreateAiVideoTaskRequest request, boolean includeCurrentContinuation) {
-        boolean textOnly = Boolean.TRUE.equals(request.textOnly());
+        boolean happyWan = route.adapter() instanceof HappyWanVideoProviderAdapter;
+        boolean explicitTextOnly = Boolean.TRUE.equals(request.textOnly());
+        boolean textOnly = explicitTextOnly;
         boolean skipUnavailableImages = Boolean.TRUE.equals(request.skipUnavailableImages());
         List<StoryboardAssetReferenceEntity> formalRows = textOnly ? List.of() : storyboardReferenceRepository.listActive(
             storyboard.tenantId, storyboard.projectId, storyboard.id);
@@ -1119,10 +1144,10 @@ public class AiVideoTaskService {
         List<VideoTaskReferenceResolver.ResolvedReference> resolvedReferences = referenceResolver.resolve(
             storyboard.tenantId, storyboard.projectId, compiled.references());
         boolean sandAi = route.adapter() instanceof SandAiVideoProviderAdapter;
-        if (sandAi && includeCurrentContinuation) {
+        if ((sandAi || happyWan) && includeCurrentContinuation) {
             continuationReferences.requireLegacyCompatible(storyboard.tenantId, storyboard.projectId, storyboard.id);
         }
-        var continuation = includeCurrentContinuation && !sandAi
+        var continuation = includeCurrentContinuation && !sandAi && !happyWan
             ? continuationReferences.append(storyboard.tenantId, storyboard.projectId, storyboard.id, resolvedReferences)
             : new VideoContinuationReferences.Augmentation(resolvedReferences, null);
         resolvedReferences = continuation.references();
@@ -1130,7 +1155,8 @@ public class AiVideoTaskService {
             ? (storyboard.durationSeconds == null ? 5 : storyboard.durationSeconds)
             : request.durationSeconds();
         String aspectRatio = firstNonBlank(request.aspectRatio(), project.aspectRatio, "9:16");
-        if (!(sandAi ? List.of("21:9", "16:9", "4:3", "1:1", "3:4", "9:16") : SUPPORTED_ASPECT_RATIOS).contains(aspectRatio)) {
+        if (!(happyWan ? HappyWanVideoProviderAdapter.RATIOS
+            : sandAi ? List.of("21:9", "16:9", "4:3", "1:1", "3:4", "9:16") : SUPPORTED_ASPECT_RATIOS).contains(aspectRatio)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "项目视频比例不受支持。");
         }
         String resolution = sandAi ? "1080p" : firstNonBlank(request.resolution(), project.videoResolution, "720p").toLowerCase();
@@ -1151,7 +1177,7 @@ public class AiVideoTaskService {
         boolean watermark = request.watermark() == null
             ? Boolean.TRUE.equals(project.videoWatermark)
             : request.watermark();
-        var characterVoices = generateAudio
+        var characterVoices = generateAudio && !(happyWan && textOnly)
             ? characterVoiceReferences.append(storyboard.tenantId, storyboard.projectId, storyboard.id, resolvedReferences, effectiveDocument)
             : new CharacterVoiceVideoReferences.Augmentation(resolvedReferences, List.of());
         resolvedReferences = characterVoices.references();
@@ -1174,6 +1200,8 @@ public class AiVideoTaskService {
             resolvedReferences, constraints);
         List<VideoTaskReferenceResolver.ResolvedReference> references = continuation.selectedReferences(
             characterVoices.selectedReferences(selection.kept()));
+        boolean useFrames = happyWan && !explicitTextOnly && references.isEmpty()
+            && (blankToNull(request.firstFrameUrl()) != null || blankToNull(request.lastFrameUrl()) != null);
         String compiledPrompt = continuation.prompt(characterVoices.prompt(compiled.text(), references), references);
         if(propProduction!=null) {
             for(var row:formalRows) if("SCENE".equals(row.assetType) && row.assetId!=null)
@@ -1189,7 +1217,11 @@ public class AiVideoTaskService {
             .map(VideoTaskReferenceResolver.ResolvedReference::browserDisplayUrl)
             .filter(value -> value != null && !value.isBlank())
             .orElse(null);
-        seedanceValidator.validate(route.model(), duration, resolution, references);
+        if (useFrames && blankToNull(request.firstFrameUrl()) != null) {
+            firstFrameUrl = materialFileAccessService.publicUrl(request.firstFrameUrl().trim());
+        }
+        var audioPlan = ReferenceAudioPlan.prepare(references, constraints.path("audio"));
+        seedanceValidator.validate(route.model(), duration, resolution, audioPlan.projected());
         if (sandAi && references.stream().anyMatch(item -> item.providerUrl() == null || !item.providerUrl().startsWith("https://"))) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Magi-2 参考素材需要可访问的 HTTPS 链接。");
         }
@@ -1214,10 +1246,15 @@ public class AiVideoTaskService {
             "image", constraints.path("image").path("maxCount").asInt(0),
             "video", constraints.path("video").path("maxCount").asInt(0),
             "audio", constraints.path("audio").path("maxCount").asInt(0)));
-        snapshot.put("textOnly", references.isEmpty());
-        snapshot.put("explicitTextOnly", textOnly);
+        snapshot.put("textOnly", references.isEmpty() && !useFrames);
+        snapshot.put("explicitTextOnly", explicitTextOnly);
+        if (useFrames) {
+            snapshot.put("firstFrame", blankToNull(request.firstFrameUrl()));
+            snapshot.put("lastFrame", blankToNull(request.lastFrameUrl()));
+        }
         snapshot.put("skipUnavailableImages", skipUnavailableImages);
-        if (sandAi) {
+        if (!audioPlan.changes().isEmpty()) snapshot.put(ReferenceAudioPlan.SNAPSHOT_FIELD, audioPlan.changes());
+        if (sandAi || happyWan) {
             JsonNode frozenReferences = objectMapper.valueToTree(references);
             for (JsonNode item : frozenReferences) {
                 ((com.fasterxml.jackson.databind.node.ObjectNode) item).remove("providerAssetId");
@@ -1331,7 +1368,8 @@ public class AiVideoTaskService {
                 task.externalStatus = "ACCEPTED";
                 task.status = AiVideoTaskStatus.GENERATING.name();
                 task.startedAt = LocalDateTime.now();
-                task.nextPollAt = task.startedAt;
+                task.nextPollAt = HappyWanVideoProviderAdapter.CODE.equals(task.providerCode)
+                    ? task.startedAt.plus(invocation.pollAfter()) : task.startedAt;
                 task.updatedAt = task.startedAt;
                 saveOwnedTask(task);
                 claimService.handoffExternal(claim, task.startedAt);
@@ -1424,12 +1462,14 @@ public class AiVideoTaskService {
                         : providerResult.errorMessage(), userId, now);
                     invocationService.markBusinessFailure(observed.aiCallLogId(), ErrorCode.AI_PROVIDER_ERROR, task.errorMessage);
                     finishExecutionAttempt(attempt, observed, "FAILED", false, "AI_PROVIDER_ERROR", task.errorMessage);
-                    settleExecution(task, AiSettlementOutcome.PROVIDER_BILLED_FAILURE,
+                    settleExecution(task, HappyWanVideoProviderAdapter.CODE.equals(task.providerCode)
+                        ? AiSettlementOutcome.PROVIDER_REJECTION : AiSettlementOutcome.PROVIDER_BILLED_FAILURE,
                         attempt.id, observed.aiCallLogId(), "FAILED");
                     if(avatarRecovery!=null)avatarRecovery.enqueue(task);
                 } else {
                     task.externalStatus = "RUNNING";
-                    task.nextPollAt = now.plusSeconds(10);
+                    Duration delay = observed.pollAfter() == null ? Duration.ofSeconds(10) : observed.pollAfter();
+                    task.nextPollAt = LocalDateTime.now().plus(delay);
                     task.updatedAt = now;
                     saveOwnedTask(task);
                     finishExecutionAttempt(attempt, observed, "SUCCEEDED", false, null, null);
@@ -1448,7 +1488,7 @@ public class AiVideoTaskService {
                     settleExecution(task, AiSettlementOutcome.TRANSPORT_UNKNOWN,
                         attempt.id, exception.getAiCallLogId(), "FAILED");
                 } else {
-                    task.nextPollAt = now.plusSeconds(10L * nextRetryCount);
+                    task.nextPollAt = now.plusSeconds(pollRetryDelay(task, nextRetryCount));
                     saveOwnedTask(task);
                     finishExecutionAttempt(attempt, exception, "FAILED", true);
                 }
@@ -1471,7 +1511,7 @@ public class AiVideoTaskService {
                         observed == null ? null : observed.aiCallLogId(), "FAILED");
                 } else {
                     task.status = "GENERATING";
-                    task.nextPollAt = now.plusSeconds(10L * nextRetryCount);
+                    task.nextPollAt = now.plusSeconds(pollRetryDelay(task, nextRetryCount));
                     saveOwnedTask(task);
                 }
             });
@@ -1504,6 +1544,19 @@ public class AiVideoTaskService {
         AiVideoTaskEntity task,
         String idempotencyKey
     ) throws Exception {
+        JsonNode snapshot = videoSnapshot(task);
+        if (avatarUrls != null && snapshot.path("audioAdapted").asBoolean()) {
+            task.requestSnapshotJson = avatarUrls.refreshSnapshotUrls(snapshot).toString();
+        }
+        if (route.adapter() instanceof HappyWanVideoProviderAdapter happyWan) {
+            AiVideoTaskEntity outbound = objectMapper.convertValue(task, AiVideoTaskEntity.class);
+            if (avatarUrls != null) {
+                outbound.requestSnapshotJson = avatarUrls.refreshSnapshotUrls(snapshot).toString();
+                outbound.firstFrameUrl = snapshot.hasNonNull("firstFrame") ? avatarUrls.resolve(snapshot.path("firstFrame").asText()) : null;
+                outbound.lastFrameUrl = snapshot.hasNonNull("lastFrame") ? avatarUrls.resolve(snapshot.path("lastFrame").asText()) : null;
+            }
+            return happyWan.submit(route.providerConfig(), route.model(), outbound);
+        }
         if (route.adapter() instanceof SandAiVideoProviderAdapter sandAi) {
             task.requestSnapshotJson = avatarUrls.refreshSnapshotUrls(videoSnapshot(task)).toString();
             return sandAi.submit(route.providerConfig(), route.model(), task, idempotencyKey);
@@ -1519,6 +1572,9 @@ public class AiVideoTaskService {
         String externalTaskId,
         String idempotencyKey
     ) throws Exception {
+        if (route.adapter() instanceof HappyWanVideoProviderAdapter happyWan) {
+            return happyWan.poll(route.providerConfig(), externalTaskId);
+        }
         if (route.adapter() instanceof SandAiVideoProviderAdapter sandAi) {
             return sandAi.poll(route.providerConfig(), route.model(), externalTaskId, idempotencyKey);
         }
@@ -1529,9 +1585,15 @@ public class AiVideoTaskService {
     }
 
     private void protectUnknownQuery(AiVideoTaskEntity task) {
-        if((com.antshorttv.ai.VolcengineProviderCodes.isArk(task.providerCode) || SandAiVideoProviderAdapter.CODE.equals(task.providerCode)) && task.externalTaskId!=null) {
+        if((com.antshorttv.ai.VolcengineProviderCodes.isArk(task.providerCode) || SandAiVideoProviderAdapter.CODE.equals(task.providerCode)
+            || HappyWanVideoProviderAdapter.CODE.equals(task.providerCode)) && task.externalTaskId!=null) {
             task.externalStatus="QUERY_UNKNOWN";saveOwnedTask(task);
         }
+    }
+
+    private long pollRetryDelay(AiVideoTaskEntity task, int retryCount) {
+        return (HappyWanVideoProviderAdapter.CODE.equals(task.providerCode)
+            ? HappyWanVideoProviderAdapter.POLL_INTERVAL.toSeconds() : 10L) * retryCount;
     }
 
     private void failTask(AiVideoTaskEntity task, String errorMessage, Long userId, LocalDateTime now) {
@@ -1819,9 +1881,15 @@ public class AiVideoTaskService {
             && "SUCCEEDED".equals(result.status())) {
             usageAccountingService.recordIfAbsent(AiUsageCommand.requestDerived(
                 context, AiUsageMetric.CALL, "1", Map.of(), observedAt));
-            usageAccountingService.recordIfAbsent(AiUsageCommand.resultMeasured(context, AiUsageMetric.VIDEO_SECOND,
-                result.durationSeconds() == null ? String.valueOf(task.durationSeconds) : result.durationSeconds().toPlainString(),
-                videoDimensions(task), observedAt));
+            if (HappyWanVideoProviderAdapter.CODE.equals(task.providerCode)) {
+                BigDecimal billed = happyWanBilledSeconds(task);
+                if (billed != null) usageAccountingService.recordIfAbsent(AiUsageCommand.providerReported(context,
+                    AiUsageMetric.VIDEO_SECOND, billed.toPlainString(), videoDimensions(task), observedAt));
+            } else {
+                usageAccountingService.recordIfAbsent(AiUsageCommand.resultMeasured(context, AiUsageMetric.VIDEO_SECOND,
+                    result.durationSeconds() == null ? String.valueOf(task.durationSeconds) : result.durationSeconds().toPlainString(),
+                    videoDimensions(task), observedAt));
+            }
         }
         AiExecutionCostSummary cost = usageAccountingService.priceExecution(task.executionId,
             tokenBilling ? Set.of(AiUsageMetric.OUTPUT_TOKEN) : Set.of(AiUsageMetric.CALL, AiUsageMetric.VIDEO_SECOND));
@@ -1928,9 +1996,7 @@ public class AiVideoTaskService {
         StoryboardEntity storyboard = requireStoryboard(tenantId, projectId, request.storyboardId());
         if (promptDocument != null && promptDocument.isObject()) storyboard.promptDocumentJson = promptDocument.toString();
         AiModelRoute route = resolveVideoModel(tenantId, projectId, request.modelId());
-        PreparedVideoRequest prepared = isSeedance(route) || route.adapter() instanceof SandAiVideoProviderAdapter
-            ? prepareSeedanceRequest(project, storyboard, route, request)
-            : prepareLegacyRequest(storyboard, route, request);
+        PreparedVideoRequest prepared = prepareVideoRequest(project, storyboard, route, request);
         AiVideoTaskEntity task = new AiVideoTaskEntity();
         task.providerCode = route.provider().getCode();
         task.resolution = prepared.resolution();
@@ -1953,6 +2019,16 @@ public class AiVideoTaskService {
     }
 
     public Map<AiUsageMetric, BigDecimal> videoAuthorizedUsage(AiVideoTaskEntity task, int maximumDuration) {
+        if (HappyWanVideoProviderAdapter.CODE.equals(task.providerCode)) {
+            BigDecimal seconds = BigDecimal.valueOf(maximumDuration);
+            for (JsonNode ref : videoSnapshot(task).path("references")) {
+                if ("VIDEO".equals(ref.path("reference").path("mediaType").asText())) {
+                    seconds = seconds.add(ref.path("durationSeconds").decimalValue());
+                }
+            }
+            return Map.of(AiUsageMetric.CALL, BigDecimal.ONE, AiUsageMetric.VIDEO_SECOND,
+                seconds.setScale(0, java.math.RoundingMode.CEILING));
+        }
         if (!com.antshorttv.ai.VolcengineProviderCodes.isArk(task.providerCode)) {
             return Map.of(AiUsageMetric.CALL, BigDecimal.ONE,
                 AiUsageMetric.VIDEO_SECOND, BigDecimal.valueOf(maximumDuration));
@@ -2019,6 +2095,10 @@ public class AiVideoTaskService {
     }
 
     private Map<AiUsageMetric, BigDecimal> videoActualUsage(AiVideoTaskEntity task, AiSettlementOutcome outcome) {
+        if (HappyWanVideoProviderAdapter.CODE.equals(task.providerCode)) {
+            BigDecimal seconds = happyWanBilledSeconds(task);
+            return seconds == null ? Map.of() : Map.of(AiUsageMetric.CALL, BigDecimal.ONE, AiUsageMetric.VIDEO_SECOND, seconds);
+        }
         if (!usesVideoTokens(task)) {
             return outcome == AiSettlementOutcome.SUCCESS ? Map.of(AiUsageMetric.CALL, BigDecimal.ONE,
                 AiUsageMetric.VIDEO_SECOND, BigDecimal.valueOf(task.durationSeconds)) : Map.of();
@@ -2029,6 +2109,12 @@ public class AiVideoTaskService {
         if (!tokens.isIntegralNumber() || !tokens.canConvertToLong() || tokens.longValue() <= 0
             || (!measuredResolution.isBlank() && !measuredResolution.equalsIgnoreCase(task.resolution))) return Map.of();
         return Map.of(AiUsageMetric.OUTPUT_TOKEN, BigDecimal.valueOf(tokens.longValue()));
+    }
+
+    private BigDecimal happyWanBilledSeconds(AiVideoTaskEntity task) {
+        JsonNode metadata = videoJson(task.providerResultMetadataJson);
+        return task.resolution.equalsIgnoreCase(metadata.path("resolution").asText())
+            ? HappyWanVideoProviderAdapter.positive(metadata.path("billedVideoSeconds")) : null;
     }
 
     private void rememberProviderBilling(AiVideoTaskEntity task, Long attemptId,
@@ -2073,7 +2159,8 @@ public class AiVideoTaskService {
         AiPointReservationEntity reservation = reservationMapper.selectByExecutionId(task.executionId);
         if (reservation != null && "RESERVED".equals(reservation.status)) {
             Map<AiUsageMetric, BigDecimal> usage = videoActualUsage(task, outcome);
-            AiSettlementOutcome billingOutcome = usesVideoTokens(task) && usage.isEmpty()
+            AiSettlementOutcome billingOutcome = (usesVideoTokens(task)
+                || HappyWanVideoProviderAdapter.CODE.equals(task.providerCode)) && usage.isEmpty()
                 && outcome != AiSettlementOutcome.PRE_CALL_CANCELED && outcome != AiSettlementOutcome.PROVIDER_REJECTION
                 ? AiSettlementOutcome.TRANSPORT_UNKNOWN : outcome;
             Long billedAttemptId = billingCorrelation(task, "billingAttemptId", attemptId);

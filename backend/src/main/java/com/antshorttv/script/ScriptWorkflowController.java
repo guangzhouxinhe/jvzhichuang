@@ -7,6 +7,7 @@ import com.antshorttv.execution.AiExecutionResponse;
 import com.antshorttv.workflowagent.run.WorkflowAgentRunResult;
 import com.antshorttv.rbac.RequireProjectPermission;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -501,10 +502,13 @@ public class ScriptWorkflowController {
         @PathVariable Long projectId,
         @PathVariable Long storyboardId,
         @Valid @RequestBody ReplaceStoryboardAssetReferencesRequest body,
-        HttpServletRequest request
+        HttpServletRequest request,
+        HttpServletResponse response
     ) {
-        return ApiResponse.success(storyboardAssetReferenceService.replace(
-            tenantId(request), projectId, storyboardId, body));
+        var saved = storyboardAssetReferenceService.replace(tenantId(request), projectId, storyboardId, body,
+            request.getHeader(StoryboardEditVersion.HEADER));
+        response.setHeader(StoryboardEditVersion.HEADER, saved.editVersion());
+        return ApiResponse.success(saved.references());
     }
 
     @PutMapping("/storyboards/{storyboardId}/move")

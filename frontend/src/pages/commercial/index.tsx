@@ -242,8 +242,8 @@ const CommercialPage = () => {
       <header className={styles.header}>
         <div className={styles.headerInner}>
           <div className={styles.headerLeft}>
-            <button className={styles.brand} type="button" aria-label="剧智创" onClick={() => history.push('/')}>
-              <span className={styles.brandMarkFrame}><img className={styles.brandMark} src="/juzhichuang-logo-mark.png" alt="剧智创 Logo" /></span><span>剧智创</span>
+            <button className={styles.brand} type="button" aria-label="剧小助" onClick={() => history.push('/')}>
+              <span className={styles.brandMarkFrame}><img className={styles.brandMark} src="/juxiaozhu-mark.png" alt="剧小助 Logo" /></span><span>剧小助</span>
             </button>
             <span className={styles.headerLocation}><WalletOutlined />充值中心</span>
           </div>

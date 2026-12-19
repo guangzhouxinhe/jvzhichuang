@@ -57,7 +57,8 @@ function ProjectAssetLibrary({ tenantId }: { tenantId?: number }) {
   const [downloadError, setDownloadError] = useState<string>();
   const downloadController = useRef<AbortController | null>(null);
   const playingAudio = useRef<HTMLAudioElement | null>(null);
-  const canViewImages = Boolean(project?.effectivePermissions.includes('MENU:ASSET_LIBRARY'));
+  const platformReader = project?.effectivePermissions.includes('PLATFORM_TEAM_READ');
+  const canViewImages = Boolean(platformReader || project?.effectivePermissions.includes('MENU:ASSET_LIBRARY'));
   const canViewVideos = canViewImages;
   const denied = Boolean(project && !(mediaType === 'IMAGE' ? canViewImages : canViewVideos));
   const invalidProject = routeProjectId !== undefined && (!Number.isSafeInteger(projectId) || !projectId || projectId < 1);
@@ -216,7 +217,7 @@ function ProjectAssetLibrary({ tenantId }: { tenantId?: number }) {
         <span>{projectId ? `${mediaLabels[mediaType]}素材` : '项目文件夹'}</span>
         <span className={styles.total}>共 {total} {projectId ? '项资产' : '个项目'}</span>
       </div>
-      {projectId && mediaType === 'IMAGE' && canViewImages && !metadataFailed && !denied ? (
+      {projectId && mediaType === 'IMAGE' && canViewImages && !platformReader && !metadataFailed && !denied ? (
         <div className={styles.batchActions}>
           <Checkbox checked={pageImageIds.length > 0 && selectedOnPage === pageImageIds.length}
             indeterminate={selectedOnPage > 0 && selectedOnPage < pageImageIds.length}

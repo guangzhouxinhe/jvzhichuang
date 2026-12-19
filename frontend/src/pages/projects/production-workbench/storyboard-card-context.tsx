@@ -7,6 +7,7 @@ import type useStoryboardMediaController from './useStoryboardMediaController';
 import type { VoiceGenerationValues } from './StoryboardVoiceGenerator';
 import type { VideoGenerationSettings, VideoSettingsSaveStatus } from './useStoryboardVideoSettings';
 import type { SubtitleEraseTask } from './subtitle-erase-service';
+import type { EnhanceSource, EnhanceTask } from './video-enhance-service';
 import type { CharacterAsset, SceneAsset, PropAsset, ScriptEpisode, StoryboardShot,
   StoryboardAssetReference, StoryboardPromptDocument, StoryboardPromptNode, AiVideoResult } from './service';
 
@@ -47,8 +48,10 @@ type ProviderProps = {
     capture: (resultId: number, storyboardNo: number) => void;
     extractAudio?: (resultId: number, storyboardNo: number) => void;
     erase: (resultId: number, storyboardNo: number) => void;
+    enhance?: (source: EnhanceSource) => void;
   };
   erasure: { tasks: SubtitleEraseTask[]; previews: Record<number, AiVideoResult>; retry: (id: number) => Promise<void> };
+  enhancement?: { tasks: EnhanceTask[]; preview: Record<number, AiVideoResult>; retry: (id: number) => Promise<void> };
   children: ReactNode;
 };
 
@@ -63,6 +66,8 @@ const rowFor = (shot: StoryboardShot, input: ProviderProps) => ({
   generationSettingsSaveStatus: input.video.statuses[shot.id],
   eraseTasks: input.erasure.tasks.filter((task) => task.storyboardId === shot.id),
   erasedPreviewResult: input.erasure.previews[shot.id],
+  enhanceTasks: input.enhancement?.tasks.filter((task) => task.storyboardId === shot.id) ?? [],
+  enhancedPreview: input.enhancement?.preview[shot.id],
 });
 type Row = ReturnType<typeof rowFor>;
 const sameValue = (left: unknown, right: unknown) => {
@@ -192,6 +197,8 @@ export function useStoryboardMedia(id: number) {
     cancelVideo: (task: Parameters<Media['cancelVideo']>[0]) => scope.current.media.cancelVideo(task),
     retryVideo: (task: Parameters<Media['retryVideo']>[0]) => scope.current.media.retryVideo(task),
     retryErase: (taskId: number) => scope.current.erasure.retry(taskId),
+    retryEnhance: (id: number) => scope.current.enhancement?.retry(id) ?? Promise.resolve(),
+    enhance: (source: EnhanceSource) => scope.current.actions.enhance?.(source),
   }), [scope, id]);
   return { ...row, ...actions };
 }

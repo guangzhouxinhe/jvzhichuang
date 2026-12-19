@@ -16,11 +16,13 @@ public class AiExecutionClaimService {
     private com.antshorttv.querycache.QueryResultCache queryCache = com.antshorttv.querycache.QueryResultCache.disabled();
     // Accepted remote videos remain in flight while the local worker waits for the next poll.
     private static final String OCCUPIES_CAPACITY = """
-        (status='RUNNING' or (status='PENDING' and business_type='FREE_CREATION'
+        ((status='RUNNING' and coalesce(phase,'')<>'AUDIO_PREPARE') or (status='PENDING' and business_type='FREE_CREATION'
           and exists (select 1 from free_creation f where f.execution_id=ai_execution_task.id
             and f.external_task_id is not null)) or (status='PENDING' and business_type='SUBTITLE_ERASE'
           and exists (select 1 from subtitle_erase_task se where se.execution_id=ai_execution_task.id
-            and se.provider_task_id is not null)) or (status='PENDING'
+            and se.provider_task_id is not null)) or (status='PENDING' and business_type='VIDEO_ENHANCE'
+          and exists (select 1 from video_enhance_task ve where ve.execution_id=ai_execution_task.id
+            and ve.provider_task_id is not null)) or (status='PENDING'
           and exists (select 1 from ai_async_image_task img where img.execution_id=ai_execution_task.id
             and img.status in ('SUBMITTING','PROCESSING'))))
         """;
@@ -56,10 +58,13 @@ public class AiExecutionClaimService {
         remoteContinuation |= "SUBTITLE_ERASE".equals(candidate.businessType)
             && jdbc.queryForObject("select count(*) from subtitle_erase_task where execution_id=? and provider_task_id is not null",
                 Long.class, executionId) == 1L;
+        remoteContinuation |= "VIDEO_ENHANCE".equals(candidate.businessType)
+            && jdbc.queryForObject("select count(*) from video_enhance_task where execution_id=? and provider_task_id is not null",
+                Long.class, executionId) == 1L;
         // Async image polling resumes existing paid work even when admission limits have changed.
         remoteContinuation |= jdbc.queryForObject("select count(*) from ai_async_image_task where execution_id=?",
             Long.class, executionId) == 1L;
-        if (!publication && !remoteContinuation) {
+        if (!publication && !remoteContinuation && !"AUDIO_PREPARE".equals(candidate.phase)) {
             String type = candidate.taskType == null
                 ? AiExecutionTaskType.classify(candidate.capability, candidate.scene, candidate.businessType).name()
                 : candidate.taskType;
@@ -95,6 +100,7 @@ public class AiExecutionClaimService {
             .set("updated_at", now)
             .eq("id", executionId)
             .eq("status", AiExecutionStatus.PENDING.name())
+            .eq(candidate.phase != null, "phase", candidate.phase)
             .isNull("claim_token")
             .and(wrapper -> wrapper.isNull("next_run_at").or().le("next_run_at", now)));
         if (updated == 0) {
@@ -351,8 +357,13 @@ public class AiExecutionClaimService {
 
     @Transactional
     public void defer(AiExecutionClaim claim,String reason,LocalDateTime now) {
+        defer(claim, reason, now, java.time.Duration.ofSeconds(10));
+    }
+
+    @Transactional
+    public void defer(AiExecutionClaim claim,String reason,LocalDateTime now,java.time.Duration delay) {
         int updated=taskMapper.update(null,new UpdateWrapper<AiExecutionTaskEntity>()
-            .set("status","PENDING").set("next_run_at",now.plusSeconds(10))
+            .set("status","PENDING").set("next_run_at",now.plus(delay))
             .set("claim_token",null).set("claim_expires_at",null).set("error_code","RESOURCE_WAIT")
             .set("error_message",reason).set("updated_at",now)
             .eq("id",claim.executionId()).eq("execution_version",claim.executionVersion())

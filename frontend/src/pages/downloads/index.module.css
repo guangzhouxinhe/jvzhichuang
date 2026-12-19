@@ -1,7 +1,7 @@
 .page {
   padding: 28px 32px;
   min-height: 100%;
-  background: #f7f8fc;
+  background: var(--app-color-bg-layout);
 }
 .header {
   display: flex;
@@ -29,7 +29,7 @@
   padding: 20px;
   border: 1px solid #e7e9f1;
   border-radius: 12px;
-  background: white;
+  background: var(--app-color-bg-container);
 }
 .filters {
   display: flex;

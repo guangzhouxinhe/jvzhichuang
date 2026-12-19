@@ -1,9 +1,9 @@
-"""Convert the existing 剧智创 brand mark into desktop PNG / multi-size ICO assets."""
+"""Generate desktop PNG / multi-size ICO assets from the platform mark."""
 from pathlib import Path
 from PIL import Image, ImageOps
 
 root = Path(__file__).resolve().parents[1] / 'assets'
-source = root / 'juzhichuang-logo-mark.png'
+source = root.parents[1] / 'frontend' / 'public' / 'icons' / 'juxiaozhu-512.png'
 mark = Image.open(source).convert('RGBA')
 # Preserve the original mark's aspect ratio and alpha; only add transparent padding.
 fitted = ImageOps.contain(mark, (960, 960), Image.Resampling.LANCZOS)

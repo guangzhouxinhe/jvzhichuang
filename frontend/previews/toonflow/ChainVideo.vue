@@ -1,13 +1,41 @@
 <script setup>
-import { onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
+import { IconVideo } from '@tabler/icons-vue';
+import MediaNodeShell from './vendor/canvas/MediaNodeShell.vue';
+import MediaNodePreview from './vendor/canvas/MediaNodePreview.vue';
+import CanvasMediaToolbar from './vendor/canvas/CanvasMediaToolbar.vue';
 
-const props = defineProps({ shot: Object, versions: Function, task: Function });
+const props = defineProps({ shot: Object, versions: Function, task: Function, focused: Boolean, saveMaterial: Function, openVideoFrame: Function, openVideoAudio: Function, downloadVideo: Function });
+const emit = defineEmits(['fullscreen', 'error', 'saved', 'downloaded']);
 const open = ref(false);
 const page = ref(null);
 const selected = ref(null);
 const detail = ref(null);
 const error = ref('');
+const mediaSize = ref('');
 const busy = ref(false);
+const saving = ref(false);
+const resultId = computed(() => selected.value?.id ?? props.shot.video?.id);
+const source = computed(() => {
+  const url = selected.value?.videoUrl ?? props.shot.video?.url;
+  return url ? { preview: url, kind: 'VIDEO', name: `分镜 ${props.shot.number} · 视频 #${resultId.value ?? ''}` } : null;
+});
+async function download() {
+  if (!props.downloadVideo || !resultId.value || saving.value) return;
+  saving.value = true;
+  try { await props.downloadVideo(resultId.value); emit('downloaded'); }
+  catch (reason) { emit('error', reason?.message || '视频下载失败'); }
+  finally { saving.value = false; }
+}
+async function save() {
+  if (!props.saveMaterial || !resultId.value || saving.value) return;
+  saving.value = true;
+  try {
+    await props.saveMaterial({ kind: 'VIDEO', id: resultId.value, resourceType: 'AI_VIDEO_RESULT' });
+    emit('saved');
+  } catch (reason) { emit('error', reason?.message || '视频保存失败'); }
+  finally { saving.value = false; }
+}
 let controller;
 async function read(load, update) {
   controller?.abort();
@@ -25,6 +53,10 @@ function list(current) {
   open.value = true;
   void read(signal => props.versions(props.shot.id, current, signal), value => { page.value = value; });
 }
+function toggleHistory() {
+  if (open.value) open.value = false;
+  else list(page.value?.current ?? 1);
+}
 function show(result) {
   selected.value = result;
   detail.value = null;
@@ -34,11 +66,20 @@ onBeforeUnmount(() => controller?.abort());
 </script>
 
 <template>
-  <div class="toon-node-body toon-media-body toon-chain-scroll nodrag nowheel">
-    <video v-if="selected?.videoUrl || shot.video?.url" :src="selected?.videoUrl || shot.video?.url" controls playsinline preload="none" aria-label="分镜视频" @keydown.stop />
+  <MediaNodeShell :label="`分镜 ${shot.number} · 生成视频`" :icon="IconVideo" :focused="focused" :detail="source ? mediaSize : ''">
+    <template #top>
+      <CanvasMediaToolbar :source="source" :library="Boolean(resultId && saveMaterial)" :history="Boolean(versions)" :busy="saving"
+        :managed-download="Boolean(resultId && downloadVideo)" @download="download"
+        :extract="Boolean(resultId && openVideoAudio)" :frames="Boolean(resultId && openVideoFrame)"
+        @history="toggleHistory" @library="save" @extract="openVideoAudio(resultId, shot.id, `video-${shot.id}`)" @frames="openVideoFrame(resultId, shot.id, `video-${shot.id}`)"
+        @fullscreen="$emit('fullscreen', $event)" />
+    </template>
+    <MediaNodePreview v-if="source" :src="source.preview" @resolution="mediaSize = $event">
+      <video :src="source.preview" class="nodrag nopan nowheel" controls playsinline preload="none" aria-label="分镜视频" @keydown.stop />
+    </MediaNodePreview>
     <small v-else>暂无分镜生成视频</small>
-    <footer><button type="button" @click="open ? (open = false) : list(1)">{{ open ? '收起版本' : '视频版本与实际提交' }}</button></footer>
-    <div v-if="open">
+    <template v-if="open" #bottom>
+      <div class="toon-chain-scroll">
       <small v-if="busy">正在读取…</small><small v-else-if="error" role="status">{{ error }}</small>
       <div v-if="page" class="toon-chain-versions">
         <button v-for="result in page.data" :key="result.id" type="button" :aria-pressed="selected?.id === result.id" :disabled="busy" @click="show(result)">视频 #{{ result.id }}{{ result.isSelected ? ' · 当前' : '' }}</button>
@@ -59,6 +100,8 @@ onBeforeUnmount(() => controller?.abort());
         <small v-for="(item, index) in detail.referenceDiagnostics?.omitted" :key="index">未提交：{{ item.displayName || '素材' }} · {{ item.reason === 'IMAGE_UNAVAILABLE' ? '参考图不可用' : '受模型素材限制' }}</small>
         <details v-if="detail.compiledPrompt || detail.prompt"><summary>查看提交提示词</summary><small>{{ detail.compiledPrompt || detail.prompt }}</small></details>
       </div>
-    </div>
-  </div>
+      </div>
+    </template>
+    <template #handles><slot name="handles" /></template>
+  </MediaNodeShell>
 </template>

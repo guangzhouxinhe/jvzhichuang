@@ -24,7 +24,7 @@ vi.mock('@/components', () => ({
     </button>
   ),
 }));
-vi.mock('antd', () => ({ App: Object.assign(
+vi.mock('antd', () => ({ theme: { darkAlgorithm: vi.fn() }, ConfigProvider: ({ children }: any) => children, App: Object.assign(
   ({ children }: any) => <div data-testid="antd-app-provider">{children}</div>,
   { useApp: () => ({ modal: { confirm: vi.fn() } }) },
 ) }));
@@ -265,10 +265,11 @@ describe('app bootstrap state', () => {
     expect(mocks.replace).not.toHaveBeenCalled();
   });
 
-  it('does not attach a theme settings drawer to routed pages', async () => {
+  it('uses the workspace frame instead of the default menu for signed-in pages', async () => {
     const { layout } = await import('./app');
     const config = layout({ initialState: { currentUser: { name: 'New User' }, tenants: [] }, setInitialState: vi.fn() } as any);
-    expect(config.childrenRender).toBeUndefined();
+    expect(config.menuRender).toBe(false);
+    expect(config.childrenRender).toBeTypeOf('function');
   });
 
   it('keeps the production API base URL same-origin by default', async () => {
