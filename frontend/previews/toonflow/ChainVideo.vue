@@ -18,7 +18,8 @@ const saving = ref(false);
 const resultId = computed(() => selected.value?.id ?? props.shot.video?.id);
 const source = computed(() => {
   const url = selected.value?.videoUrl ?? props.shot.video?.url;
-  return url ? { preview: url, kind: 'VIDEO', name: `分镜 ${props.shot.number} · 视频 #${resultId.value ?? ''}` } : null;
+  const cover = (selected.value ?? props.shot.video)?.coverUrl;
+  return url ? { preview: url, thumbnail: cover || props.shot.firstFrame, kind: 'VIDEO', name: `分镜 ${props.shot.number} · 视频 #${resultId.value ?? ''}` } : null;
 });
 async function download() {
   if (!props.downloadVideo || !resultId.value || saving.value) return;
@@ -85,7 +86,7 @@ onBeforeUnmount(() => controller?.abort());
         @fullscreen="$emit('fullscreen', $event)" />
     </template>
     <MediaNodePreview v-if="source" :src="source.preview" @resolution="mediaSize = $event">
-      <video :src="source.preview" class="nodrag nopan nowheel" controls playsinline preload="none" aria-label="分镜视频" @keydown.stop />
+      <video :key="resultId" :src="source.preview" :poster="source.thumbnail" class="nodrag nopan nowheel" controls playsinline preload="none" aria-label="分镜视频" @keydown.stop />
     </MediaNodePreview>
     <div v-else class="toon-gen-empty"><IconVideo :size="38" />{{ shot.generating ? '正在生成视频…' : '点击生成视频' }}</div>
     <span v-if="shot.versions != null" class="toon-gen-count">{{ shot.versions }} 版</span>

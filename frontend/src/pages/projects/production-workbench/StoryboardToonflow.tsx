@@ -248,9 +248,17 @@ export default function StoryboardToonflow(props: Props) {
     const page = latest.current.videoHistories[shot.id] ?? histories.current.get(shot.id);
     const task = latest.current.videoTasks.filter(t => t.storyboardId === shot.id).sort((a,b) => b.id - a.id)[0] ?? tasks.current.get(shot.id);
     const chosen = page?.data.find(result => result.isSelected) ?? task?.results?.find(result => result.isSelected);
-    const video = chosen ? { id: chosen.id, url: chosen.videoUrl } : shot.currentVideoResultId ? { id: shot.currentVideoResultId, url: shot.currentVideoUrl } : null;
-    const fallback = task?.results?.find(result => result.videoUrl);
-    return { video: video ?? (fallback ? { id: fallback.id, url: fallback.videoUrl } : null), versions: page?.total, generating: isVideoGenerationActive(task), failed: task?.status === 'FAILED' };
+    const currentId = shot.currentVideoResultId;
+    const result = chosen ?? (currentId
+      ? page?.data.find(item => item.id === currentId) ?? task?.results?.find(item => item.id === currentId)
+      : task?.results?.find(item => item.videoUrl));
+    const video = result
+      ? { id: result.id, url: result.videoUrl, coverUrl: result.coverUrl }
+      : currentId ? {
+          id: currentId, url: shot.currentVideoUrl,
+          coverUrl: `/api/projects/${props.projectId}/ai-video-results/${currentId}/cover`,
+        } : null;
+    return { video, versions: page?.total, generating: isVideoGenerationActive(task), failed: task?.status === 'FAILED' };
   };
   const refreshCounts = useRef(new Set<string>());
   useEffect(() => {
@@ -307,7 +315,7 @@ export default function StoryboardToonflow(props: Props) {
           return [...new Map(result.filter((shot) => shot.episodeNo === episodeNo && (!shot.episodeId || (!item.legacy && shot.episodeId === item.id)))
             .map((shot) => [shot.id, shot])).values()];
         };
-        const entry = '/toonflow-editors/editor.js?view=20261219dark';
+        const entry = '/toonflow-editors/editor.js?view=20261219poster';
         const [stored, loaded, module] = await Promise.all([documentRequest, loadShots(), import(/* webpackIgnore: true */ entry) as Promise<{ mountEditor: MountEditor }>]);
         if (!live) return;
         saveState.current.revision = stored.revision;
@@ -578,7 +586,7 @@ export default function StoryboardToonflow(props: Props) {
   };
   return createPortal(
     <div className="toonflow-workbench dark" role="dialog" aria-modal="true" aria-label={props.target.kind === 'canvas' ? '本集画布' : '3D导演台'}>
-      <link rel="stylesheet" href="/toonflow-editors/editor.css?view=20261219dark" />
+      <link rel="stylesheet" href="/toonflow-editors/editor.css?view=20261219poster" />
       <div className="toonflow-workbench-mount" ref={target} />
       {loading && <div className="toonflow-workbench-status" role="status">正在加载… <button type="button" onClick={() => props.onBack()}>返回</button></div>}
       {problem && <div className="toonflow-workbench-status" role="alert">{problem}{' '}
