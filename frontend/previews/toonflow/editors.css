@@ -134,3 +134,16 @@
 .toon-chain-versions button[aria-pressed=true]{border-color:var(--toon-blue)}
 .toon-chain-snapshot{margin-top:8px;padding-top:8px;border-top:1px solid #373737}
 .toon-chain-snapshot details small{white-space:pre-wrap;overflow-wrap:anywhere}
+
+.episode-canvas .toon-image-generator .toon-node-body{max-height:354px;padding:6px 6px 9px;border-radius:14px}
+.toon-image-generator .mediaNodePreview img,.toon-gen-empty{height:204px}
+.toon-image-generator .toon-node-body strong{padding:8px 6px 2px;font-size:14px}
+.toon-gen-empty{display:grid;place-content:center;justify-items:center;gap:12px;color:#9b9da3;background:#19191c;border-radius:10px}
+.toon-gen-count{position:absolute;top:12px;right:12px;padding:4px 8px;color:white;border-radius:9px;background:#111b;pointer-events:none}
+.toon-voice-tools{display:flex;align-items:center;gap:5px;margin:4px 0}
+.toon-voice-tools :is(button,select){font-size:12px;background:#323236;color:#ddd;border:none;padding:4px 6px;border-radius:6px;cursor:pointer}
+.toon-voice-tools button:hover{background:#53535b}
+.toon-chain-voice small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vue-flow__node-chain-video .toon-media-body video{height:220px}
+.vue-flow__node-chain-tail .toon-media-body video{height:103px}
+.vue-flow__node-chain-video .toon-media-composer{bottom:calc(100% + 82px);top:auto}

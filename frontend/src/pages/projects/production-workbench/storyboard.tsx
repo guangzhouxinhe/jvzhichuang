@@ -3,6 +3,7 @@ import {
   type VisualPollTarget,
 } from './asset-visual-polling';
 import StoryboardCard from './StoryboardCard';
+import { selectedImageSettings } from './canvas-image-settings';
 import StoryboardToonflow, { type ToonflowTarget } from './StoryboardToonflow';
 import StoryboardPromptReferencePicker from './StoryboardPromptReferencePicker';
 import { StoryboardCardProvider } from './storyboard-card-context';
@@ -142,6 +143,8 @@ type ReferenceGenerationTarget = {
   variant: VisualVariant;
   primaryVariant?: VisualVariant | null;
   generationKey: string;
+  previousImages?: number[];
+  sourcePrompt?: string;
 };
 const successStatuses = ['SUCCESS', 'SUCCEEDED'];
 const terminalStoryboardBatchStatuses = new Set([
@@ -2118,8 +2121,9 @@ const ProductionWorkbenchStoryboard = () => {
   };
 
   const generateReferenceImage = async (
-    reference: StoryboardAssetReference,
+    reference: Pick<StoryboardAssetReference, 'assetType' | 'assetId' | 'variantId'>,
     generationKey: string,
+    canvas = false,
   ) => {
     if (!reference.assetId) return;
     const requestId = referenceGenerationRequestId.current + 1;
@@ -2134,17 +2138,18 @@ const ProductionWorkbenchStoryboard = () => {
     const asset = assets.find(
       (candidate) => candidate.id === reference.assetId,
     );
-    if (!asset) {
+    if (!asset && !canvas) {
       message.error('该资产不存在');
       return;
     }
     try {
-      let visual = asset.visual;
-      if (!visual?.variants.length) {
+      let visual = asset?.visual;
+      if (canvas || !visual?.variants.length) {
         const response = await queryAssetVisualWorkspace(
           projectId,
           reference.assetType,
           reference.assetId,
+          { selectedVariantId: reference.variantId ?? undefined },
         );
         visual = response.data;
         if (
@@ -2154,12 +2159,12 @@ const ProductionWorkbenchStoryboard = () => {
           return;
         setAssetVisuals((previous) => ({
           ...previous,
-          [`${reference.assetType}:${reference.assetId}`]: response.data,
+          [`${reference.assetType}:${reference.assetId}`]: mergeAssetVisualWorkspace(previous[`${reference.assetType}:${reference.assetId}`], response.data),
         }));
       }
       const variant =
         reference.variantId != null
-          ? visual?.variants.find((item) => item.id === reference.variantId)
+          ? [visual?.selectedVariant, ...(visual?.variants ?? [])].find((item) => item?.id === reference.variantId)
           : visual?.primaryVariant ||
             visual?.variants.find((item) => item.primary) ||
             visual?.variants.find((item) => item.usable) ||
@@ -2172,7 +2177,11 @@ const ProductionWorkbenchStoryboard = () => {
         );
         return;
       }
+      const current = () => referenceGenerationRequestId.current === requestId && visualProjectId.current === requestedProjectId;
+      const prior = canvas ? await selectedImageSettings(projectId, variant, imageModels, current).catch(() => undefined) : undefined;
+      if (!current()) return;
       setReferenceGenerationTarget({
+        previousImages: prior?.previousImages, sourcePrompt: prior?.values.prompt,
         assetType: reference.assetType,
         assetId: reference.assetId,
         variant,
@@ -2186,6 +2195,7 @@ const ProductionWorkbenchStoryboard = () => {
         modelId: configuredImageModelId,
         aspectRatio: project?.aspectRatio || '16:9',
         imageCount: 1,
+        ...prior?.values,
       });
     } catch {
       if (
@@ -2214,7 +2224,7 @@ const ProductionWorkbenchStoryboard = () => {
     }
     setReferenceGenerationSubmitting(true);
     try {
-      if (prompt !== (target.variant.prompt || '')) {
+      if (prompt !== (target.variant.prompt || '') && (!toonflow || prompt !== target.sourcePrompt)) {
         await updateVisualVariant(projectId, target.variant.id, {
           ...target.variant,
           prompt,
@@ -2485,6 +2495,53 @@ const ProductionWorkbenchStoryboard = () => {
     return <Empty description="项目不存在" />;
   }
 
+  const closeImageComposer = () => {
+    referenceGenerationRequestId.current += 1;
+    setReferenceGenerationTarget(undefined);
+    setReferenceGenerationSubmitting(false);
+  };
+  const imageComposer = (canvas?: { onCount: (count: number) => void; onBusy: (busy: boolean) => void; close: () => void }) => {
+    const primary = referenceGenerationTarget?.variant.primary ? referenceGenerationTarget.variant : referenceGenerationTarget?.primaryVariant;
+    const prior = referenceGenerationTarget?.previousImages;
+    return (
+          <AssetVariantGenerationModal
+            canvas={canvas && { ...canvas, usePrimary: prior ? prior.includes(primary?.currentImageResultId ?? -1) : !referenceGenerationTarget?.variant.primary,
+              referenceIds: prior?.filter(id => id !== primary?.currentImageResultId) ?? [] }}
+            disabled={canvas ? project?.capabilities?.canEdit !== true : undefined}
+            open={Boolean(referenceGenerationTarget)}
+            projectId={projectId}
+            onImageSelected={async () => {
+              const target = referenceGenerationTarget;
+              if (!target) return;
+              const response = await queryAssetVisualWorkspace(
+                projectId,
+                target.assetType,
+                target.assetId, { selectedVariantId: target.variant.id },
+              );
+              if (visualProjectId.current !== projectId) return;
+              setAssetVisuals((previous) => ({
+                ...previous,
+                [`${target.assetType}:${target.assetId}`]: response.data,
+              }));
+              await refreshAfterMutation();
+            }}
+            variant={referenceGenerationTarget?.variant}
+            assetType={referenceGenerationTarget?.assetType}
+            primaryVariant={referenceGenerationTarget?.primaryVariant}
+            imageModels={imageModels}
+            values={referenceGenerationValues}
+            submitting={referenceGenerationSubmitting}
+            onChange={(values) =>
+              setReferenceGenerationValues((previous) => ({
+                ...previous,
+                ...values,
+              }))
+            }
+            onCancel={canvas?.close ?? closeImageComposer}
+            onSubmit={submitReferenceVariantGeneration}
+          />
+    );
+  };
   return (
     <StoryboardCardProvider
       projectId={projectId}
@@ -3170,43 +3227,7 @@ const ProductionWorkbenchStoryboard = () => {
               </Flex>
             </Flex>
           </PointEstimateModal>
-          <AssetVariantGenerationModal
-            open={Boolean(referenceGenerationTarget)}
-            projectId={projectId}
-            onImageSelected={async () => {
-              const target = referenceGenerationTarget;
-              if (!target) return;
-              const response = await queryAssetVisualWorkspace(
-                projectId,
-                target.assetType,
-                target.assetId,
-              );
-              if (visualProjectId.current !== projectId) return;
-              setAssetVisuals((previous) => ({
-                ...previous,
-                [`${target.assetType}:${target.assetId}`]: response.data,
-              }));
-              await refreshAfterMutation();
-            }}
-            variant={referenceGenerationTarget?.variant}
-            assetType={referenceGenerationTarget?.assetType}
-            primaryVariant={referenceGenerationTarget?.primaryVariant}
-            imageModels={imageModels}
-            values={referenceGenerationValues}
-            submitting={referenceGenerationSubmitting}
-            onChange={(values) =>
-              setReferenceGenerationValues((previous) => ({
-                ...previous,
-                ...values,
-              }))
-            }
-            onCancel={() => {
-              referenceGenerationRequestId.current += 1;
-              setReferenceGenerationTarget(undefined);
-              setReferenceGenerationSubmitting(false);
-            }}
-            onSubmit={submitReferenceVariantGeneration}
-          />
+          {!toonflow && imageComposer()}
         </div>
       </div>
       {toonflow?.projectId === projectId && (
@@ -3215,6 +3236,13 @@ const ProductionWorkbenchStoryboard = () => {
           episodeTitle={episodeTitle} aspectRatio={project?.aspectRatio || undefined} editor={editor} promptFor={promptFor}
           videoModel={selectedVideoModel?.name} voiceLimit={selectedVideoModel?.constraints?.audio?.maxCount}
           settingsFor={settingsFor}
+          visuals={assetVisuals} generatingImages={generatingReferenceKeys} imageComposer={imageComposer}
+          imageOpen={Boolean(referenceGenerationTarget)} imageSubmitting={referenceGenerationSubmitting}
+          closeImage={closeImageComposer} openImage={(asset, key) => generateReferenceImage(asset, key, true)}
+          videoTasks={videoTasks} videoHistories={videoHistories} bindVideo={media.bindVideoResult}
+          videoControls={{ models: videoModels, modelId: selectedModelId, changeModel: changeSelectedModel,
+            canEdit: project?.capabilities?.canEdit === true, save: videoSettings.save, statuses: videoSettings.status,
+            preview: previewVideoOperations, generate: generateVideo, audio: referenceOptions.AUDIO }}
           promptOptions={(shot) => ({ characters, referenceThumbnails,
             renderReferencePicker: (onSelect, onVoice) => <StoryboardPromptReferencePicker
               projectId={projectId} storyboardId={shot.id} storyboardNo={shot.storyboardNo || shot.shotNo}

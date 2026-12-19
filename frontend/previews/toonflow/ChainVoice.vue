@@ -1,10 +1,14 @@
 <script setup>
 import { shortAudioError } from '../../src/utils/reference-audio';
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 
-const props = defineProps({ uses: Array, shots: Map, input: Object });
-const result = computed(() => props.input.effectiveVoice);
-const seconds = computed(() => (props.input.voice?.voice ?? result.value?.audio)?.durationSeconds);
+const props = defineProps({ uses: Array, shots: Map });
+defineEmits(['edit']);
+const scope = ref(props.uses[0]?.shotId);
+const use = computed(() => props.uses.find(item => item.shotId === scope.value) ?? props.uses[0]);
+const input = computed(() => use.value.input);
+const result = computed(() => input.value.effectiveVoice);
+const seconds = computed(() => (input.value.voice?.voice ?? result.value?.audio)?.durationSeconds);
 const status = computed(() => {
   const reasons = new Map();
   for (const { shotId, number, input } of props.uses) {
@@ -17,7 +21,7 @@ const status = computed(() => {
   return [...reasons].map(([reason, numbers]) => `${reason}：${[...numbers].join('、')} 镜`).join(' · ');
 });
 const preview = computed(() => {
-  const audio = props.input.voice?.voice;
+  const audio = input.value.voice?.voice;
   if (!audio || !Number.isSafeInteger(audio.resourceId) || audio.resourceId <= 0) return result.value?.audio?.previewUrl;
   if (audio.resourceType === 'SYSTEM_AUDIO_ASSET') return `/api/system-audio/${audio.resourceId}/playback`;
   if (!Number.isSafeInteger(audio.sourceProjectId) || audio.sourceProjectId <= 0) return undefined;
@@ -28,6 +32,11 @@ const preview = computed(() => {
 
 <template>
   <div class="toon-chain-voice">
+    <div class="toon-voice-tools nodrag nopan nowheel" @click.stop>
+      <select v-model="scope" aria-label="查看分镜音色"><option v-for="item in uses" :key="item.shotId" :value="item.shotId">分镜 {{ item.number }}</option></select>
+      <button type="button" @click="$emit('edit')">角色音色</button>
+      <button v-if="input.bound" type="button" @click="$emit('edit',use.shotId)">本镜音色</button>
+    </div>
     <small v-if="input.voice?.voiceMode === 'CONFLICT'">音色设置冲突</small>
     <small v-else-if="input.voice?.voiceMode === 'NONE'">本镜不用参考音色</small>
     <small v-else-if="input.voiceFailed">音色读取失败</small>
@@ -35,7 +44,7 @@ const preview = computed(() => {
     <small v-else-if="input.voice || result?.audio">
       {{ input.voice?.voice?.name || result?.audio?.name || '已指定' }} ·
       {{ seconds == null ? '时长待核实' : shortAudioError(seconds) || `${seconds} 秒` }}
-      <span class="toon-shot-description" :title="status">{{ status }}</span>
+      <span :title="status">{{ result?.overridden ? " · 本镜覆盖" : "" }}</span>
     </small>
     <small v-else>未配置参考音色</small>
     <audio v-if="preview" :src="preview" controls preload="none" class="nodrag nopan nowheel" aria-label="角色音色试听" @keydown.stop />

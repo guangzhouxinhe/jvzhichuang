@@ -9,27 +9,28 @@ export function inputIdFor(shotId, input) {
 }
 
 function sharedId(input, usageId) {
-  if (input.voiceInput) {
-    const audio = input.voice?.voice ?? input.effectiveVoice?.audio;
-    const key = audio?.resourceId
-      ? `${audio.sourceProjectId ?? 0}-${audio.resourceType}-${audio.resourceId}`
-      : input.voice?.voiceMode ?? (input.voiceFailed ? 'failed' : 'default');
-    return `voice-${input.characterId}-${key}`;
-  }
+  if (input.assetId && input.kind) return 'shared-binding-' + input.kind + '-' + input.assetId + '-' + (input.variantId ?? 'default');
   return input.binding?.assetId || input.sourceId ? `shared-${input.key}` : usageId;
 }
 
 const groups = [
   ['CHARACTER', '角色'], ['SCENE', '场景'], ['PROP', '道具'],
-  ['AUDIO', '音频 / 角色音色'], ['OTHER', '其他参考素材'],
+  ['OTHER', '其他参考素材'],
 ];
 const columns = 10;
 const pitch = 360;
 
-export function chainGraph(episode, composition, voices = new Map()) {
+export function chainGraph(episode, composition, voices = new Map(), origins = {}) {
   const nodes = [], edges = [], bands = [];
   const assets = new Map(), aliases = new Map(), uses = new Map();
   const shots = [...episode.shots].sort((a, b) => a.number - b.number);
+  const children = new Map();
+  const frames = origins.frames ?? {};
+  function derive(node, from) {
+    if (!children.has(from)) children.set(from, []);
+    children.get(from).push(node);
+    if (shotIds.has(from)) edge('video-' + from, node.id, 'derived');
+  }
   const shotIds = new Set(shots.map(shot => shot.id));
   function edge(source, target, relation, usageId) {
     edges.push({ id: `chain:${usageId ?? source}:${target}`, source, target,
@@ -37,12 +38,36 @@ export function chainGraph(episode, composition, voices = new Map()) {
       deletable: false, selectable: false, animated: false });
   }
   shots.forEach((shot, index) => {
+    aliases.set('shot-' + shot.id, 'video-' + shot.id);
+    const tail = origins.tails?.[shot.id];
+    if (tail?.sourceResultId) {
+      const id = 'tail-' + tail.sourceResultId + '-' + Number(tail.keepAudio);
+      if (!children.get(tail.from)?.some(n => n.id === id)) {
+        derive({ id, type: 'chain-tail', data: { tail, targetId: shot.id } }, tail.from);
+      }
+      edge(id, 'video-' + shot.id, 'continuation', id);
+    }
     for (const input of storyboardInputs(shot)) {
       const usageId = inputIdFor(shot.id, input);
       if (uses.has(usageId)) continue;
-      if (input.voiceInput && !input.voice && voices.has(usageId)) {
-        input.effectiveVoice = voices.get(usageId);
-        input.voiceFailed = !input.effectiveVoice;
+      if (input.kind === 'AUDIO') {
+        uses.set(usageId, { usageId, input, shotId: shot.id, number: shot.number });
+        if (input.voiceInput) {
+          const parent = assets.get(aliases.get(usageId.slice(0, -6)));
+          if (!parent) continue;
+          aliases.set(usageId, parent.id);
+          if (!input.voice && voices.has(usageId)) {
+            input.effectiveVoice = voices.get(usageId);
+            input.voiceFailed = !input.effectiveVoice;
+          }
+          parent.data.voices.push({ usageId, input, shotId: shot.id, number: shot.number });
+        }
+        continue;
+      }
+      if (input.assetId && !input.binding) {
+        const visual = shot.visuals?.[input.kind + ':' + input.assetId];
+        const variant = input.variantId ? visual?.variants?.find(item => item.id === input.variantId) : visual?.primaryVariant;
+        input.image = variant?.currentImageThumbnailUrl || variant?.currentImageUrl || input.image;
       }
       const id = sharedId(input, usageId);
       aliases.set(usageId, id);
@@ -51,15 +76,33 @@ export function chainGraph(episode, composition, voices = new Map()) {
       const use = { usageId, shotId: shot.id, number: shot.number ?? index + 1, input };
       uses.set(usageId, use);
       if (!assets.has(id)) {
-        assets.set(id, { id, type: 'chain-asset', data: { input, uses: [] } });
+        assets.set(id, { id, type: 'chain-asset', data: { input, uses: [], voices: [] } });
       }
       const data = assets.get(id).data;
       if (data.input.status && !input.status) data.input = input;
-      if (!data.uses.some(item => item.shotId === shot.id)) edge(id, `shot-${shot.id}`, 'reference', usageId);
+      if (!data.uses.some(item => item.shotId === shot.id)) edge(id, `video-${shot.id}`, 'reference', usageId);
       data.uses.push(use);
     }
   });
 
+  for (const [id, node] of assets) {
+    const { input, uses } = node.data;
+    if (input.sourceType !== 'VIDEO_FRAME') continue;
+    const frame = frames[input.sourceId];
+    if (!frame) continue;
+    input.image = frame.thumbnailUrl || input.image;
+    input.title = frame.name;
+    node.data.frame = true;
+    node.data.numbers = uses.map(use => use.number).join('、');
+    assets.delete(id);
+    derive(node, frame.from);
+  }
+  for (const id of origins.captures ?? []) {
+    const frame = frames[id];
+    if (!frame || [...uses.values()].some(u => u.input.sourceType === 'VIDEO_FRAME' && u.input.sourceId === id)) continue;
+    derive({ id: 'shared-VIDEO_FRAME-' + id, type: 'chain-asset', data: { frame: true,
+      input: { key: 'VIDEO_FRAME-' + id, title: frame.name, kind: 'IMAGE', sourceType: 'VIDEO_FRAME', sourceId: id, image: frame.thumbnailUrl } } }, frame.from);
+  }
   let top = 0;
   function band(label, count, height, width = Math.min(columns, count) * pitch) {
     bands.push({ label, top: top - 60, width, height: height + 60 });
@@ -69,22 +112,30 @@ export function chainGraph(episode, composition, voices = new Map()) {
     const row = [...assets.values()].filter(({ data }) =>
       (['CHARACTER', 'SCENE', 'PROP', 'AUDIO'].includes(data.input.kind) ? data.input.kind : 'OTHER') === kind);
     if (!row.length) continue;
+    const height = kind === 'OTHER' ? 240 : kind === 'CHARACTER' ? 404 : 320;
     row.forEach((node, i) => {
       node.data.numbers = [...new Set(node.data.uses.map(use => use.number))].join('、');
-      nodes.push({ ...node, position: { x: (i % columns) * pitch + 20, y: top + Math.floor(i / columns) * 240 } });
+      nodes.push({ ...node, position: { x: (i % columns) * pitch + 20, y: top + Math.floor(i / columns) * height } });
     });
-    band(`${label} · ${row.length}`, row.length, Math.ceil(row.length / columns) * 240 - 28);
+    band(`${label} · ${row.length}`, row.length, Math.ceil(row.length / columns) * height - 28);
   }
-  for (let start = 0; start < shots.length; start += columns) {
-    const row = shots.slice(start, start + columns);
-    row.forEach((shot, i) => {
-      const x = i * pitch;
-      nodes.push(
-        { id: `shot-${shot.id}`, type: 'shot', position: { x, y: top }, data: { shotId: shot.id } },
-        { id: `video-${shot.id}`, type: 'chain-video', position: { x, y: top + 386 }, data: { shotId: shot.id } });
-      edge(`shot-${shot.id}`, `video-${shot.id}`, 'generation');
+  if (shots.length) {
+    const start = top;
+    const width = Math.max(shots.length, children.get(undefined)?.length ?? 0);
+    shots.forEach((shot, index) => {
+      const x = index * pitch;
+      nodes.push({ id: 'video-' + shot.id, type: 'chain-video', position: { x, y: start }, data: { shotId: shot.id } });
+      for (const [i, node] of (children.get(shot.id) ?? []).entries()) {
+        nodes.push({ ...node, position: { x: x + 20, y: start + 382 + 224 * i } });
+      }
     });
-    band(`分镜 ${start + 1} – ${start + row.length}`, row.length, 700);
+    const depth = Math.max(0, ...shots.map(shot => children.get(shot.id)?.length ?? 0));
+    band('分镜视频 · ' + shots.length, shots.length, 344 + depth * 224, width * pitch);
+    const external = children.get(undefined) ?? [];
+    if (external.length) {
+      external.forEach((node, i) => { nodes.push({ ...node, position: { x: i * pitch, y: top } }); });
+      band('其他镜头参考', external.length, 220, external.length * pitch);
+    }
   }
   if (composition) {
     const target = `episode-video-${composition.version.id}`;
@@ -106,7 +157,7 @@ export function chainGraph(episode, composition, voices = new Map()) {
       edge(id, target, 'composition');
     }
     if (missing.length) band('历史合成来源', missing.length, Math.ceil(missing.length / columns) * 180);
-    const x = (Math.min(columns, Math.max(1, shots.length, missing.length)) - 1) * pitch / 2;
+    const x = (Math.max(1, shots.length, missing.length) - 1) * pitch / 2;
     nodes.push({ id: target, type: 'chain-episode', position: { x, y: top }, data: { items } });
   }
   return { nodes: nodes.map(node => ({ ...node, deletable: false })), edges, aliases, uses, bands };
@@ -121,8 +172,9 @@ export function canvasHandles(node) {
   const ports = {
     note: [['VIDEO', 'IMAGE', 'STRING', 'FILE'], 'STRING'],
     asset: [asset, asset],
-    'chain-asset': [null, media.includes(input) ? input : 'IMAGE'],
-    'chain-video': ['SHOT', 'VIDEO'],
+    'chain-asset': [data.frame ? 'VIDEO' : null, media.includes(input) ? input : 'IMAGE'],
+    'chain-video': [media, 'VIDEO'],
+    'chain-tail': ['VIDEO', 'VIDEO'],
     'chain-source': [null, 'VIDEO'],
     'chain-episode': ['VIDEO', null],
     shot: [media, 'SHOT'],
@@ -132,7 +184,7 @@ export function canvasHandles(node) {
   };
   const [target, source] = ports[type === 'draft' ? data.kind : type] ?? [];
   return [
-    ...(target ? [{ id: type === 'shot' ? 'references' : 'in', type: 'target', dataType: target }] : []),
+    ...(target ? [{ id: ['shot', 'chain-video'].includes(type) ? 'references' : 'in', type: 'target', dataType: target }] : []),
     ...(source ? [{ id: 'out', type: 'source', dataType: source }] : []),
   ];
 }
@@ -148,15 +200,15 @@ export function storyboardInputs(shot) {
   }
   const inputs = bindings.map((binding, index) => ({
     key: binding.assetId ? bindingKey(binding) : `binding-${binding.id ?? index}`, title: [binding.assetName || binding.sourceName, binding.variantName].filter(Boolean).join(' · ') || '未绑定素材',
-    kind: binding.assetType, characterId: binding.assetType === 'CHARACTER' ? binding.assetId : undefined,
+    kind: binding.assetType, assetId: binding.assetId, characterId: binding.assetType === 'CHARACTER' ? binding.assetId : undefined,
     variantId: binding.variantId, bindingId: binding.id, bound: Boolean(binding.id), speaking: speakers.has(binding.assetId),
     binding: { assetType: binding.assetType, assetId: binding.assetId, variantId: binding.variantId,
       referenceRole: binding.referenceRole, sourceName: binding.sourceName },
-    image: binding.imageThumbnailUrl || binding.imageUrl, original: binding.imageUrl,
-    status: binding.resolutionStatus === 'SCENE_INCLUDED' ? '随场景图使用' : binding.resolutionStatus !== 'RESOLVED' || !binding.imageUrl ? '参考图未就绪' : '',
+    count: binding.count, image: binding.imageThumbnailUrl || binding.imageUrl, original: binding.imageUrl,
+    status: binding.taskStatus || (binding.resolutionStatus === 'SCENE_INCLUDED' ? '随场景图使用' : binding.resolutionStatus !== 'RESOLVED' || !binding.imageUrl ? '点击生成图片' : ''),
   }));
   for (const [id, name] of speakers) {
-    if (!inputs.some(input => input.characterId === id)) inputs.push({ key: `speaker-${id}`, kind: 'CHARACTER', title: name || '台词角色', characterId: id, speaking: true });
+    if (!inputs.some(input => input.characterId === id)) inputs.push({ key: `speaker-${id}`, kind: 'CHARACTER', assetId: id, title: name || '台词角色', characterId: id, speaking: true });
   }
   const seen = new Set();
   for (const node of nodes) {
@@ -164,13 +216,18 @@ export function storyboardInputs(shot) {
     const key = `${node.sourceType}-${node.sourceId}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    inputs.push({ key, title: node.displayName || '参考素材', kind: node.mediaType, sourceType: node.sourceType, sourceId: node.sourceId,
+    const visual = node.sourceType === 'ASSET_VISUAL_VARIANT' && node.assetType && node.assetId;
+    inputs.push({ key, title: node.displayName || '参考素材', kind: visual ? node.assetType : node.mediaType,
+      assetId: visual ? node.assetId : undefined, variantId: visual ? node.sourceId : undefined,
+      characterId: visual && node.assetType === 'CHARACTER' ? node.assetId : undefined,
+      speaking: visual && speakers.has(node.assetId), sourceType: node.sourceType, sourceId: node.sourceId,
       image: shot.thumbnails?.get(`${node.sourceType}:${node.sourceId}`)
         || (node.sourceType === 'STORYBOARD_FIRST_FRAME' && node.sourceId === shot.id ? shot.firstFrame : undefined) });
   }
   const result = [];
   for (const input of inputs) {
-    if (!input.key.startsWith('speaker-')) result.push(input);
+    if (input.key.startsWith('speaker-') && inputs.some(other => other !== input && other.characterId === input.characterId)) continue;
+    result.push(input);
     if (input.characterId) {
       result.push({
         key: `${input.key}-voice`, parentBindingId: input.bindingId, kind: 'AUDIO', title: `${input.title} · 角色音色`, characterId: input.characterId,

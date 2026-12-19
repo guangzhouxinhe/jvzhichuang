@@ -1,12 +1,12 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { IconVideo } from '@tabler/icons-vue';
 import MediaNodeShell from './vendor/canvas/MediaNodeShell.vue';
 import MediaNodePreview from './vendor/canvas/MediaNodePreview.vue';
 import CanvasMediaToolbar from './vendor/canvas/CanvasMediaToolbar.vue';
 
-const props = defineProps({ shot: Object, versions: Function, task: Function, focused: Boolean, saveMaterial: Function, openVideoFrame: Function, openVideoAudio: Function, downloadVideo: Function });
-const emit = defineEmits(['fullscreen', 'error', 'saved', 'downloaded']);
+const props = defineProps({ shot: Object, bindVideo: Function, versions: Function, task: Function, focused: Boolean, saveMaterial: Function, openVideoFrame: Function, openVideoAudio: Function, downloadVideo: Function });
+const emit = defineEmits(['fullscreen', 'error', 'saved', 'downloaded', 'director', 'continue']);
 const open = ref(false);
 const page = ref(null);
 const selected = ref(null);
@@ -57,6 +57,14 @@ function toggleHistory() {
   if (open.value) open.value = false;
   else list(page.value?.current ?? 1);
 }
+watch(() => props.shot.video?.id, () => { selected.value = null; detail.value = null; if (open.value) list(1); });
+watch(() => props.focused, focused => { if (!focused) { open.value = false; selected.value = null; detail.value = null; } });
+async function bind() {
+  if (!selected.value || saving.value) return;
+  saving.value = true;
+  try { await props.bindVideo(selected.value.id, props.shot.id); list(1); }
+  finally { saving.value = false; }
+}
 function show(result) {
   selected.value = result;
   detail.value = null;
@@ -68,6 +76,8 @@ onBeforeUnmount(() => controller?.abort());
 <template>
   <MediaNodeShell :label="`分镜 ${shot.number} · 生成视频`" :icon="IconVideo" :focused="focused" :detail="source ? mediaSize : ''">
     <template #top>
+      <button type="button" @click.stop="$emit('continue')">视频续写</button>
+      <button type="button" @click.stop="$emit('director')">3D导演台</button>
       <CanvasMediaToolbar :source="source" :library="Boolean(resultId && saveMaterial)" :history="Boolean(versions)" :busy="saving"
         :managed-download="Boolean(resultId && downloadVideo)" @download="download"
         :extract="Boolean(resultId && openVideoAudio)" :frames="Boolean(resultId && openVideoFrame)"
@@ -77,12 +87,15 @@ onBeforeUnmount(() => controller?.abort());
     <MediaNodePreview v-if="source" :src="source.preview" @resolution="mediaSize = $event">
       <video :src="source.preview" class="nodrag nopan nowheel" controls playsinline preload="none" aria-label="分镜视频" @keydown.stop />
     </MediaNodePreview>
-    <small v-else>暂无分镜生成视频</small>
+    <div v-else class="toon-gen-empty"><IconVideo :size="38" />{{ shot.generating ? '正在生成视频…' : '点击生成视频' }}</div>
+    <span v-if="shot.versions != null" class="toon-gen-count">{{ shot.versions }} 版</span>
+    <small v-if="shot.generating || shot.failed">{{ shot.generating ? '生成中…' : '生成失败，可重新生成' }}</small>
     <template v-if="open" #bottom>
       <div class="toon-chain-scroll">
       <small v-if="busy">正在读取…</small><small v-else-if="error" role="status">{{ error }}</small>
       <div v-if="page" class="toon-chain-versions">
         <button v-for="result in page.data" :key="result.id" type="button" :aria-pressed="selected?.id === result.id" :disabled="busy" @click="show(result)">视频 #{{ result.id }}{{ result.isSelected ? ' · 当前' : '' }}</button>
+        <button v-if="bindVideo && selected && selected.id !== shot.video?.id" type="button" :disabled="saving" @click.stop="bind">设为当前视频</button>
         <small v-if="!page.data.length">暂无历史版本</small>
         <button v-if="page.current > 1" type="button" :disabled="busy" @click="list(page.current - 1)">上一页</button>
         <button v-if="page.current * page.pageSize < page.total" type="button" :disabled="busy" @click="list(page.current + 1)">下一页</button>

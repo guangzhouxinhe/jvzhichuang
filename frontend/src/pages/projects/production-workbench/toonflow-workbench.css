@@ -3,10 +3,28 @@
 .toonflow-vue-root{width:100%;height:100%}
 .toonflow-vue-root .episode-canvas{position:absolute;inset:0}
 .toonflow-workbench-status{position:absolute;z-index:30;top:64px;left:50%;transform:translateX(-50%);background:#292929;color:#fff;padding:10px 14px;border:1px solid #555;border-radius:8px;max-width:90vw}
-.toonflow-workbench-prompt{position:absolute;z-index:32;right:16px;top:72px;width:min(520px,calc(100% - 32px));max-height:calc(100% - 96px);overflow:auto;background:#fff;color:#222;padding:16px;border:1px solid #ddd;border-radius:8px;box-shadow:0 5px 18px #0004}
-.toonflow-workbench-prompt header{margin-bottom:10px;font-weight:600}
-.toonflow-shot-field{display:grid;gap:4px;margin-bottom:8px}
-.toonflow-shot-field :is(textarea,input){padding:5px 8px;border:1px solid #aaa;border-radius:5px;color:inherit;background:#fff}
+
+.canvas-node-panel{position:fixed;left:0;top:0;z-index:22;box-sizing:border-box;width:min(718px,calc(100vw - 24px));max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;background:white;color:#27292d;border:1px solid #ddd;border-radius:18px;box-shadow:0 10px 36px #0004;--app-color-text:#27292d;--app-color-bg-container:white;--app-color-text-secondary:#60656c;--app-color-border:#e4e5ed;color-scheme:light;font-size:13px}
+.canvas-video-composer,.canvas-loading{padding:14px 16px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.canvas-node-panel .storyboard-prompt-editor{min-height:118px;max-height:205px;line-height:1.75;color:#222;background:#fff;font-size:15px;padding:6px;outline-color:#9dbafd;white-space:pre-wrap;overflow-wrap:anywhere}
+.canvas-node-panel .expanded .storyboard-prompt-editor{min-height:300px;max-height:55vh}
+.canvas-node-panel [role=alert]{color:#b1242f}
+.canvas-node-panel .canvas-gen-tools{display:flex;flex-wrap:wrap;gap:7px;align-items:center;width:100%}
+.canvas-gen-tools>span,.canvas-gen-tools>label{font-size:12px;color:#61646d}
+.canvas-gen-tools>label{display:inline-flex;gap:4px;align-items:center}
+.canvas-gen-tools>button:last-child{margin-left:auto}
+.canvas-node-panel :is(.canvas-gen-tools,.canvas-gen-strip) :is(button:not(.ant-btn),select){max-width:175px;background:#f4f5f7;color:#252831;cursor:pointer;border:0;border-radius:8px;padding:6px 9px;min-height:30px;font-size:13px}
+.canvas-node-panel .canvas-gen-tools button:not(.ant-btn):hover{background:#e8eaf1}
+.canvas-node-panel :disabled{cursor:default;opacity:.6}
+.canvas-node-panel .canvas-gen-strip{display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:thin;padding:2px 0}
+.canvas-gen-strip>*{flex:none;white-space:nowrap}
+.canvas-gen-strip>span{max-width:105px;overflow:hidden;text-overflow:ellipsis;color:#565d6a;background:#f3f5f8;border-radius:8px}
+.canvas-gen-strip img{display:block;width:52px;height:52px;object-fit:cover;border-radius:8px}
+.canvas-history-preview{width:100%;max-height:240px;object-fit:contain}
+.canvas-node-panel .video-continuation-summary{max-width:300px;flex-wrap:wrap;color:#535a68}
+.canvas-node-panel textarea{color:#27292d;background:white}
+.canvas-shot-fields summary{color:#69707b;cursor:pointer;font-size:12px}
+.toonflow-shot-field{display:grid;gap:4px;margin-top:8px}
+.toonflow-shot-field :is(textarea,input){padding:5px 8px;border:1px solid #ddd;border-radius:6px;color:inherit;background:#fff}
 .toonflow-shot-field input{max-width:120px}
-.toonflow-workbench-prompt footer{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
-.toonflow-workbench-status button,.toonflow-workbench-prompt button:not([class]){cursor:pointer;border:1px solid #777;border-radius:5px;padding:4px 8px}
+.toonflow-workbench-status button{cursor:pointer;border:1px solid #777;border-radius:5px;padding:4px 8px}

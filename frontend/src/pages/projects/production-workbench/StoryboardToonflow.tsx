@@ -10,7 +10,13 @@ import { createCreation, getCreation, getCreationDownload } from '@/pages/free-c
 import { loadCreationModels } from '@/pages/free-creation/service';
 import { draftError, newDraft, requestFromDraft } from '@/pages/free-creation/draft';
 import type { VideoGenerationSettings } from './useStoryboardVideoSettings';
-import MaterialPromptEditor from './MaterialPromptEditor';
+import CanvasNodePanel from './CanvasNodePanel';
+import CanvasVideoComposer, { type CanvasVideoControls } from './CanvasVideoComposer';
+import CharacterVoiceModal from './CharacterVoiceModal';
+import { isVideoGenerationActive } from './StoryboardVideoGenerationStatus';
+import { loadCanvasFrames, loadCanvasTail, type CanvasOrigins } from './canvas-origins';
+import { queryAiImageResults, queryStoryboardMedia, type AssetVisualWorkspace } from './service';
+import type MaterialPromptEditor from './MaterialPromptEditor';
 import { downloadAiVideoResult, queryStoryboardEditorPage, type AiVideoResult, type AiVideoTask, type ApiResponse, type EpisodeComposeItem, type EpisodeVideoVersion, type StoryboardAssetReference, type StoryboardPromptDocument, type StoryboardShot } from './service';
 import { bindStoryboardImageUpload } from './storyboard-image-upload';
 import { getReferenceDisplayFields, getStoryboardPrompt, getStoryboardScriptText } from './storyboard-model';
@@ -28,7 +34,19 @@ type MountEditor = (node: HTMLElement, kind: ToonflowTarget['kind'], props: Reco
 type PromptEditorProps = ComponentProps<typeof MaterialPromptEditor>;
 const pageSize = 50;
 
+type AssetChoice = Pick<StoryboardAssetReference, 'assetType' | 'assetId' | 'variantId'>;
 type Props = {
+  visuals: Record<string, AssetVisualWorkspace>;
+  videoTasks: AiVideoTask[];
+  videoHistories: Record<number, MediaPage<AiVideoResult>>;
+  bindVideo: (resultId: number, shotId: number) => Promise<void>;
+  videoControls: CanvasVideoControls;
+  generatingImages: Set<string>;
+  imageOpen: boolean;
+  imageSubmitting: boolean;
+  openImage: (choice: AssetChoice, key: string) => Promise<void>;
+  closeImage: () => void;
+  imageComposer: (options: { onCount: (count: number) => void; onBusy: (busy: boolean) => void; close: () => void }) => React.ReactNode;
   target: ToonflowTarget;
   projectId: number;
   projectName?: string;
@@ -63,7 +81,21 @@ export default function StoryboardToonflow(props: Props) {
   const [problem, setProblem] = useState('');
   const [retry, setRetry] = useState(0);
   const [selected, setSelected] = useState<StoryboardShot>();
-  const [frameCapture, setFrameCapture] = useState<{ resultId: number; storyboardNo: number; from?: string }>();
+  const [nodeId, setNodeId] = useState('');
+  const [imageLoading, setImageLoading] = useState(false);
+  const [voice, setVoice] = useState<{ characterId: number; characterName: string; shotId?: number; variantId?: number }>();
+  const [continuationOpen, setContinuationOpen] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const activeNode = useRef('');
+  const selection = useRef(0);
+  const imageBusy = useRef(false);
+  const voiceRevision = useRef(0);
+  const counts = useRef(new Map<number, number>());
+  const origins = useRef<CanvasOrigins>({ frames: {}, tails: {} });
+  const refreshTail = useRef<(id: number) => void>(() => undefined);
+  const tasks = useRef(new Map<number, AiVideoTask>());
+  const histories = useRef(new Map<number, MediaPage<AiVideoResult>>());
+  const [frameCapture, setFrameCapture] = useState<{ resultId: number; storyboardNo: number; from?: string; shotId?: number }>();
   const [audioExtraction, setAudioExtraction] = useState<{ resultId: number; sourceName: string; from?: string }>();
   const [submitting, setSubmitting] = useState(false);
   const [promptError, setPromptError] = useState('');
@@ -88,6 +120,10 @@ export default function StoryboardToonflow(props: Props) {
   const storageKind = props.target.kind === 'canvas' && props.target.legacy ? 'canvas-legacy' : props.target.kind;
   const url = `/api/projects/${props.projectId}/storyboard-documents/${storageKind}/${props.target.id}`;
 
+  const redraw = () => { if (canvasDisplay.current) mounted.current?.update(canvasDisplay.current()); };
+  const closeImage = () => {
+    latest.current.closeImage(); imageBusy.current = false; setImageLoading(false);
+  };
   const savePrompt = async () => {
     if (pendingPrompt.current) return pendingPrompt.current;
     const shot = dirtyPrompt.current;
@@ -114,7 +150,7 @@ export default function StoryboardToonflow(props: Props) {
       const saved = await task;
       if (saved) {
         savedShotFields.current.set(shot.id, { ...fields, editVersion: editor.editVersionFor(shot.id) });
-        if (canvasDisplay.current) mounted.current?.update(canvasDisplay.current());
+        redraw();
         dirtyPrompt.current = undefined;
         setSelected(undefined);
       } else setPromptError(editor.getStatus(shot.id) === 'conflict'
@@ -164,7 +200,8 @@ export default function StoryboardToonflow(props: Props) {
   };
 
   const back = async (id?: number, position?: number) => {
-    if (saveState.current.upload) return;
+    if (saveState.current.upload || imageBusy.current || latest.current.imageSubmitting) return;
+    closeImage();
     if (await savePrompt() && await flush()) latest.current.onBack(id, position);
   };
 
@@ -192,6 +229,41 @@ export default function StoryboardToonflow(props: Props) {
       state.upload = false;
     }
   };
+
+  useEffect(() => {
+    redraw();
+  }, [props.visuals, props.videoTasks, props.videoHistories, props.generatingImages, props.videoModel, props.videoControls.statuses]);
+
+  const videoState = (shot: StoryboardShot) => {
+    const page = latest.current.videoHistories[shot.id] ?? histories.current.get(shot.id);
+    const task = latest.current.videoTasks.filter(t => t.storyboardId === shot.id).sort((a,b) => b.id - a.id)[0] ?? tasks.current.get(shot.id);
+    const chosen = page?.data.find(result => result.isSelected) ?? task?.results?.find(result => result.isSelected);
+    const video = chosen ? { id: chosen.id, url: chosen.videoUrl } : shot.currentVideoResultId ? { id: shot.currentVideoResultId, url: shot.currentVideoUrl } : null;
+    const fallback = task?.results?.find(result => result.videoUrl);
+    return { video: video ?? (fallback ? { id: fallback.id, url: fallback.videoUrl } : null), versions: page?.total, generating: isVideoGenerationActive(task), failed: task?.status === 'FAILED' };
+  };
+  const refreshCounts = useRef(new Set<string>());
+  useEffect(() => {
+    const abort = new AbortController();
+    for (const key of refreshCounts.current) {
+      if (props.generatingImages.has(key)) continue;
+      const targetId = Number(key.split('-').pop());
+      if (targetId) void queryAiImageResults(props.projectId, { targetType: 'VISUAL_VARIANT', targetId, current: 1, pageSize: 1 }, abort.signal)
+        .then(({ data }) => { if (!abort.signal.aborted) { counts.current.set(targetId, data.total); redraw(); } }).catch(() => undefined);
+    }
+    refreshCounts.current = props.generatingImages;
+    return () => abort.abort();
+  }, [props.generatingImages, props.projectId]);
+  const bindings = (shot: StoryboardShot) => (shot.assetReferences ?? []).map(binding => {
+    const visual = latest.current.visuals[binding.assetType + ':' + binding.assetId];
+    const variant = binding.variantId ? [visual?.selectedVariant, ...(visual?.variants ?? []), visual?.primaryVariant].find(item => item?.id === binding.variantId) : visual?.primaryVariant;
+    const key = 'shared-binding-' + binding.assetType + '-' + binding.assetId + '-' + (binding.variantId ?? 'default');
+    const pending = latest.current.generatingImages.has(key) || variant?.generationStatus === 'GENERATING';
+    const resolved = variant?.currentImageUrl && binding.variantId && binding.resolutionStatus !== 'SCENE_INCLUDED';
+    return { ...binding, ...(resolved ? { imageUrl: variant.currentImageUrl, imageThumbnailUrl: variant.currentImageThumbnailUrl, resolutionStatus: 'RESOLVED' as const } : {}),
+      count: counts.current.get(binding.variantId ?? variant?.id ?? 0),
+      taskStatus: pending ? '图片生成中…' : variant?.generationStatus === 'FAILED' ? '生成失败，可重新生成' : undefined };
+  });
 
   useEffect(() => {
     const abort = new AbortController();
@@ -225,7 +297,7 @@ export default function StoryboardToonflow(props: Props) {
           return [...new Map(result.filter((shot) => shot.episodeNo === episodeNo && (!shot.episodeId || (!item.legacy && shot.episodeId === item.id)))
             .map((shot) => [shot.id, shot])).values()];
         };
-        const entry = '/toonflow-editors/editor.js?view=20261219';
+        const entry = '/toonflow-editors/editor.js?view=20261219g2';
         const [stored, loaded, module] = await Promise.all([documentRequest, loadShots(), import(/* webpackIgnore: true */ entry) as Promise<{ mountEditor: MountEditor }>]);
         if (!live) return;
         saveState.current.revision = stored.revision;
@@ -237,20 +309,48 @@ export default function StoryboardToonflow(props: Props) {
             return { id: shot.id, number: chain ? index + 1 : shot.storyboardNo || shot.shotNo, description: shot.visualDescription,
             title: shot.scene || latest.current.episodeTitle, duration: shot.durationSeconds,
             prompt: editor.drafts.get(shot.id)?.videoPrompt ?? getStoryboardPrompt(shot),
-            ...(chain ? { bindings: shot.assetReferences ?? [],
+            ...(chain ? { bindings: bindings(shot),
               document: latest.current.promptFor(shot),
               thumbnails: latest.current.promptOptions(shot).referenceThumbnails,
+              visuals: latest.current.visuals,
               firstFrame: shot.firstFrameThumbnailUrl || shot.firstFrameUrl,
               model: latest.current.videoModel, voiceLimit: latest.current.voiceLimit,
               ratio: latest.current.aspectRatio,
               settings: latest.current.settingsFor(shot),
-              video: shot.currentVideoResultId ? { id: shot.currentVideoResultId, url: shot.currentVideoUrl } : null,
+              ...videoState(shot),
             } : {}),
           }; }) });
         if (chain) canvasDisplay.current = () => ({ episode: display() });
+        const chooseNode = async (node = '', id?: number, asset?: AssetChoice, continuation = false) => {
+          if (imageBusy.current || latest.current.imageSubmitting) return false;
+          if (node && activeNode.current === node && (asset ? latest.current.imageOpen : dirtyPrompt.current?.id === id)) {
+            if (continuation) setContinuationOpen(true);
+            return true;
+          }
+          const revision = ++selection.current;
+          if (!await savePrompt() || revision !== selection.current || !live) return false;
+          closeImage();
+          activeNode.current = node;
+          setNodeId(node); setContinuationOpen(continuation);
+          if (asset) {
+            setImageLoading(true);
+            try { await latest.current.openImage(asset, node); }
+            finally { if (live && revision === selection.current) setImageLoading(false); }
+          } else if (id) {
+            const shot = loaded.find(entry => entry.id === id);
+            if (!shot) return false;
+            const fields = savedShotFields.current.get(id) ?? shot;
+            setDescription(fields.visualDescription);
+            setDuration(fields.durationSeconds == null ? '' : String(fields.durationSeconds));
+            setPromptError(''); setSelected({ ...shot, ...fields });
+          }
+          return true;
+        };
         const host = await module.mountEditor(element, item.kind, item.kind === 'canvas' ? {
           episode: display(), layout: stored.data, onLayout: changeDocument, projectId,
-          chain,
+          chain, chooseNode, origins: origins.current,
+          editVoice: (characterId: number, characterName: string, shotId?: number, variantId?: number) => setVoice({ characterId, characterName, shotId, variantId }),
+          bindVideo: (resultId: number, shotId: number) => latest.current.bindVideo(resultId, shotId),
           loadCreationModels: () => loadCreationModels(abort.signal),
           submitCreation: async (data: CanvasCreation) => {
             const model = (await loadCreationModels(abort.signal)).find(candidate => candidate.id === data.modelId && candidate.serviceType === data.mediaType);
@@ -289,7 +389,7 @@ export default function StoryboardToonflow(props: Props) {
           saveMaterial: (reference: CanvasReference) => saveCanvasMaterial(projectId, reference),
           openVideoFrame: (resultId: number, shotId?: number, from?: string) => {
             const shot = loaded.find(entry => entry.id === shotId);
-            setFrameCapture({ resultId, storyboardNo: shot?.storyboardNo || shot?.shotNo || 0, from });
+            setFrameCapture({ resultId, shotId, storyboardNo: shot?.storyboardNo || shot?.shotNo || 0, from });
           },
           openVideoAudio: (resultId: number, shotId?: number, from?: string) => {
             const shot = loaded.find(entry => entry.id === shotId);
@@ -299,7 +399,7 @@ export default function StoryboardToonflow(props: Props) {
             if (!await savePrompt()) throw new Error('请先保存当前分镜修改。');
             const shot = loaded.find(entry => entry.id === id);
             if (!shot) throw new Error('找不到当前分镜。');
-            if ('bindingId' in reference && reference.bindingId) {
+            if ('bindingId' in reference && (reference.bindingId || (add && reference.binding?.assetId))) {
               const endpoint = `storyboards/${id}/asset-references`;
               const current = await get<StoryboardAssetReference[]>(endpoint);
               const incoming = reference.binding;
@@ -367,18 +467,10 @@ export default function StoryboardToonflow(props: Props) {
               params: { mediaType, current, keyword, pageSize: 12 }, signal, skipErrorHandler: true,
             })).items,
           onBack: (id?: number) => void back(id, id === undefined ? undefined : loaded.findIndex((shot) => shot.id === id)),
-          onEdit: async (id: number) => {
-            if (dirtyPrompt.current?.id === id || !await savePrompt()) return;
-            const shot = loaded.find((entry) => entry.id === id);
-            if (!shot) return;
-            const fields = savedShotFields.current.get(id) ?? shot;
-            setDescription(fields.visualDescription);
-            setDuration(fields.durationSeconds === undefined || fields.durationSeconds === null ? '' : String(fields.durationSeconds));
-            setPromptError(''); setSelected({ ...shot, ...fields });
-          },
+          onEdit: (id: number) => chooseNode('video-' + id, id),
           onDirector: async (id: number) => {
             const shot = loaded.find((candidate) => candidate.id === id);
-            if (shot && await savePrompt() && await flush()) latest.current.onDirector({ ...shot, ...savedShotFields.current.get(id) });
+            if (shot && await chooseNode() && await flush()) latest.current.onDirector({ ...shot, ...savedShotFields.current.get(id) });
           },
         } : {
           document: stored.data, format: latest.current.aspectRatio,
@@ -389,6 +481,53 @@ export default function StoryboardToonflow(props: Props) {
         if (!live) { host.unmount(); return; }
         mounted.current = host;
         setLoading(false);
+        if (chain) {
+          const updateOrigins = () => { if (live) host.update({ origins: { ...origins.current } }); };
+          const signal = abort.signal;
+          void loadCanvasFrames(projectId, episodeNo, loaded, signal).then(frames => {
+            if (!live) return;
+            origins.current.frames = { ...frames, ...origins.current.frames }; updateOrigins();
+          }).catch(() => undefined);
+          const revisions = new Map<number, number>();
+          const refresh = async (id: number, attempt = 0) => {
+            const version = (revisions.get(id) ?? 0) + 1;
+            revisions.set(id, version);
+            const current = () => live && version === revisions.get(id);
+            const tail = await loadCanvasTail(projectId, id, loaded, signal).catch(() => null);
+            if (!current() || tail === null) return;
+            if (tail) origins.current.tails[id] = tail;
+            else delete origins.current.tails[id];
+            if (attempt || tail || version > 1) updateOrigins();
+            if (tail && !tail.previewUrl && tail.status === '准备中…' && attempt < 60) {
+              setTimeout(() => { if (current()) void refresh(id, attempt + 1); }, 3000);
+            }
+          };
+          refreshTail.current = refresh;
+          const queue = loaded.map(shot => shot.id);
+          const variants = [...new Set(loaded.flatMap(shot => shot.assetReferences?.flatMap(ref => ref.variantId ? [ref.variantId] : []) ?? []))];
+          const loadMetadata = async () => {
+            while (live && queue.length) await refresh(queue.shift() as number);
+            while (live && variants.length) {
+              const targetId = variants.shift() as number;
+              const result = await queryAiImageResults(projectId, { targetType: 'VISUAL_VARIANT', targetId, current: 1, pageSize: 1 }, signal).catch(() => undefined);
+              if (result?.data) counts.current.set(targetId, result.data.total);
+            }
+          };
+          void Promise.all(Array.from({ length: 4 }, loadMetadata)).then(() => { if (live) redraw(); });
+          const loadMedia = async (ids: number[]) => {
+            if (!ids.length || !live) return;
+            const { data } = await queryStoryboardMedia(projectId, ids, signal);
+            if (!live || !data) return;
+            for (const page of data.videoHistory ?? []) histories.current.set(page.storyboardId, page);
+            for (const task of data.videoTasks) {
+              if ((tasks.current.get(task.storyboardId)?.id ?? 0) <= task.id) tasks.current.set(task.storyboardId, task);
+            }
+            redraw();
+            const active = ids.filter(id => isVideoGenerationActive(tasks.current.get(id)) && !latest.current.videoHistories[id]);
+            if (active.length) setTimeout(() => { void loadMedia(active).catch(() => undefined); }, 5000);
+          };
+          for (let i = 0; i < loaded.length; i += 100) void loadMedia(loaded.slice(i, i + 100).map(shot => shot.id)).catch(() => undefined);
+        }
         const unsubscribe = item.kind === 'canvas'
           ? loaded.map((shot) => editor.drafts.subscribe(shot.id, () => host.update({ episode: display() })))
           : [];
@@ -400,6 +539,7 @@ export default function StoryboardToonflow(props: Props) {
     void load();
     return () => {
       live = false;
+      if (chain) latest.current.closeImage();
       abort.abort();
       window.removeEventListener('beforeunload', beforeUnload);
       clearTimeout(saveState.current.timer);
@@ -417,9 +557,18 @@ export default function StoryboardToonflow(props: Props) {
     props.editor.updateDraft(selected.id, { videoPrompt, promptDocument });
   };
 
+  const videoShot = selected && { ...selected, assetReferences: bindings(selected) };
+  const saveVideo = async (generate: boolean) => {
+    if (!videoShot || submitting || generating) return;
+    if (!await savePrompt()) return;
+    if (!generate) return;
+    setGenerating(true);
+    try { await latest.current.videoControls.generate({ ...videoShot, ...savedShotFields.current.get(videoShot.id) }); }
+    finally { setGenerating(false); }
+  };
   return createPortal(
     <div className="toonflow-workbench dark" role="dialog" aria-modal="true" aria-label={props.target.kind === 'canvas' ? '本集画布' : '3D导演台'}>
-      <link rel="stylesheet" href="/toonflow-editors/editor.css?view=20261219" />
+      <link rel="stylesheet" href="/toonflow-editors/editor.css?view=20261219g2" />
       <div className="toonflow-workbench-mount" ref={target} />
       {loading && <div className="toonflow-workbench-status" role="status">正在加载… <button type="button" onClick={() => props.onBack()}>返回</button></div>}
       {problem && <div className="toonflow-workbench-status" role="alert">{problem}{' '}
@@ -439,17 +588,43 @@ export default function StoryboardToonflow(props: Props) {
       {!loading && !problem && props.target.kind === 'canvas' && shots.length === 0 && <div className="toonflow-workbench-status" role="status">本集暂无分镜</div>}
       {frameCapture && <VideoFrameCaptureModal projectId={props.projectId}
         resultId={frameCapture.resultId} storyboardNo={frameCapture.storyboardNo} onClose={() => setFrameCapture(undefined)}
-        onSaved={frame => mounted.current?.update({ addedMedia: { from: frameCapture.from,
-          name: `视频 #${frameCapture.resultId} · ${frame.timeSeconds.toFixed(2)} 秒截帧`,
+        onSaved={frame => {
+          const name = '视频 #' + frame.sourceVideoResultId + ' · ' + frame.timeSeconds.toFixed(2) + ' 秒截帧';
+          origins.current.frames[frame.id] = { name, thumbnailUrl: frame.thumbnailUrl, from: frameCapture.shotId };
+          mounted.current?.update({ origins: { ...origins.current }, addedMedia: { frameId: frame.id, from: frameCapture.from,
+          name,
           reference: { kind: 'IMAGE', id: frame.id, resourceType: 'AI_IMAGE_RESULT', category: 'VIDEO_FRAME' },
-        } })} />}
+        } }); }} />}
       {audioExtraction && <VideoAudioExtractionModal projectId={props.projectId} projectName={props.projectName}
         resultId={audioExtraction.resultId} sourceName={audioExtraction.sourceName} onClose={() => setAudioExtraction(undefined)}
         onSaved={audio => mounted.current?.update({ addedMedia: { from: audioExtraction.from, name: audio.name,
           reference: { kind: 'AUDIO', id: audio.resourceId, resourceType: audio.resourceType },
         } })} />}
-      {selected && <section className="toonflow-workbench-prompt" aria-label="编辑分镜">
-        <header>分镜 {selected.storyboardNo || selected.shotNo}</header>
+      {voice && <CharacterVoiceModal projectId={props.projectId} characterId={voice.characterId} characterName={voice.characterName}
+        storyboard={voice.shotId ? { id: voice.shotId, variantId: voice.variantId } : undefined}
+        disabled={!props.videoControls.canEdit} onClose={() => setVoice(undefined)} onSaved={() => setVoice(undefined)}
+        onChanged={() => mounted.current?.update({ voiceRevision: ++voiceRevision.current })} />}
+      {nodeId && (imageLoading || props.imageOpen) && <CanvasNodePanel id={nodeId}>
+        {imageLoading ? <div className="canvas-loading">正在读取图片生成参数…</div> : props.imageComposer({
+          close: closeImage, onBusy: value => { imageBusy.current = value; },
+          onCount: count => {
+            const id = Number(nodeId.split('-').pop());
+            if (Number.isSafeInteger(id)) { counts.current.set(id, count); redraw(); }
+          },
+        })}
+      </CanvasNodePanel>}
+      {selected && videoShot && <CanvasNodePanel id={nodeId}>
+        <CanvasVideoComposer key={selected.id} shot={videoShot} projectId={props.projectId}
+          controls={props.videoControls} settings={props.settingsFor(videoShot)} ratio={props.aspectRatio}
+          generating={generating || videoState(videoShot).generating} uploaded={props.uploaded} onSave={saveVideo}
+          continuationOpen={continuationOpen} onContinuation={open => { setContinuationOpen(open); if (!open) refreshTail.current(selected.id); }}
+          onDirector={async () => { if (await savePrompt() && await flush()) props.onDirector({ ...videoShot, ...savedShotFields.current.get(selected.id) }); }}
+          prompt={{ ...props.promptOptions(videoShot), projectId: props.projectId, storyboardId: selected.id,
+            assetReferences: videoShot.assetReferences, promptAssetReferences: videoShot.assetReferences, promptShots: selected.shotPlan?.shots,
+            label: '分镜视频提示词', value: selectedDraft?.videoPrompt ?? getStoryboardPrompt(selected),
+            document: selectedDraft?.promptDocument ?? props.promptFor(videoShot), readOnly: submitting,
+            onChange: changePrompt, onCommit: changePrompt, onFocus: () => {}, onBlur: () => {} }}>
+          <details className="canvas-shot-fields"><summary>分镜 {selected.storyboardNo || selected.shotNo} · 镜头描述及剧本时长</summary>
         <label className="toonflow-shot-field">镜头描述
           <textarea aria-label="镜头描述" value={description} maxLength={5000} rows={3} disabled={submitting} onChange={(event) => {
             if (!dirtyPrompt.current) props.editor.markSnapshotEdited(selected);
@@ -462,17 +637,10 @@ export default function StoryboardToonflow(props: Props) {
             dirtyPrompt.current = selected; setDuration(event.target.value);
           }} />
         </label>
-        <MaterialPromptEditor key={selected.id} {...props.promptOptions(selected)}
-          projectId={props.projectId} storyboardId={selected.id} assetReferences={selected.assetReferences}
-          promptAssetReferences={selected.assetReferences ?? []} promptShots={selected.shotPlan?.shots}
-          label="分镜视频提示词" value={selectedDraft?.videoPrompt ?? getStoryboardPrompt(selected)}
-          document={selectedDraft?.promptDocument ?? props.promptFor(selected)} readOnly={submitting}
-          onChange={changePrompt} onCommit={changePrompt}
-          onFocus={() => {}} onBlur={() => {}} />
-        {promptError && <p role="alert">{promptError}</p>}
-        <footer>
-          <button type="button" disabled={submitting} onClick={() => void savePrompt()}>{submitting ? '保存中…' : '保存分镜'}</button></footer>
-      </section>}
+          </details>
+          {promptError && <p role="alert">{promptError}</p>}
+        </CanvasVideoComposer>
+      </CanvasNodePanel>}
     </div>, document.body,
   );
 }

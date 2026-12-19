@@ -29,7 +29,7 @@ import { readClipboardNodes, writeClipboardNodes } from './vendor/canvas/nodeCli
 import { createSceneDocument } from './vendor/truman/sceneDocument';
 
 const props = defineProps({ episode: { type: Object, required: true }, layout: Object, integrated: Boolean, projectId: Number, loadAssets: Function,
-  chain: Boolean, onToggleView: Function, loadVoice: Function, loadVideoVersions: Function, loadVideoTask: Function, loadEpisodeVideo: Function,
+  chain: Boolean, bindVideo: Function, chooseNode: Function, editVoice: Function, origins: Object, voiceRevision: Number, onToggleView: Function, loadVoice: Function, loadVideoVersions: Function, loadVideoTask: Function, loadEpisodeVideo: Function,
   uploadAssets: Function, changeShotReference: Function, saveMaterial: Function, openVideoFrame: Function, openVideoAudio: Function, addedMedia: Object,
   loadCreationModels: Function, submitCreation: Function, loadCreation: Function, saveCreationImage: Function, downloadCreation: Function, downloadVideo: Function });
 const emit = defineEmits(['back', 'director', 'edit', 'layout']);
@@ -39,15 +39,22 @@ const key = `canvas.${props.episode.id}`;
 const saved = props.integrated ? props.layout ?? {} : readLocal(key, {});
 const position = (index) => ({ x: (index % 3) * 368, y: Math.floor(index / 3) * 305 });
 const validPosition = (point) => Number.isFinite(point?.x) && Number.isFinite(point?.y);
-const savedPositions = saved?.positions ?? {};
+const savedPositions = { ...saved?.positions };
 const pinned = new Set(Array.isArray(saved.pinned) ? saved.pinned : []);
 const composition = shallowRef(null);
 const compositionStatus = ref('');
 let compositionRequest;
 const voices = shallowRef(new Map());
-const graph = computed(() => chainGraph(props.episode, composition.value, voices.value));
+const captures = ref(Array.isArray(saved.captures) ? saved.captures : []);
+const graph = computed(() => chainGraph(props.episode, composition.value, voices.value, { ...props.origins, captures: captures.value }));
 const shotById = computed(() => new Map(props.episode.shots.map((item) => [item.id, item])));
 const oldIds = props.chain ? graph.value.aliases : new Map();
+for (const [id, next] of oldIds) {
+  if (pinned.has(id) && !pinned.has(next) && validPosition(savedPositions[id])) {
+    pinned.add(next);
+    savedPositions[next] = savedPositions[id];
+  }
+}
 const detached = Array.isArray(saved.detached) ? saved.detached.filter(node => node?.type === 'chain-asset'
   && node.id?.startsWith('detached-') && validPosition(node.position) && node.data?.detached && node.data.input?.title
   && !node.data.input.voiceInput) : [];
@@ -105,21 +112,31 @@ const activeLinks = computed(() => {
 });
 watch(activeLinks, links => {
   for (const node of nodes.value) {
-    if (node.data.uses) node.hidden = node.data.uses.every(use => links.has(use.usageId))
+    if (node.data.uses) node.hidden = node.data.uses.length > 0 && node.data.uses.every(use => links.has(use.usageId))
       && !edges.value.some(edge => edge.source === node.id);
   }
 }, { immediate: true, flush: 'post' });
-const disconnected = ref(new Set(Array.isArray(saved.disconnected) ? saved.disconnected : []));
+const disconnected = ref(new Set(Array.isArray(saved.disconnected) ? saved.disconnected.map(id => id.replace(/:shot-(\d+)$/, ':video-$1')) : []));
 for (const { usageId, shotId, input } of graph.value.uses.values()) {
   const binding = input.bindingId || input.parentBindingId;
-  if (binding && disconnected.value.delete(`chain:input-${shotId}-binding-${binding}${input.voiceInput ? '-voice' : ''}:shot-${shotId}`)) {
-    disconnected.value.add(`chain:${usageId}:shot-${shotId}`);
+  if (binding && disconnected.value.delete(`chain:input-${shotId}-binding-${binding}${input.voiceInput ? '-voice' : ''}:video-${shotId}`)) {
+    disconnected.value.add(`chain:${usageId}:video-${shotId}`);
   }
 }
 const chainEdges = computed(() => graph.value.edges.map(edge => {
   const source = activeLinks.value.get(edge.data.usageId);
+  if (edge.data.relation === 'derived') {
+    const child = graph.value.nodes.find(node => node.id === edge.target);
+    const target = child?.data.uses?.map(use => activeLinks.value.get(use.usageId)).find(Boolean);
+    if (target && child.data.uses.every(use => activeLinks.value.has(use.usageId))) return { ...edge, target };
+  }
   return source ? { ...edge, source } : edge;
-}));
+}).concat([...activeLinks.value].flatMap(([usageId, source]) => {
+  const use = graph.value.uses.get(usageId);
+  if (use?.input.kind !== 'AUDIO' || use.input.voiceInput) return [];
+  const target = 'video-' + use.shotId;
+  return [{ id: 'chain:' + usageId + ':' + target, source, target, targetHandle: 'references', data: { relation: 'reference', usageId }, deletable: false }];
+})));
 const displayedEdges = computed(() => {
   if (!props.chain) return edges.value;
   const ids = new Set(nodes.value.map(node => node.id));
@@ -142,37 +159,42 @@ function placeChain(layout, manual, previous, current = [], reset = false) {
   }
   const obstacles = [...manual, ...fixed.values()];
   const placed = [];
-  const shotColumns = new Map();
-  let nextX = 0;
+
   for (const node of layout) {
     const locked = fixed.get(node.id);
     const position = { ...(locked?.position ?? node.position) };
-    if (node.type === 'shot') {
-      if (node.position.x === gridLeft) nextX = gridLeft;
-      if (!locked) {
-        position.x = Math.max(position.x, nextX);
-        clearSlot(position, obstacles, fixed.has(`video-${node.data.shotId}`) ? 320 : 706);
-      }
-      shotColumns.set(node.data.shotId, position.x);
-      nextX = locked ? nextX : position.x + 360;
-    } else if (!locked) {
-      if (node.type === 'chain-video' && !fixed.has(`shot-${node.data.shotId}`)) position.x = shotColumns.get(node.data.shotId);
-      clearSlot(position, obstacles, node.type === 'chain-asset' ? 190 : 320);
-    }
+    if (!locked) clearSlot(position, obstacles, nodeHeight(node));
     const next = { ...existing.get(node.id), ...node, position };
     if (!locked && position.x !== node.position.x) obstacles.push(next);
     placed.push(next);
   }
   return placed;
 }
+function nodeHeight(node) {
+  if (node.type === 'chain-tail' || node.data?.frame) return 200;
+  if (node.type !== 'chain-asset') return 320;
+  return node.data.input.characterId ? 390 : node.data.input.assetId ? 300 : 190;
+}
 function clearSlot(point, obstacles, height) {
   while (obstacles.some(other => Math.abs(point.x - other.position.x) < 330
-    && point.y < other.position.y + (other.type === 'chain-asset' ? 190 : 320)
+    && point.y < other.position.y + nodeHeight(other)
     && point.y + height > other.position.y)) point.x += 360;
 }
 const flow = useVueFlow({ id: viewId });
 const zoom = computed(() => Math.round(flow.viewport.value.zoom * 100));
 const selected = ref(null);
+function selectNode(node) {
+  edgeDisconnect.value = undefined;
+  nodeMenu.value?.close();
+  openMode.value = false;
+  selected.value = node?.data.shotId ?? null;
+  if (node && creationMode(node.data)) ensureCreationModels();
+  if (!props.chain || mouseMode.value === 'hand') return;
+  if (node?.type === 'chain-video') props.chooseNode?.(node.id, node.data.shotId);
+  else if (node?.type === 'chain-asset' && node.data.input.assetId)
+    props.chooseNode?.(node.id, undefined, { assetId: node.data.input.assetId, assetType: node.data.input.kind, variantId: node.data.input.variantId });
+  else props.chooseNode?.();
+}
 const nodeMenu = ref(null);
 const search = ref(null);
 const picking = ref(null);
@@ -417,7 +439,7 @@ function snapshot() {
   return { positions,
     notes: storeNodes('note'), assets: storeNodes('asset'), drafts: storeNodes('draft'),
     edges: edges.value.map(({ id, source, target, sourceHandle, targetHandle }) => ({ id, source, target, sourceHandle, targetHandle })),
-    ...(props.chain ? { gridLeft, pinned: moved, referenceLinks: { ...referenceLinks.value }, disconnected: [...disconnected.value],
+    ...(props.chain ? { gridLeft, captures: [...captures.value], pinned: moved, referenceLinks: { ...referenceLinks.value }, disconnected: [...disconnected.value],
       legacyPositions: saved.legacyPositions ?? (!saved.pinned ? savedPositions : undefined),
       detached: storeNodes('chain-asset').filter(node => node.data.detached) } : {}) };
 }
@@ -439,6 +461,7 @@ const history = useCanvasHistory(() => {
   for (const draft of state.drafts) delete draft.data.runs;
   return state;
 }, (state) => {
+  if (props.chain) captures.value = state.captures ?? [];
   const retained = nodes.value.filter(node => !isManual(node) && !node.data.detached)
     .map(node => ({ ...node, position: state.positions[node.id] ?? node.position }));
   refreshingGraph = true;
@@ -458,7 +481,8 @@ const { canUndo, canRedo } = history;
 history.commit();
 if (props.chain && props.loadVoice) {
   // A character can have a different inherited/overridden recording in each shot.
-  watch(() => props.episode, async (_, __, onCleanup) => {
+  watch([() => props.episode, () => props.voiceRevision], async ([, revision], prior, onCleanup) => {
+    if (revision !== prior?.[1]) voices.value = new Map();
     const controller = new AbortController();
     onCleanup(() => controller.abort());
     const pending = [...graph.value.uses.values()].filter(({ usageId, input }) =>
@@ -556,7 +580,10 @@ async function saveMark(file) {
     changed();
   } finally { history.end(); }
 }
-watch(() => props.addedMedia, item => { if (item) addMediaBeside(item); });
+watch(() => props.addedMedia, item => { if (props.chain && item?.frameId && item.from?.startsWith('video-')) {
+  captures.value = [...new Set([...captures.value, item.frameId])];
+  changed();
+} else if (item) addMediaBeside(item); });
 function closePicker() {
   picking.value = null;
   replaceAssetId = undefined;
@@ -661,7 +688,7 @@ function openNodes(event, candidates) {
   const commands = [];
   if (!many && first.type === 'asset' && first.data.reference) commands.push({ id: 'library', label: '保存到素材库', disabled: !props.saveMaterial });
   if (!many && creationOutput(first)?.kind === 'IMAGE' && props.saveCreationImage) commands.push({ id: 'library', label: '保存到素材库', disabled: resultSaving.value });
-  if (!many && first.type === 'shot') {
+  if (!many && ['shot', 'chain-video'].includes(first.type)) {
     commands.push({ id: 'edit', label: '编辑分镜' }, { id: 'director', label: '3D导演台' });
   }
   if (!many && first.type === 'chain-asset' && !first.data.detached) {
@@ -710,14 +737,14 @@ async function changeReference(shotId, reference, add, sourceId) {
   const inputId = inputIdFor(shotId, reference);
   const shared = graph.value.aliases.get(inputId);
   const original = !add && shared && !activeLinks.value.has(inputId) && flow.findNode(shared);
-  const lastUse = original && original.data.uses.length === 1;
+  const lastUse = original && original.data.uses.length === 1 && !captures.value.includes(reference.sourceId);
   const outgoing = original ? edges.value.filter(edge => edge.source === shared) : [];
   try {
     const mention = await props.changeShotReference(shotId, reference, add);
     if (!alive) return;
     if (add && sourceId && mention) {
       const usageId = inputIdFor(shotId, mention);
-      disconnected.value.delete(`chain:${usageId}:shot-${shotId}`);
+      disconnected.value.delete(`chain:${usageId}:video-${shotId}`);
       if (graph.value.aliases.get(usageId) !== sourceId) {
         referenceLinks.value[usageId] = { id: sourceId, key: assetKey(reference) };
       }
@@ -744,8 +771,8 @@ function validConnection(connection) {
   if (!source || !target || source.hidden || target.hidden || mouseMode.value === 'hand') return false;
   if (displayedEdges.value.some(edge => edge.source === source.id && edge.target === target.id)) return false;
   if (disconnectedEdge(connection)) return true;
-  if (target.type.startsWith('chain-')) return false;
-  if (target.type === 'shot' && (!props.changeShotReference || referenceBusy.value || !shotReference(source))) return false;
+  if (target.type.startsWith('chain-') && target.type !== 'chain-video') return false;
+  if (['shot', 'chain-video'].includes(target.type) && (!props.changeShotReference || referenceBusy.value || !shotReference(source))) return false;
   return validateConnection({ ...connection, sourceHandle: connection.sourceHandle ?? 'out', targetHandle: connection.targetHandle ?? 'in' }, {
     sourceNode: { data: { handles: canvasHandles(source) } }, targetNode: { data: { handles: canvasHandles(target) } },
   });
@@ -762,6 +789,7 @@ function shotReference(node) {
   if (node.type === 'chain-asset') {
     const input = node.data.input;
     if (input.bindingId && input.binding?.assetId) return { bindingId: input.bindingId, binding: input.binding };
+    if (input.assetId) return { bindingId: 0, binding: { assetType: input.kind, assetId: input.assetId, variantId: input.variantId, referenceRole: 'VISIBLE', sourceName: input.title } };
     if (['IMAGE_MATERIAL', 'VIDEO_FRAME', 'VIDEO_MATERIAL', 'AUDIO_MATERIAL', 'PROJECT_AUDIO_ASSET'].includes(input.sourceType)) {
       return { kind: input.kind, sourceType: input.sourceType, sourceId: input.sourceId, title: input.title };
     }
@@ -772,7 +800,7 @@ function connect(connection) {
   const source = flow.findNode(connection.source), target = flow.findNode(connection.target);
   const restore = disconnectedEdge(connection);
   if (restore) disconnected.value.delete(restore.id);
-  else if (target.type === 'shot') return void changeReference(target.data.shotId, shotReference(source), true, source.id);
+  else if (['shot', 'chain-video'].includes(target.type)) return void changeReference(target.data.shotId, shotReference(source), true, source.id);
   else edges.value.push({ ...connection, id: `edge-${crypto.randomUUID()}` });
   changed();
 }
@@ -979,7 +1007,7 @@ onBeforeUnmount(() => clearTimeout(messageTimer));
       @pane-context-menu="openMenu($event)" @node-context-menu="onNodeMenu"
       @selection-context-menu="openNodes($event.event, $event.nodes)" @edge-context-menu="onEdgeMenu"
       @move-start="nodeMenu?.close(); edgeDisconnect = undefined"
-      @node-click="edgeDisconnect = undefined; selected = $event.node.data.shotId ?? null; nodeMenu?.close(); if (creationMode($event.node.data)) ensureCreationModels()" @pane-click="selected = null; edgeDisconnect = undefined; nodeMenu?.close(); openMode = false">
+      @node-click="selectNode($event.node)" @pane-click="selectNode()">
       <Background :gap="16" pattern-color="#383838" :size="1" />
       <template v-if="chain" #zoom-pane>
         <div v-for="band in graph.bands" :key="band.label" aria-hidden="true" class="toon-chain-band"
@@ -1000,37 +1028,57 @@ onBeforeUnmount(() => clearTimeout(messageTimer));
         </div>
       </template>
       <template #node-chain-asset="{ id, data, selected: focused }">
-        <div class="toon-shot toon-chain-asset">
+        <div class="toon-shot toon-chain-asset" :class="{ 'toon-image-generator': data.input.assetId }">
+          <Handle v-if="data.frame" type="target" :position="Position.Top" />
           <div v-if="focused && !data.input.status && !data.input.voiceInput && (inputPlayback(data.input) || inputImage(data.input))" class="toon-media-actions nodrag nopan">
             <CanvasMediaToolbar
               :source="{ kind: inputPlayback(data.input) ? data.input.kind : 'IMAGE', preview: inputPlayback(data.input) || inputImage(data.input), name: data.input.title }"
               :repair="!inputPlayback(data.input)" :mark="canMark && !inputPlayback(data.input)"
               @mark="openMark(id, $event)" @fullscreen="mediaPreview = $event" />
           </div>
-          <div class="toon-node-name"><component :is="mediaKinds[data.input.kind]?.icon || IconPhoto" :size="15" /> {{ data.input.voiceInput ? '角色音色' : labels[data.input.kind] || '素材' }}
+          <div class="toon-node-name"><component :is="mediaKinds[data.input.kind]?.icon || IconPhoto" :size="15" /> {{ data.input.assetId ? labels[data.input.kind] + ' · 图片生成' : data.frame ? '视频截帧' : labels[data.input.kind] || '素材' }}
             <span v-if="data.numbers" class="toon-chain-uses" :title="`分镜 ${data.numbers}`">分镜 {{ data.numbers }}</span>
             <small v-if="!focused && mediaSizes[id]" class="toon-node-dimensions">{{ mediaSizes[id] }}</small></div>
           <div class="toon-node-body toon-media-body nowheel">
-            <strong :title="data.input.title">{{ data.input.title }}</strong>
+            <strong v-if="!data.input.assetId" :title="data.input.title">{{ data.input.title }}</strong>
             <MediaNodePreview v-if="inputPlayback(data.input)" :src="inputPlayback(data.input)" @resolution="mediaSizes[id] = $event">
               <video v-if="data.input.kind === 'VIDEO'" :src="inputPlayback(data.input)" :aria-label="data.input.title" controls playsinline preload="none" class="nodrag nopan nowheel" @keydown.stop />
               <audio v-else :src="inputPlayback(data.input)" :aria-label="data.input.title" controls preload="none" class="nodrag nopan nowheel" @keydown.stop />
             </MediaNodePreview>
-            <MediaNodePreview v-else-if="!data.input.status && inputImage(data.input)" :src="inputImage(data.input)" @resolution="mediaSizes[id] = $event">
+            <MediaNodePreview v-else-if="inputImage(data.input)" :src="inputImage(data.input)" @resolution="mediaSizes[id] = $event">
               <img :src="inputImage(data.input)" :alt="data.input.title" loading="lazy" draggable="false" />
             </MediaNodePreview>
-            <small v-if="data.input.status" class="toon-chain-warning">{{ data.input.status }}</small>
-            <ChainVoice v-if="data.input.voiceInput" :shots="shotById" :input="data.input" :uses="data.uses" />
+            <div v-else-if="data.input.assetId" class="toon-gen-empty"><IconPhoto :size="36" />{{ data.input.status || '点击生成图片' }}</div>
+            <template v-if="data.input.assetId">
+              <span v-if="data.input.count != null" class="toon-gen-count">{{ data.input.count }} 版</span>
+              <strong :title="data.input.title">{{ data.input.title }}</strong>
+              <small v-if="data.input.status && inputImage(data.input)" class="toon-chain-warning">{{ data.input.status }}</small>
+              <ChainVoice v-if="data.voices?.length" :shots="shotById" :uses="data.voices" @edit="editVoice?.(data.input.characterId, data.input.title, $event, data.input.variantId)" />
+            </template>
+            <small v-else-if="data.input.status" class="toon-chain-warning">{{ data.input.status }}</small>
           </div>
           <Handle type="source" :position="data.detached ? Position.Right : Position.Bottom" />
         </div>
       </template>
+      <template #node-chain-tail="{ data }">
+        <div class="toon-shot toon-chain-asset">
+          <Handle type="target" :position="Position.Top" />
+          <div class="toon-node-name"><IconVideo :size="15" />视频续写 · 尾部 2 秒</div>
+          <div class="toon-node-body toon-media-body">
+            <video v-if="data.tail.previewUrl" controls class="nodrag nopan nowheel" :src="data.tail.previewUrl" preload="none" playsinline @keydown.stop />
+            <small v-else>{{ data.tail.status }}</small>
+            <small>版本 #{{ data.tail.sourceResultId }} · {{ data.tail.keepAudio ? '保留原声' : '静音' }}</small>
+          </div>
+          <Handle type="source" :position="Position.Bottom" />
+        </div>
+      </template>
       <template #node-chain-video="{ data, selected: focused }">
-        <ChainVideo :shot="shotById.get(data.shotId)" :versions="loadVideoVersions" :task="loadVideoTask" :focused="focused"
+        <ChainVideo :bind-video="bindVideo" :shot="shotById.get(data.shotId)" :versions="loadVideoVersions" :task="loadVideoTask" :focused="focused"
+          @director="emit('director',data.shotId)" @continue="chooseNode?.('video-' + data.shotId, data.shotId, undefined, true)"
           :save-material="saveMaterial" :open-video-frame="openVideoFrame" :open-video-audio="openVideoAudio" :download-video="downloadVideo"
           @fullscreen="mediaPreview = $event" @error="operationError = $event" @saved="showMessage('已保存到项目素材库')"
           @downloaded="showMessage('已添加到下载中心')">
-          <template #handles><Handle type="target" :position="Position.Top" /><Handle type="source" :position="Position.Bottom" /></template>
+          <template #handles><Handle type="target" id="references" :position="Position.Top" title="生成参考输入" /><Handle type="source" :position="Position.Bottom" /></template>
         </ChainVideo>
       </template>
       <template #node-chain-source="{ data }">
@@ -1145,7 +1193,7 @@ onBeforeUnmount(() => clearTimeout(messageTimer));
       <Panel position="top-left" class="toon-pill toon-heading"><button type="button" title="返回分镜" aria-label="返回分镜" @click="emit('back')"><IconArrowLeft :size="19" /></button><span>{{ episode.projectName ?? '破晓之后' }}</span><i /><span>第 {{ episode.number ?? episode.id }} 集</span></Panel>
       <Panel position="top-center" class="toon-pill toon-mode">
         <span><IconSitemap :size="17" /> {{ chain ? '分镜链路' : '画布' }}</span>
-        <button v-if="onToggleView" type="button" @click="onToggleView()">{{ chain ? '查看原画布' : '返回分镜链路' }}</button>
+        <button v-if="onToggleView" type="button" @click="async () => { if (!chooseNode || await chooseNode()) onToggleView() }">{{ chain ? '查看原画布' : '返回分镜链路' }}</button>
         <template v-if="chain"><small v-if="compositionStatus" role="status">{{ compositionStatus }}</small><button type="button" @click="refreshComposition">刷新成片</button></template>
       </Panel>
       <Panel v-if="storageError" position="top-right" role="alert">浏览器存储不足，画布布局暂未保存</Panel>
