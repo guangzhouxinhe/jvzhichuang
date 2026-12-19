@@ -392,8 +392,13 @@ public class AiExecutionClaimService {
 
     @Transactional
     public void defer(AiExecutionClaim claim,String reason,LocalDateTime now) {
+        defer(claim, reason, now, java.time.Duration.ofSeconds(10));
+    }
+
+    @Transactional
+    public void defer(AiExecutionClaim claim,String reason,LocalDateTime now,java.time.Duration delay) {
         int updated=taskMapper.update(null,new UpdateWrapper<AiExecutionTaskEntity>()
-            .set("status","PENDING").set("next_run_at",now.plusSeconds(10))
+            .set("status","PENDING").set("next_run_at",now.plus(delay))
             .set("claim_token",null).set("claim_expires_at",null).set("error_code","RESOURCE_WAIT")
             .set("error_message",reason).set("updated_at",now)
             .eq("id",claim.executionId()).eq("execution_version",claim.executionVersion())

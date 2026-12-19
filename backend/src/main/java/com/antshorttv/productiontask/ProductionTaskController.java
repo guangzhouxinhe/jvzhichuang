@@ -6,10 +6,12 @@ import com.antshorttv.video.AiVideoTaskService;
 import com.antshorttv.review.ReviewWorkbenchService;
 import com.antshorttv.execution.AiExecutionService;
 import com.antshorttv.execution.AiExecutionAccessService;
+import com.antshorttv.points.AiPointEstimateService;
 import com.antshorttv.video.VideoDecompositionService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import java.nio.charset.StandardCharsets;
+import java.math.BigDecimal;
 import java.util.UUID;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
@@ -39,11 +41,13 @@ public class ProductionTaskController {
     private final AiExecutionService executions;
     private final AiExecutionAccessService executionAccess;
     private final VideoDecompositionService decomposition;
+    private final AiPointEstimateService estimates;
     private final ObjectMapper mapper;
     public ProductionTaskController(ProductionTaskService service,AiImageTaskService images,AiVideoTaskService videos,ReviewWorkbenchService reviews,
-        AiExecutionService executions,AiExecutionAccessService executionAccess,VideoDecompositionService decomposition,ObjectMapper mapper) {
+        AiExecutionService executions,AiExecutionAccessService executionAccess,VideoDecompositionService decomposition,
+        ObjectMapper mapper,AiPointEstimateService estimates) {
         this.service=service;this.images=images;this.videos=videos;this.reviews=reviews;
-        this.executions=executions;this.executionAccess=executionAccess;this.decomposition=decomposition;this.mapper=mapper;
+        this.executions=executions;this.executionAccess=executionAccess;this.decomposition=decomposition;this.mapper=mapper;this.estimates=estimates;
     }
     @GetMapping public ApiResponse<ProductionTaskService.Page> list(@PathVariable long tenantId,@ModelAttribute ProductionTaskQuery query) {
         return ApiResponse.success(service.list(tenantId,query));
@@ -65,6 +69,32 @@ public class ProductionTaskController {
     @GetMapping("/{taskKey}/children") public ApiResponse<ProductionTaskService.Page> children(@PathVariable long tenantId,@PathVariable String taskKey,@ModelAttribute ProductionTaskQuery query) {
         return ApiResponse.success(service.children(tenantId,taskKey,query));
     }
+    @GetMapping("/{taskKey}/recovery/dispatch")
+    public ApiResponse<DispatchPreview> scriptDispatchPreview(
+        @PathVariable long tenantId,@PathVariable String taskKey) {
+        var scope=service.scriptDispatchPreview(tenantId,taskKey);
+        if (scope.episodeIds().isEmpty()) return ApiResponse.success(new DispatchPreview(0,BigDecimal.ZERO,null));
+        var operations=scope.episodeIds().stream().map(episode -> new AiPointEstimateService.Operation(
+            "/api/projects/"+scope.projectId()+"/storyboards/ai-breakdown",mapper.createObjectNode().put("episodeId",episode))).toList();
+        var estimate=estimates.estimate(tenantId,operations);
+        return ApiResponse.success(new DispatchPreview(operations.size(),estimate.estimatedPoints(),estimate.availablePoints()));
+    }
+    @PostMapping("/{taskKey}/recovery/dispatch")
+    public ApiResponse<Map<String,Object>> scriptDispatchControl(@PathVariable long tenantId,@PathVariable String taskKey,
+        @RequestBody DispatchControl body) {
+        if (body.version()==null || body.revision()==null || body.paused()==null) throw ProductionTaskService.invalid();
+        return ApiResponse.success(service.controlScriptDispatch(tenantId,taskKey,body.version(),body.revision(),body.paused(),body.reason()));
+    }
+    @PostMapping("/{taskKey}/recovery/settlement")
+    public ApiResponse<Map<String,Object>> scriptSettlementReview(@PathVariable long tenantId,@PathVariable String taskKey,
+        @RequestBody SettlementReview body) {
+        if (body.executionId()==null || body.confirmSettlement()==null) throw ProductionTaskService.invalid();
+        return ApiResponse.success(service.reviewScriptSettlement(tenantId,taskKey,body.executionId(),body.note(),body.confirmSettlement()));
+    }
+    public record DispatchPreview(int episodes, BigDecimal estimatedPoints, BigDecimal availablePoints) {}
+    public record DispatchControl(Long version, Long revision, Boolean paused, String reason) {}
+    public record SettlementReview(Long executionId, String note, Boolean confirmSettlement) {}
+
     @com.antshorttv.rbac.RequirePermission("PRODUCTION_TASK:CONTROL")
     @PostMapping("/{taskKey}/{action}") public ApiResponse<Map<String,Object>> control(@PathVariable long tenantId,@PathVariable String taskKey,
         @PathVariable String action,HttpServletRequest request) {

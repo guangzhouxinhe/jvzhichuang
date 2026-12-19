@@ -15,6 +15,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class ProductionTaskService {
     @org.springframework.beans.factory.annotation.Autowired
+    private com.antshorttv.script.ScriptTaskRecoveryService scriptRecovery;
+    @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.freecreation.FreeCreationService freeCreations;
     @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.freecreation.FreeCreationMediaService freeCreationMedia;
@@ -84,7 +86,13 @@ public class ProductionTaskService {
             if(!ProductionTaskSources.TYPES.contains(q.type())) throw invalid();
             where.append(" and t.type=:type");p.put("type",q.type());
         }
-        if(q.statusGroup()!=null && !q.statusGroup().isBlank()) {
+        if ("SCRIPT_SETTLEMENT_REVIEW".equals(q.statusGroup())) {
+            where.append("""
+                 and t.type='SCRIPT_ANALYSIS' and exists (
+                   select 1 from ai_point_reservation r where r.tenant_id=t.tenant_id and r.execution_id=t.execution_id
+                     and r.status='SETTLEMENT_REVIEW_REQUIRED')
+                """);
+        } else if(q.statusGroup()!=null && !q.statusGroup().isBlank()) {
             if(!List.of("QUEUED","RUNNING","WAITING_USER","SUCCEEDED","PARTIAL","FAILED","CANCELED").contains(q.statusGroup())) throw invalid();
             where.append(" and t.status_group=:state");p.put("state",q.statusGroup());
         }
@@ -162,7 +170,32 @@ public class ProductionTaskService {
             @SuppressWarnings("unchecked") var actions=(List<String>)result.get("allowedActions");
             actions.add("RESUME_VIDEO_QUERY");
         }
+        if ("SCRIPT_ANALYSIS".equals(row.get("type")) && !Boolean.TRUE.equals(result.get("restricted"))
+            && canReadContent(a,row)) result.put("scriptRecovery",scriptRecovery.describe(a.context,number(row,"id")));
         return result;
+    }
+
+    public com.antshorttv.script.ScriptTaskRecoveryService.DispatchScope scriptDispatchPreview(long tenant, String key) {
+        Access a=access(tenant);
+        return scriptRecovery.preview(a.context,scriptRecoveryTask(a,key));
+    }
+
+    public Map<String,Object> controlScriptDispatch(long tenant, String key, long version, long revision, boolean paused, String reason) {
+        Access a=access(tenant);
+        scriptRecovery.control(a.context,scriptRecoveryTask(a,key),version,revision,paused,reason);
+        return detail(tenant,key);
+    }
+
+    public Map<String,Object> reviewScriptSettlement(long tenant, String key, long execution, String note, boolean confirm) {
+        Access a=access(tenant);
+        scriptRecovery.review(a.context,scriptRecoveryTask(a,key),execution,note,confirm);
+        return detail(tenant,key);
+    }
+
+    private long scriptRecoveryTask(Access a,String key) {
+        Map<String,Object> row=requireRow(a,key);
+        if (!"SCRIPT_ANALYSIS".equals(row.get("type")) || !canReadContent(a,row)) throw denied();
+        return number(row,"id");
     }
 
     /** Bounded, task-scoped read model. It never calls production services or writes state. */

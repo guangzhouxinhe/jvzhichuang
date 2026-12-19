@@ -56,6 +56,18 @@ public class AutoStoryboardEventRepository {
               from episode_auto_storyboard_event event
              where status in ('PENDING', 'RETRYABLE', 'BLOCKED_FUNDS')
                and not (event.tenant_id=1 and event.project_id=17 and event.script_id=17)
+               and execution_id is null
+               and exists (select 1 from script s
+                 join project p on p.tenant_id=s.tenant_id and p.id=s.project_id
+                 join script_episode ep on ep.tenant_id=s.tenant_id and ep.project_id=s.project_id
+                   and ep.script_id=s.id and ep.script_version_id=s.current_version_id
+                 where s.tenant_id=event.tenant_id and s.id=event.script_id and s.project_id=event.project_id
+                   and s.deleted_at is null and p.deleted_at is null and p.status<>'ARCHIVED'
+                   and ep.id=event.episode_id and ep.stable_key=event.episode_key
+                   and ep.content_fingerprint=event.source_fingerprint and ep.status='ACTIVE' and ep.retired_at is null
+                   and not coalesce((select c.paused from script_storyboard_dispatch_control c
+                     where c.tenant_id=s.tenant_id and c.project_id=s.project_id
+                       and c.script_version_id=s.current_version_id order by c.id desc limit 1), false))
                and not exists (select 1 from script_asset_extraction_owner owner
                  join ai_execution_task execution on execution.id=owner.execution_id
                  where owner.tenant_id=event.tenant_id and owner.script_id=event.script_id and execution.status<>'SUCCEEDED')

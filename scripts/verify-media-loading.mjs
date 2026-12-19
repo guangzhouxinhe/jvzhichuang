@@ -42,7 +42,7 @@ const pageOf = (items, url, defaults = 20) => {
 };
 
 await mkdir(output, { recursive: true });
-const png = await readFile(join(root, 'frontend', 'public', 'juzhichuang-logo.png'));
+const png = await readFile(join(root, 'frontend', 'public', 'juxiaozhu-mark.png'));
 const sharp = require(join(packageRoot, 'sharp'));
 const jpeg = await sharp(png).resize(320, 180, { fit: 'contain', background: '#245e3d' }).jpeg().toBuffer();
 const browserCache = join(homedir(), 'AppData', 'Local', 'ms-playwright');

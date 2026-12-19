@@ -6,11 +6,22 @@ so the previous release remains available for rollback.
 
 ## Prerequisites
 
-- Build from a clean, pushed commit on `master`.
+- Build from a clean checkout of the exact commit pushed to the designated GitHub release branch. Verify the branch and SHA; do not assume `master`.
 - Use SSH key authentication or an interactive SSH password. Do not store host
   credentials, API keys, or database passwords in this repository.
 - Confirm the server has space for a new backend JAR, frontend bundle, and at
   least one retained release.
+
+## 防覆盖检查
+
+本节是所有发布和回滚的统一操作要求。下方命令仅为分步示例，不能单独执行切换命令。统一部署脚本尚未覆盖这些检查时，由发布者逐项核对并记录证据；无法核实的项目必须阻止切换。
+
+1. **构建前记录线上基线。** 用 `readlink -f /opt/antv/current` 确认前端目录，从实际 HTML 入口追踪当前 JS、CSS 及相关分包。用 `systemctl show antv -p MainPID --value` 获取后端 PID，核对 `/proc/<PID>/cwd` 与正在使用的 JAR。分别记录前后端发布目录、Git 提交、产物 SHA-256 和线上补丁。不能根据目录中仍保留的旧文件判断当前版本。
+2. **核对候选版本。** 对每个要替换的组件执行 `git merge-base --is-ancestor <线上提交> <候选提交>` 并审查 `git diff <线上提交> <候选提交>`。祖先检查失败、提交未知或线上存在额外补丁时，先从发布记录和实际产物还原差异，补齐源码并建立可追溯的基线。禁止跳过缺失的修复。计划内撤销须明确记录范围和原因。
+3. **从已推送提交构建。** 确认 GitHub 上的目标提交，使用干净检出，检查新增文件是否已跟踪。仅发布前端时保留实际运行的后端，反之亦然。不得用本地旧包替换未改动的组件。
+4. **验证候选产物。** 运行受影响功能的自动回归检查，缺少自动化覆盖时补充可复核的人工验证。例如发布分镜或全局主题时，检查“剧本原文”悬停、聚焦及移开鼠标后的可读性，检查“选择音色”“取消”的默认、悬停、键盘聚焦和禁用状态，并确认参考音频选择和时长显示仍正常。
+5. **持锁复查并切换。** 所有入口共用发布锁。兼容现有脚本时，在 `/opt/antv` 下按 `deploy.lock`、`.deployment.lock`、`deployment.lock`、`release.lock` 顺序取得全部排他锁。持锁期间重读第 1 步的前后端基线；取锁失败或基线变化立即停止，不得只更新预期版本号后重试。整合新差异、重新构建并验证后再发布。仅在独立新目录准备产物，保留上一版，原子切换 `current`。
+6. **核验并记录。** 每次在发布目录记录 `release-receipt.json`：发布时间、前后端来源提交、上一版本、变更范围、产物哈希、回归结果和回滚路径。更新静态资源文件名及引用它们的 HTML，确保旧缓存校验值能取回新版入口。从公网核对入口和实际加载资源的哈希，复查关键交互。失败时先确认线上仍是本次发布，再按回滚章节处理，避免覆盖他人的后续发布。
 
 ## SSH Key Access
 

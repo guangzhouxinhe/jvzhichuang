@@ -262,12 +262,12 @@ export function initializeWorkspace(hooks: Hooks) {
     bindingTargetId = project.targetProjectId ?? undefined;
     get<HTMLInputElement>('target-search').value = '';
     get('binding-title').textContent = project.targetProjectId
-      ? '更换剧智创项目'
-      : '绑定剧智创项目';
+      ? '更换剧小助项目'
+      : '绑定剧小助项目';
     get('binding-source').textContent =
       `火山剧创 · ${project.name} · ${scopeName(project)}`;
     get('binding-current').textContent =
-      `当前剧智创团队：${state?.teamName ?? ''} · 当前绑定：${project.targetProjectName ?? '未绑定'}`;
+      `当前剧小助团队：${state?.teamName ?? ''} · 当前绑定：${project.targetProjectName ?? '未绑定'}`;
     get('binding-error').hidden = true;
     renderBindingOptions();
     get<HTMLDialogElement>('binding-dialog').showModal();
@@ -401,7 +401,7 @@ export function initializeWorkspace(hooks: Hooks) {
                 'small',
                 project.targetProjectName
                   ? `→ ${project.targetProjectName} · #${project.targetProjectId}`
-                  : '尚未绑定剧智创项目',
+                  : '尚未绑定剧小助项目',
               ),
             );
             return item;
@@ -456,7 +456,7 @@ export function initializeWorkspace(hooks: Hooks) {
     );
     get('target-count').textContent = rows.length
       ? `找到 ${rows.length} 个项目 · 同名项目优先，需手动确认`
-      : '没有找到项目，请修改搜索词或到账号与同步中刷新剧智创连接。';
+      : '没有找到项目，请修改搜索词或到账号与同步中刷新剧小助连接。';
     get('target-list').replaceChildren(
       ...rows.map((target) => {
         const item = button(
@@ -491,7 +491,7 @@ export function initializeWorkspace(hooks: Hooks) {
     const target = state?.targets.find((row) => row.id === bindingTargetId);
     get('binding-preview').textContent = target
       ? `${project?.name}（${project ? scopeName(project) : ''}） → ${target.name}（${state?.teamName}）`
-      : '请选择对应的剧智创项目；确认前不会修改绑定。';
+      : '请选择对应的剧小助项目；确认前不会修改绑定。';
     const replacing = Boolean(
       project?.targetProjectId &&
         target &&
@@ -598,11 +598,11 @@ export function initializeWorkspace(hooks: Hooks) {
         : '账号待连接';
     get('account-dot').dataset.connected = String(connected);
     get('connection-open').title = next.teamName
-      ? `当前剧智创团队：${next.teamName}`
+      ? `当前剧小助团队：${next.teamName}`
       : '账号与同步';
     const teamSelect = get<HTMLSelectElement>('team-select');
     teamSelect.replaceChildren(
-      option('', next.authenticated ? '请选择剧智创团队' : '请先登录'),
+      option('', next.authenticated ? '请选择剧小助团队' : '请先登录'),
       ...next.teams.map((team) => option(String(team.id), team.name)),
     );
     teamSelect.value = String(next.tenantId ?? '');
@@ -757,7 +757,7 @@ export function initializeWorkspace(hooks: Hooks) {
               showPrompt(
                 asset.name,
                 prompt.prompt,
-                `剧智创 · ${state?.teamName ?? ''} / ${prompt.projectName}`,
+                `剧小助 · ${state?.teamName ?? ''} / ${prompt.projectName}`,
               );
             }),
           );
@@ -790,7 +790,7 @@ export function initializeWorkspace(hooks: Hooks) {
       ? '正在读取资产名称…'
       : assets.length
         ? '没有符合筛选条件的资产。'
-        : '暂无资产名称。登录火山剧创并同步全部项目后，绑定对应剧智创项目。';
+        : '暂无资产名称。登录火山剧创并同步全部项目后，绑定对应剧小助项目。';
     get('asset-summary').textContent =
       `共 ${assets.length} 个名称 · 可生成 ${assets.filter(ready).length} 个 · 当前显示 ${visible.length} 个。仅保存名称及匹配关系，不读取剧本原文。`;
     selectionChanged();

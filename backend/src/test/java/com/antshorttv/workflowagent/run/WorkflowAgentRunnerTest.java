@@ -26,6 +26,8 @@ import com.antshorttv.workflowagent.agent.WorkflowAgentService;
 import com.antshorttv.workflowagent.skill.WorkflowSkillService;
 import com.antshorttv.workflowagent.skill.WorkflowSkillView;
 import com.antshorttv.workflowagent.tool.ReviewToolScope;
+import com.antshorttv.workflowagent.tool.ScreenplayToolDataService;
+import com.antshorttv.workflowagent.tool.SplitToolFixture;
 import com.antshorttv.workflowagent.tool.ToolFailurePolicy;
 import com.antshorttv.workflowagent.tool.ToolRiskLevel;
 import com.antshorttv.workflowagent.tool.WorkflowToolDefinition;
@@ -1054,6 +1056,69 @@ class WorkflowAgentRunnerTest {
             "short-drama-global-understanding", "执行", 7L, 25L, null, 77L, null, null, 9L)))
             .isInstanceOf(BusinessException.class)
             .hasMessageContaining("负载");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"FULL, 4", "OUTPUT_TRUNCATED, 10", "CONTEXT_PREFLIGHT, 6"})
+    void splittingOffersOnlyNumberedBoundariesWithinTenSteps(String mode, int saveStep) throws Exception {
+        String source = "第1集：开场\n【黑场转场】\n第2集：重逢\n【黑场转场】";
+        String payload = """
+            {"schemaVersion":2,"episodes":[
+              {"title":"开场","startSegmentId":"S0001","endSegmentId":"S0002"},
+              {"title":"重逢","startSegmentId":"S0003","endSegmentId":"S0004"}]}
+            """;
+        var data = mock(ScreenplayToolDataService.class);
+        var save = SplitToolFixture.save(data, json);
+        JsonNode original = save.inputSchema().deepCopy();
+        JsonNode episodes = json.readTree(payload).get("episodes");
+        when(data.saveEpisodeSplitting(any(), org.mockito.ArgumentMatchers.eq(2),
+            org.mockito.ArgumentMatchers.eq(episodes))).thenReturn(json.readTree("""
+                {"saved":true,"scriptId":77,"contentHash":"test","episodeCount":2,
+                 "episodes":[{},{}],"resultId":1,"stageStatus":"COMPLETED"}
+                """));
+        var properties = new WorkflowAgentProperties();
+        boolean preflight = mode.equals("CONTEXT_PREFLIGHT");
+        if (preflight) properties.setSplitSafeContextTokens(1);
+        runner = new WorkflowAgentRunner(agents, skills, new WorkflowToolRegistry(List.of(
+            tool("read_current_script"), tool("read_script_structure"), tool("analyze_script_chunks"), save)),
+            new WorkflowToolSchemaValidator(), invocation, runs, scopeGuard, properties, json,
+            new EpisodeSplittingRunPolicy(properties, input -> source));
+        when(agents.loadForRun(EpisodeSplittingRunPolicy.AGENT_CODE)).thenReturn(splitAgent());
+        var replies = new java.util.ArrayDeque<AiInvocationResult<AiTextResponse>>();
+        if (!preflight) replies.add(result(null, List.of(new AiToolCall("r", "read_current_script", "{}")), 1L));
+        if (mode.equals("OUTPUT_TRUNCATED")) replies.add(truncated(2L));
+        if (!mode.equals("FULL")) {
+            replies.add(result(null, List.of(new AiToolCall("s", "read_script_structure", "{}")), 3L));
+            replies.add(result(null, List.of(new AiToolCall("a", "analyze_script_chunks", "{}")), 4L));
+            if (!preflight) replies.add(result("候选分析完成", List.of(), 5L));
+        }
+        replies.add(result(null, List.of(new AiToolCall("save", save.code(), payload)), 6L));
+        when(invocation.invokeText(any())).thenAnswer(call -> replies.remove());
+        var completed = runner.runFormal(new WorkflowAgentRunInput(
+            EpisodeSplittingRunPolicy.AGENT_CODE, "FULL_INPUT", 7L, 25L, null, 77L, null, null, 9L));
+        verify(runs).recordToolStep(101L, saveStep, save.code(), payload, completed.output());
+        verify(data).saveEpisodeSplitting(any(), org.mockito.ArgumentMatchers.eq(2),
+            org.mockito.ArgumentMatchers.eq(episodes));
+        assertThat(save.inputSchema()).isEqualTo(original);
+        var requests = org.mockito.ArgumentCaptor.forClass(com.antshorttv.ai.AiInvocationRequest.class);
+        verify(invocation, org.mockito.Mockito.atLeastOnce()).invokeText(requests.capture());
+        for (var request : requests.getAllValues()) {
+            var text = request.textRequest();
+            assertThat(text.tools()).extracting(com.antshorttv.ai.AiToolDefinition::code)
+                .containsExactlyElementsOf(preflight || text.messages().get(1).content().contains("OUTPUT_TRUNCATED")
+                    ? List.of("read_script_structure", "analyze_script_chunks", save.code())
+                    : List.of("read_current_script", save.code()));
+            JsonNode schema = json.valueToTree(text.tools().stream()
+                .filter(t -> save.code().equals(t.code())).findFirst().orElseThrow().inputSchema());
+            assertThat(schema.at("/properties/schemaVersion/enum")).isEqualTo(json.readTree("[2]"));
+            assertThat(schema.path("additionalProperties").asBoolean(true)).isFalse();
+            var item = schema.at("/properties/episodes/items");
+            assertThat(item.path("additionalProperties").asBoolean(true)).isFalse();
+            assertThat(item.path("properties").fieldNames()).toIterable()
+                .containsExactlyInAnyOrder("title", "startSegmentId", "endSegmentId");
+            assertThat(item.path("required")).extracting(JsonNode::asText)
+                .containsExactlyInAnyOrder("title", "startSegmentId", "endSegmentId");
+        }
     }
 
     @Test
@@ -2188,7 +2253,7 @@ class WorkflowAgentRunnerTest {
     private WorkflowAgentRecord splitAgent() {
         return new WorkflowAgentRecord(
             5L, "short-drama-episode-splitting", "剧集智能拆分", "", "执行", 8L,
-            new BigDecimal("0.2"), 16384, 16, "ENABLED", 0L, 9L, 9L,
+            new BigDecimal("0.2"), 16384, 10, "ENABLED", 0L, 9L, 9L,
             LocalDateTime.now(), LocalDateTime.now(), List.of(), List.of(
                 "read_current_script", "read_script_structure", "analyze_script_chunks",
                 "save_episode_splitting"));

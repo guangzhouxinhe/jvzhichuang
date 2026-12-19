@@ -1561,10 +1561,8 @@ public class ScriptWorkflowService {
             """, Long.class, tenantId, projectId, originalEpisodeId, script == null ? null : script.getId(),
             request.episodeNo() == null ? (originalEpisodeNo == null ? 1 : originalEpisodeNo) : request.episodeNo());
         StoryboardUpdateState existing = lockStoryboardForUpdate(tenantId, projectId, storyboardId);
-        String expected = servletRequest == null ? null : servletRequest.getHeader("X-Storyboard-Edit-Version");
-        if (expected != null && !expected.equals(existing.editVersion())) {
-            throw new BusinessException(ErrorCode.SCRIPT_VERSION_CONFLICT, "分镜已在其他页面更新，当前修改未提交。请先保留修改，再刷新核对。");
-        }
+        StoryboardEditVersion.check(servletRequest == null ? null : servletRequest.getHeader(StoryboardEditVersion.HEADER),
+            existing.editVersion());
         if (!java.util.Objects.equals(originalEpisodeId, existing.episodeId())
             || !java.util.Objects.equals(originalEpisodeNo, existing.episodeNo())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "分镜所属剧集已变更，请刷新后重试。");

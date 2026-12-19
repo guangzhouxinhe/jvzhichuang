@@ -26,12 +26,10 @@ class AutoStoryboardDispatchServiceTest {
         jdbc = new JdbcTemplate(new DriverManagerDataSource(
             "jdbc:h2:mem:auto_storyboard_dispatch;MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", ""));
         AssetNormalizationTestSchema.gates(jdbc);
-        for (String table : new String[]{"episode_auto_storyboard_event", "storyboard",
-            "script_episode", "script", "tenant_member"}) {
+        AssetNormalizationTestSchema.dispatchScope(jdbc);
+        for (String table : new String[]{"episode_auto_storyboard_event", "storyboard", "tenant_member"}) {
             jdbc.execute("drop table if exists " + table);
         }
-        jdbc.execute("create table script (id bigint primary key, current_version_id bigint)");
-        jdbc.execute("create table script_episode (id bigint primary key, tenant_id bigint, project_id bigint, script_id bigint, stable_key varchar(128), content_fingerprint varchar(128), status varchar(32), retired_at timestamp, episode_no int)");
         jdbc.execute("create table storyboard (id bigint auto_increment primary key, tenant_id bigint, project_id bigint, script_id bigint, episode_id bigint, episode_no int, deleted_at timestamp)");
         jdbc.execute("create table tenant_member (id bigint primary key, tenant_id bigint, user_id bigint, member_type varchar(32), status varchar(32))");
         jdbc.execute("""
@@ -47,8 +45,6 @@ class AutoStoryboardDispatchServiceTest {
               unique (tenant_id, script_id, episode_id, source_fingerprint, policy_version)
             )
             """);
-        jdbc.update("insert into script values (9, 90)");
-        jdbc.update("insert into script_episode values (10,7,8,9,'episode-1','fp','ACTIVE',null,1)");
         jdbc.update("insert into tenant_member values (70,7,40,'OWNER','ACTIVE')");
         events = new AutoStoryboardEventRepository(jdbc);
         operations = mock(ScriptAiOperationService.class);

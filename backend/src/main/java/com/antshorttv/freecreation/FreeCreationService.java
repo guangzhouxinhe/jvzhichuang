@@ -212,6 +212,10 @@ public class FreeCreationService {
         if("CANCEL".equals(action)) {
             if("CANCELED".equals(task.status)) return present(context,source);
             requireAction(task,action);
+            if(HappyWanVideoProviderAdapter.CODE.equals(source.providerCode)
+                && (source.providerStartedAt!=null || !"PENDING".equals(task.status))) {
+                throw invalid("HappyWan 已提交或正在提交，请等待上游结果。");
+            }
             executions.cancel(task.id);
             return present(context,source);
         }
@@ -241,6 +245,7 @@ public class FreeCreationService {
     private Prepared prepare(TenantContext context,FreeCreationRequest request,boolean estimate) {
         AiModelRoute route=router.route(request.modelId(),request.mediaType());
         boolean sandAi=route.adapter() instanceof SandAiVideoProviderAdapter;
+        boolean happyWan=route.adapter() instanceof HappyWanVideoProviderAdapter;
         ObjectNode params=request.parameters()==null?json.createObjectNode():json.valueToTree(request.parameters());
         JsonNode config=read(route.model().getConfigJson());
         List<FreeCreationMediaEntity> refs=new ArrayList<>();
@@ -282,7 +287,7 @@ public class FreeCreationService {
                 gptProto.validate(route.model().getModelCode(),params.path("durationSeconds").asInt(),
                     params.path("resolution").asText(),params.path("aspectRatio").asText(),params.path("watermark").asBoolean());
             }
-            if(route.adapter() instanceof GptProtoVideoProviderAdapter || sandAi || VolcengineProviderCodes.isArk(route.provider().getCode())) {
+            if(route.adapter() instanceof GptProtoVideoProviderAdapter || happyWan || sandAi || VolcengineProviderCodes.isArk(route.provider().getCode())) {
                 if(params.path("durationSeconds").asInt()==-1 && !videoValidator.constraints(route.model()).path("duration").path("intelligent").asBoolean()) throw invalid("所选模型不支持智能时长。");
                 var plan = ReferenceAudioPlan.prepare(resolved(refs,false),videoValidator.constraints(route.model()).path("audio"));
                 audioChanges = plan.changes();

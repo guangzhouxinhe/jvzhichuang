@@ -101,7 +101,7 @@ export class AiReviewManager {
     this.current(connection);
     const project = projects.find((p) => p.id === projectId && p.active);
     if (!project?.targetProjectId)
-      throw new Error('项目未绑定或已变化，请先绑定剧智创项目。');
+      throw new Error('项目未绑定或已变化，请先绑定剧小助项目。');
     const assets = await connection.client.get<SourceAsset[]>(
       `/api/desktop/source-projects/${projectId}/assets`,
     );

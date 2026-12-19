@@ -43,8 +43,8 @@ class VideoFrameCaptureServiceTest {
             """);
         jdbc.update("""
             insert into media_upload_session (tenant_id,project_id,user_id,session_token,object_key,file_name,content_type,status,expires_at,created_at,updated_at)
-            values (92001,92002,99,'frame-token','frame-upload','frame.png','image/png','COMPLETED',dateadd('DAY',1,current_timestamp),now(),now())
-            """);
+            values (92001,92002,99,'frame-token','frame-upload','frame.png','image/png','COMPLETED',?,now(),now())
+            """, java.time.LocalDateTime.now().plusDays(1));
         var output = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(20,30,BufferedImage.TYPE_INT_RGB),"png",output);
         png = output.toByteArray();
@@ -77,6 +77,15 @@ class VideoFrameCaptureServiceTest {
         assertThat(save(1.25)).isEqualTo(first);
         assertThatThrownBy(() -> save(2)).isInstanceOf(BusinessException.class);
         assertThat(jdbc.queryForObject("select count(*) from video_frame_capture where session_token='frame-token'",Long.class)).isEqualTo(1L);
+        verify(renditions,times(1)).registerOriginalAndSubmit(any(),any(),anyInt(),anyInt(),anyString());
+    }
+    @Test void acceptsEncodedTailAndPreservesPlaybackTimestampOnRetry() {
+        jdbc.update("update ai_video_result set duration_seconds=6 where id=92601");
+        assertThatThrownBy(() -> save(6.101)).isInstanceOf(BusinessException.class)
+            .hasMessageContaining("截帧时间");
+        var result=save(6.079);
+        assertThat(result.timeSeconds()).isEqualTo(6.079);
+        assertThat(save(6.079)).isEqualTo(result);
         verify(renditions,times(1)).registerOriginalAndSubmit(any(),any(),anyInt(),anyInt(),anyString());
     }
     @Test void rejectsOtherTenantProjectDeletedStoryboardAndUnownedUpload() {

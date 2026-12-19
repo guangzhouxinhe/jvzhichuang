@@ -24,7 +24,7 @@ export function normalizeCloudUrl(value: string): string {
     url.hash
   )
     throw new Error(
-      '请填写剧智创平台根地址（HTTPS，本地开发可用 HTTP localhost）。',
+      '请填写剧小助平台根地址（HTTPS，本地开发可用 HTTP localhost）。',
     );
   return url.origin;
 }
@@ -104,7 +104,7 @@ export class CloudClient {
   ): Promise<T> {
     this.validatePath(path);
     if (scoped && !this.tenantId)
-      throw new Error('请先选择有权限的剧智创团队。');
+      throw new Error('请先选择有权限的剧小助团队。');
     const response = await this.transport(`${this.url}${path}`, {
       ...init,
       redirect: 'error',
@@ -118,7 +118,7 @@ export class CloudClient {
     if (response.status === 401) {
       if (this.tenantId !== undefined) this.selectionRequired = true;
       this.tenantId = undefined;
-      throw new CloudRequestError('剧智创登录已失效，请重新登录。', 401);
+      throw new CloudRequestError('剧小助登录已失效，请重新登录。', 401);
     }
     const result = (await response.json().catch(() => undefined)) as
       | {

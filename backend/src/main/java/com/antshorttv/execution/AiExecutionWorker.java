@@ -65,7 +65,7 @@ public class AiExecutionWorker {
                 );
             } catch (AiExecutionDeferredException exception) {
                 lease.assertOwned();
-                claimService.defer(claim, exception.getMessage(), LocalDateTime.now());
+                claimService.defer(claim, exception.getMessage(), LocalDateTime.now(), exception.delay());
             } catch (AiExecutionClaimLostException exception) {
                 throw exception;
             } catch (RuntimeException exception) {

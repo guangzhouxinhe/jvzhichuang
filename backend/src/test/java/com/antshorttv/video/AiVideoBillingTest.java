@@ -51,6 +51,34 @@ class AiVideoBillingTest {
     }
 
     @Test
+    void happyWanReservesInputAndOutputButSettlesExactReportedSeconds() {
+        Fixture f = new Fixture("{\"CALL\":1,\"VIDEO_SECOND\":9}");
+        f.task.providerCode = HappyWanVideoProviderAdapter.CODE;
+        f.task.requestSnapshotJson = """
+            {"references":[{"reference":{"mediaType":"VIDEO"},"durationSeconds":3.25}]}
+            """;
+        assertThat(f.service.videoAuthorizedUsage(f.task, 5))
+            .containsEntry(AiUsageMetric.VIDEO_SECOND, BigDecimal.valueOf(9));
+        f.task.providerResultMetadataJson = "{\"billedVideoSeconds\":8.25,\"resolution\":\"720p\"}";
+        ReflectionTestUtils.invokeMethod(f.service, "settleExecution", f.task,
+            AiSettlementOutcome.SUCCESS, 3L, 4L, "SUCCEEDED");
+        verify(f.settlements).finalizeOutcome(eq(2L), eq(AiSettlementOutcome.SUCCESS),
+            eq(Map.of(AiUsageMetric.CALL, BigDecimal.ONE, AiUsageMetric.VIDEO_SECOND, new BigDecimal("8.25"))),
+            eq(3L), eq(4L), any());
+    }
+
+    @Test
+    void happyWanSuccessWithoutUsageRequiresReview() {
+        Fixture f = new Fixture("{\"CALL\":1,\"VIDEO_SECOND\":5}");
+        f.task.providerCode = HappyWanVideoProviderAdapter.CODE;
+        f.task.providerResultMetadataJson = "{\"resolution\":\"720p\"}";
+        ReflectionTestUtils.invokeMethod(f.service, "settleExecution", f.task,
+            AiSettlementOutcome.SUCCESS, 3L, 4L, "SUCCEEDED");
+        verify(f.settlements).finalizeOutcome(eq(2L), eq(AiSettlementOutcome.TRANSPORT_UNKNOWN),
+            eq(Map.of()), eq(3L), eq(4L), any());
+    }
+
+    @Test
     void reservationBudgetIncludesReferenceVideoDurationAndAutomaticOutputDuration() {
         Fixture f = new Fixture("{}");
         f.task.providerCode = "VOLCENGINE_ARK";
