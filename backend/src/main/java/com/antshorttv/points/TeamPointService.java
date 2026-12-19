@@ -167,7 +167,9 @@ public class TeamPointService {
              left join storyboard s on s.id=coalesce(v.storyboard_id,i.target_id) and s.tenant_id=r.tenant_id and s.project_id=e.project_id
             """;
         var totals=jdbcTemplate.queryForObject("select null,null,"+SUMS+SOURCES+filter,(rs,n)->totals(rs,null),params.toArray());
-        if (!"ALL".equals(state)) {
+        if ("FROZEN".equals(state)) {
+            filter+=" and r.status in ('RESERVED','SETTLEMENT_REVIEW_REQUIRED')";
+        } else if (!"ALL".equals(state)) {
             filter+=" and r.status=?";
             params.add(state);
         }
@@ -181,6 +183,39 @@ public class TeamPointService {
                 usageScene(rs.getString(5),rs.getString(6)),rs.getString(7),rs.getString(8),rs.getBigDecimal(9),
                 rs.getBigDecimal(10),rs.getTimestamp(11).toLocalDateTime()),params.toArray());
         return new Report(team,totals,groups,rows,count);
+    }
+
+    public record Review(long id, LocalDateTime time, boolean automatic, String outcome,
+                         long execution, long task, String member, String project) {}
+    public record Reviews(List<Review> rows, long total) {}
+
+    @Transactional(readOnly=true)
+    public Reviews reviews(long tenant, String source, int page) {
+        if (!teamAccess(tenantContextResolver.requireActiveMember(tenant))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅团队管理员或所有者可查看复核记录。");
+        }
+        // Only the task detail endpoint may disclose operator identity and review notes.
+        String from = """
+             from script_settlement_review_action a
+             join ai_point_reservation r on r.id=a.reservation_id and r.tenant_id=a.tenant_id
+             left join app_user u on u.id=r.user_id
+             left join ai_execution_task e on e.id=r.execution_id and e.tenant_id=r.tenant_id
+             left join project p on p.id=e.project_id and p.tenant_id=r.tenant_id
+             where a.tenant_id=? and r.business_type='SCRIPT_ANALYSIS_TASK'
+            """ + switch (source) {
+                case "ALL" -> "";
+                case "AUTO" -> " and a.actor_id is null";
+                case "MANUAL" -> " and a.actor_id is not null";
+                default -> throw new BusinessException(ErrorCode.VALIDATION_ERROR, "复核方式无效");
+            };
+        long total = jdbcTemplate.queryForObject("select count(*)"+from, Long.class, tenant);
+        var rows = jdbcTemplate.query("""
+            select a.id,a.created_at,a.actor_id is null,a.outcome,r.execution_id,r.business_id,u.nickname,p.name
+            """+from+" order by a.id desc limit 20 offset ?",
+            (rs,n) -> new Review(rs.getLong(1),rs.getTimestamp(2).toLocalDateTime(),rs.getBoolean(3),
+                rs.getString(4),rs.getLong(5),rs.getLong(6),rs.getString(7),rs.getString(8)),
+            tenant,20L*Math.max(0L,(long)page-1));
+        return new Reviews(rows,total);
     }
 
     private Totals totals(ResultSet rs,String dimension) throws SQLException {

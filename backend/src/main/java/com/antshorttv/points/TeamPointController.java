@@ -50,6 +50,12 @@ public class TeamPointController {
         return ApiResponse.success(teamPointService.report(tenantId,from,to,mine,state,dimension,member,project,page));
     }
 
+    @GetMapping("/tenants/{tenantId}/points/reviews")
+    public ApiResponse<TeamPointService.Reviews> reviews(@PathVariable Long tenantId,
+        @RequestParam(defaultValue="ALL") String source, @RequestParam(defaultValue="1") int page) {
+        return ApiResponse.success(teamPointService.reviews(tenantId, source, page));
+    }
+
     @GetMapping("/tenants/{tenantId}/points/reconciliation")
     public ApiResponse<AiPointReconciliation> reconciliation(@PathVariable Long tenantId) {
         tenantContextResolver.requireActiveMember(tenantId);

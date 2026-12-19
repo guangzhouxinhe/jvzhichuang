@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   access: {
+    canViewCommercial: false,
     canViewPlatformAiProviders: true,
     canViewPlatformAiModels: true,
     canViewAiCallLogs: true,
@@ -56,6 +57,9 @@ vi.mock('../concurrency-config', () => ({
 vi.mock('../../operations', () => ({
   default: () => <div>operations-page</div>,
 }));
+vi.mock('../../commercial/PointsReport', () => ({
+  default: () => <div>billing-report</div>,
+}));
 vi.mock('../workflow-agents', () => ({
   default: () => <div>workflow-agent-page</div>,
 }));
@@ -69,6 +73,7 @@ import ModelManagementPage from './index';
 describe('ModelManagementPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.access.canViewCommercial = false;
     mocks.access.canViewPlatformAiProviders = true;
     mocks.access.canViewPlatformAiModels = true;
     mocks.access.canViewAiCallLogs = true;
@@ -79,6 +84,15 @@ describe('ModelManagementPage', () => {
     mocks.access.canViewTenantWorkflowSkills = false;
     mocks.access.canViewPlatformAiConcurrency = false;
     mocks.access.canViewOperations = false;
+  });
+
+  it('shows billing beside models only with a team membership', () => {
+    const view = render(<ModelManagementPage />);
+    expect(screen.queryByText('计费报表')).not.toBeInTheDocument();
+    mocks.access.canViewCommercial = true;
+    view.rerender(<ModelManagementPage />);
+    fireEvent.click(screen.getByText('计费报表'));
+    expect(screen.getByText('billing-report')).toBeInTheDocument();
   });
 
   it('opens system management for an operations-only viewer', () => {

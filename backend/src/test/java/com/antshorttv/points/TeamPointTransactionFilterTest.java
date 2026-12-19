@@ -55,6 +55,29 @@ class TeamPointTransactionFilterTest {
     }
 
     @Test
+    void reviewSummarySeparatesTenantsAndSourcesAndRejectsMembers() {
+        jdbc.execute("create table app_user(id bigint,nickname varchar(32))");
+        jdbc.execute("alter table ai_point_reservation add user_id bigint");
+        jdbc.execute("create table script_settlement_review_action(id bigint,tenant_id bigint,reservation_id bigint,actor_id bigint,outcome varchar(32),created_at timestamp)");
+        jdbc.update("""
+            insert into ai_point_reservation(id,tenant_id,execution_id,business_type,business_id,user_id)
+            values (1,10,91,'SCRIPT_ANALYSIS_TASK',31,1),(2,20,92,'SCRIPT_ANALYSIS_TASK',32,1)
+            """);
+        jdbc.update("""
+            insert into script_settlement_review_action values
+            (1,10,1,5,'DEFERRED',now()),(2,10,1,null,'SETTLED',now()),
+            (3,20,2,null,'RELEASED',now()),(4,10,2,5,'DEFERRED',now())
+            """);
+        assertThat(service.reviews(10L,"ALL",1).total()).isEqualTo(2);
+        assertThat(service.reviews(10L,"AUTO",1).rows()).extracting(TeamPointService.Review::id).containsExactly(2L);
+        assertThat(service.reviews(10L,"MANUAL",1).rows()).extracting(TeamPointService.Review::id).containsExactly(1L);
+        jdbc.execute("create table member_role(member_id bigint,role_id bigint)");
+        jdbc.execute("create table `role`(id bigint,tenant_id bigint,code varchar(32),role_type varchar(32),status varchar(32),deleted_at timestamp)");
+        when(access.requireActiveMember(10L)).thenReturn(new com.antshorttv.security.TenantContext(1L,10L,22L,"MEMBER"));
+        assertThatThrownBy(() -> service.reviews(10L,"ALL",1)).isInstanceOf(com.antshorttv.common.BusinessException.class);
+    }
+
+    @Test
     void memberCannotQueryAnotherMembersLedger() {
         jdbc.execute("create table member_role(member_id bigint,role_id bigint)");
         jdbc.execute("create table `role`(id bigint,tenant_id bigint,code varchar(32),role_type varchar(32),status varchar(32),deleted_at timestamp)");

@@ -2,6 +2,7 @@ import { PageContainer } from '@ant-design/pro-components';
 import { useAccess } from '@umijs/max';
 import { Tabs } from 'antd';
 import { useMemo, useState } from 'react';
+import PointsReport from '../../commercial/PointsReport';
 import OperationsPage from '../../operations';
 import ConcurrencyConfigPage from '../concurrency-config';
 import AiCallLogsPage from '../logs';
@@ -120,6 +121,9 @@ const ModelManagementPage = () => {
             ),
           },
         ]
+      : []),
+    ...(access.canViewCommercial
+      ? [{ key: 'billing', label: '计费报表', children: <PointsReport />, destroyOnHidden: true }]
       : []),
     ...(selectedSystemTab
       ? [
