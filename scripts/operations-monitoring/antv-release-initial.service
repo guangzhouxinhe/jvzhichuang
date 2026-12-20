@@ -1,0 +1,12 @@
+[Unit]
+Description=Retire only the verified antv release manifest archived on 2026-12-20
+After=antv.service
+ConditionPathExists=/var/lib/antv-release-retention/initial.tar.zst
+
+[Service]
+Type=oneshot
+UMask=0077
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=12min
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/antv-release-retention.py apply 7a5e58e7183547867fefbe63fba2c49902dd0657db7b9ed7f835498746cedc59:2cd792b34ba80872cbd55281efdfbe71b77846a3275469837a6190e14a9f18ca
