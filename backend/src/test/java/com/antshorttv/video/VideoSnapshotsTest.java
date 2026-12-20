@@ -83,6 +83,22 @@ class VideoSnapshotsTest {
         assertThat(legacy(split.id)).isNull();
     }
 
+    @Test void globalRolloutCoversNewProjectsAndRollsBackToExactEntries() {
+        jdbc.update("insert into ai_video_snapshot_rollout values(1,30),(0,0)");
+        var canary=create(1,30);
+        var added=create(2,99);
+        assertThat(legacy(canary.id)).isNull();
+        assertThat(legacy(added.id)).isNull();
+        assertThat(mapper.snapshots(1L,30L,List.of(added.id))).isEmpty();
+        jdbc.update("delete from ai_video_snapshot_rollout where tenant_id=0 and project_id=0");
+        assertThat(legacy(create(1,30).id)).isNull();
+        assertThat(legacy(create(2,99).id)).isEqualTo(ORIGINAL);
+        assertThat(legacy(create(2,30).id)).isEqualTo(ORIGINAL);
+        added.requestSnapshotJson=null;
+        VideoSnapshots.load(mapper,List.of(added));
+        assertThat(added.requestSnapshotJson).isEqualTo(ORIGINAL);
+    }
+
     @Test void failedSnapshotInsertRollsBackTaskAndReadFailureDoesNotFallBack() {
         var old=create(1,2);
         jdbc.update("insert into ai_video_snapshot_rollout values(1,2)");

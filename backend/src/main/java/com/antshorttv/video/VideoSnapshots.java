@@ -16,8 +16,11 @@ public final class VideoSnapshots {
         requireTransaction();
         String body = task.requestSnapshotJson;
         if (required(task.providerCode)) require(task.id,body);
-        boolean split = body != null && jdbc.queryForObject("select count(*) from ai_video_snapshot_rollout where tenant_id=? and project_id=?",
-            Integer.class, task.tenantId, task.projectId) == 1;
+        // (0,0) enables all projects. Exact project entries remain in place for rollback.
+        boolean split = body != null && jdbc.queryForObject("""
+            select count(*) from ai_video_snapshot_rollout
+            where (tenant_id=0 and project_id=0) or (tenant_id=? and project_id=?)
+            """, Integer.class, task.tenantId, task.projectId) > 0;
         if (split) task.requestSnapshotJson = null;
         try {
             if (mapper.insert(task) != 1 || task.id == null) throw new IllegalStateException("Video task insert failed");
