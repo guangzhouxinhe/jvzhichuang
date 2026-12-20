@@ -5,9 +5,21 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 @Mapper
 public interface AiVideoTaskMapper extends BaseMapper<AiVideoTaskEntity> {
+    @Select("""
+        <script>
+        select t.id,s.request_snapshot_json from ai_video_task_snapshot s join ai_video_task t on t.id=s.task_id
+        where t.tenant_id=#{tenant} and t.project_id=#{project} and t.id in
+        <foreach item="id" collection="ids" open="(" separator="," close=")">#{id}</foreach>
+        </script>
+        """)
+    List<AiVideoTaskEntity> snapshots(@Param("tenant") Long tenant, @Param("project") Long project,
+                                      @Param("ids") List<Long> ids);
+
     String[] LIST_QUERY_COLUMNS = {
         "id",
         "execution_id",

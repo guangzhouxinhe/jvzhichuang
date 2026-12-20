@@ -47,6 +47,7 @@ public class StoryboardMediaQueryServiceTest {
         jdbc.execute("alter table ai_video_task add execution_phase varchar(64)");
         jdbc.execute("create table seedance_avatar_recovery(source_task_id bigint,tenant_id bigint,project_id bigint,retry_task_id bigint,status varchar(32),error_message varchar(1000))");
         jdbc.execute("alter table ai_video_task add request_snapshot_json text");
+        jdbc.execute("create table ai_video_task_snapshot(task_id bigint primary key,request_snapshot_json longtext not null)");
         jdbc.execute("alter table ai_video_task add first_frame_url varchar(300)");
         jdbc.execute("create table ai_execution_task(id bigint,tenant_id bigint,project_id bigint,status varchar(30),phase varchar(30),progress int,execution_version int,source_execution_id bigint,root_execution_id bigint,retryable boolean,result_type varchar(30),result_id bigint,error_code varchar(60),error_message varchar(100),usage_cost_status varchar(30),provider_cost_summary_json text,business_call_count int,technical_retry_count int,point_settlement_status varchar(30),reserved_points decimal(12,2),settled_points decimal(12,2),released_points decimal(12,2),started_at timestamp,created_at timestamp,updated_at timestamp,completed_at timestamp,canceled_at timestamp)");
         jdbc.update("insert into storyboard(id,tenant_id,project_id,episode_id,current_video_result_id) values(10,1,2,501,100)");
@@ -80,14 +81,19 @@ public class StoryboardMediaQueryServiceTest {
         assertThat(service.summary(1L,2L,List.of(10L)).get("videoTasks")).hasSize(1);
     }
 
-    @Test
-    void resolvesRejectedImagesInTheMediaSummaryWithoutReturningTheRawSnapshot() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    void resolvesRejectedImagesInTheMediaSummaryWithoutReturningTheRawSnapshot(boolean split) {
         jdbc.update("update ai_video_task set provider_code='VOLCENGINE_ARK',status='FAILED',error_message=?,request_snapshot_json=? where id=200",
             "PrivacyInformation: input image 'content[1]' may contain real person", """
                 {"references":[{"reference":{"mediaType":"IMAGE","compiledLabel":"图片2","displayName":"Serena"},
                   "displayName":"晚宴礼服","browserDisplayUrl":"/materials/submitted-serena.png"}]}
                 """);
 
+        if (split) {
+            jdbc.update("insert into ai_video_task_snapshot select id,request_snapshot_json from ai_video_task where id=200");
+            jdbc.update("update ai_video_task set request_snapshot_json=null where id=200");
+        }
         var task = service.summary(1L, 2L, List.of(10L)).get("videoTasks").get(0);
 
         assertThat(task.get("errorMessage").toString()).contains("图片2（Serena / 晚宴礼服）")

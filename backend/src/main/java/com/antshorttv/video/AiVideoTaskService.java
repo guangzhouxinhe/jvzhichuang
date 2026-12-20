@@ -462,7 +462,7 @@ public class AiVideoTaskService {
         task.createdAt = now;
         task.updatedAt = now;
         task.nextPollAt = now;
-        aiVideoTaskMapper.insert(task);
+        VideoSnapshots.insert(avatarJdbc, aiVideoTaskMapper, task);
         persistReferences(task, prepared.references(), now);
         if(avatarAssets!=null && !(route.adapter() instanceof SandAiVideoProviderAdapter)
             && !(route.adapter() instanceof GptProtoVideoProviderAdapter)) {
@@ -587,7 +587,13 @@ public class AiVideoTaskService {
             || !java.util.Objects.equals(owned.executionVersion, claim.executionVersion())) {
             throw new IllegalStateException("Video task execution claim was lost: " + taskId);
         }
+        loadSnapshot(owned);
         return owned;
+    }
+
+    private void loadSnapshot(AiVideoTaskEntity task) {
+        VideoSnapshots.load(aiVideoTaskMapper, List.of(task));
+        if (VideoSnapshots.required(task.providerCode)) VideoSnapshots.require(task.id, task.requestSnapshotJson);
     }
 
     private void runQueryCandidate(AiVideoTaskEntity task, Long userId) {
@@ -657,6 +663,7 @@ public class AiVideoTaskService {
                 .isNull("external_task_id").isNull("external_status").isNull("submitted_at")
                 .isNull("video_submit_attempt_id").isNull("deleted_at").last("for update skip locked"));
             if (task == null) return true;
+            loadSnapshot(task);
             var execution = executionService.requireTaskForUpdate(task.executionId);
             if (!"PENDING".equals(execution.status) || !"VIDEO_SUBMIT".equals(execution.phase)
                 || execution.claimToken != null || executionAttemptMapper.selectCount(new QueryWrapper<AiExecutionAttemptEntity>()
@@ -765,6 +772,7 @@ public class AiVideoTaskService {
                     .eq("status", "SUBMITTING").isNull("external_task_id")
                     .le("execution_timeout_at", now));
                 if (claimed == 1 && task.executionId != null) {
+                    loadSnapshot(task);
                     var execution = executionService.requireTaskForUpdate(task.executionId);
                     executionAttemptMapper.update(null, new UpdateWrapper<AiExecutionAttemptEntity>()
                         .set("status", "TIMED_OUT").set("error_code", "EXECUTION_TIMEOUT")
@@ -950,7 +958,7 @@ public class AiVideoTaskService {
             task.submittedAt=null;task.startedAt=null;task.completedAt=null;task.lastPollAt=null;task.pollRetryCount=0;
             task.createdAt=now;task.updatedAt=now;task.nextPollAt=now;task.deletedAt=null;
             requireAvailableFrames(task);
-            aiVideoTaskMapper.insert(task);
+            VideoSnapshots.insert(avatarJdbc, aiVideoTaskMapper, task);
             avatarAssets.pinVideo(task.id,snapshot);
             for(var original:referenceMapper.selectList(new QueryWrapper<AiVideoTaskReferenceEntity>().eq("task_id",source.id).orderByAsc("sort_order","id"))) {
                 var ref=objectMapper.convertValue(original,AiVideoTaskReferenceEntity.class);
@@ -1448,6 +1456,7 @@ public class AiVideoTaskService {
             .eq("tenant_id", tenantId).eq("project_id", projectId).eq("created_by", userId)
             .eq("storyboard_id", storyboardId).isNull("avatar_recovery_source_task_id").isNull("deleted_at")
             .in("status", List.of("PENDING", "SUBMITTING", "GENERATING")).orderByDesc("created_at"));
+        VideoSnapshots.load(aiVideoTaskMapper, candidates);
         for (var candidate : candidates) {
             if (candidate.requestSnapshotJson == null || !hash(candidate.requestSnapshotJson).equals(candidate.requestHash)) continue;
             try {
@@ -1883,6 +1892,11 @@ public class AiVideoTaskService {
         AiVideoTaskEntity task,
         String idempotencyKey
     ) throws Exception {
+        if (supportsContinuation(route) || route.adapter() instanceof SandAiVideoProviderAdapter) {
+            VideoSnapshots.require(task.id, task.requestSnapshotJson);
+            // Temporary signed URLs belong only to the outgoing request.
+            task = objectMapper.convertValue(task, AiVideoTaskEntity.class);
+        }
         if (route.adapter() instanceof GptProtoVideoProviderAdapter gptProto) {
             task.requestSnapshotJson = avatarUrls.refreshSnapshotUrls(videoSnapshot(task), task.tenantId, task.projectId).toString();
             return gptProto.submit(route.model(), task);
@@ -2098,6 +2112,7 @@ public class AiVideoTaskService {
         if (task == null) {
             throw new BusinessException(ErrorCode.AI_VIDEO_TASK_NOT_FOUND, "视频任务不存在。");
         }
+        loadSnapshot(task);
         return task;
     }
 

@@ -1,5 +1,7 @@
 package com.antshorttv.avatar;
 
+import com.antshorttv.video.VideoSnapshots;
+
 import com.fasterxml.jackson.databind.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -561,11 +563,11 @@ public class ArkAssetPool {
     public void pinFreeCreation(long creationId, JsonNode snapshot) { pinMedia(null,creationId,snapshot,false,false); }
     public void requireVideoPins(long taskId, JsonNode snapshot) { pinMedia(taskId,null,snapshot,true,false); }
     private Map<String,Object> lockQueuedVideo(long taskId,String claimToken,JsonNode snapshot) {
-        var tasks=jdbc.queryForList("select tenant_id,project_id,request_snapshot_json from ai_video_task where id=? and execution_token=? and execution_timeout_at>now() and status='PENDING' and execution_phase='VIDEO_SUBMIT' and external_task_id is null and deleted_at is null for update",taskId,claimToken);
+        var tasks=jdbc.queryForList("select tenant_id,project_id,"+VideoSnapshots.BODY+" request_snapshot_json from ai_video_task t where id=? and execution_token=? and execution_timeout_at>now() and status='PENDING' and execution_phase='VIDEO_SUBMIT' and external_task_id is null and deleted_at is null for update",taskId,claimToken);
         if(tasks.size()!=1)throw new Waiting("原视频任务已失去提交执行权。");
         var task=tasks.get(0);
         try {
-            if(!snapshot.equals(json.readTree(text(task,"request_snapshot_json"))))throw new Waiting("原视频任务快照已变化。");
+            if(!snapshot.equals(json.readTree(VideoSnapshots.require(taskId,text(task,"request_snapshot_json")))))throw new Waiting("原视频任务快照已变化。");
         } catch(java.io.IOException invalid) {throw new Waiting("原视频任务快照无法确认。");}
         return task;
     }
@@ -749,8 +751,8 @@ public class ArkAssetPool {
                     move.getValue(),id,generations.get(id),"video:"+taskId,taskId)!=1)throw new Waiting("视频的原素材占用已失效，请重新准备。");
             }
             requireVideoPins(taskId,updated);
-            if(jdbc.update("update ai_video_task set request_snapshot_json=?,updated_at=now() where id=? and execution_token=? and execution_timeout_at>now() and status='PENDING' and execution_phase='VIDEO_SUBMIT' and external_task_id is null and deleted_at is null",updated.toString(),taskId,claimToken)!=1)
-                throw new Waiting("原视频任务已失去提交执行权。");
+            lockQueuedVideo(taskId,claimToken,snapshot);
+            VideoSnapshots.replaceLocked(jdbc,taskId,text(task,"request_snapshot_json"),updated.toString());
             return updated;
         });
     }
@@ -1747,17 +1749,7 @@ public class ArkAssetPool {
                 Long.class,id,row.get("generation"),row.get("scope_key"),row.get("provider_project"),row.get("tenant_id"),row.get("project_id"))>0)return true;
             if(jdbc.queryForObject("select count(*) from virtual_avatar_task where provider_project=? and provider_asset_id=? and status in ('QUEUED','RUNNING')",Long.class,row.get("provider_project"),provider)>0) return true;
             // Also protect legacy tasks created before consumers were introduced.
-            for(String snapshot:jdbc.queryForList("""
-                select request_snapshot_json from ai_video_task
-                where deleted_at is null and status in ('PENDING','SUBMITTING','GENERATING')
-                union all
-                select request_snapshot_json from ai_video_task
-                where external_status in ('SUBMIT_UNKNOWN','QUERY_UNKNOWN')
-                  and (deleted_at is not null or status not in ('PENDING','SUBMITTING','GENERATING'))
-                """,String.class)) {
-                try {for(JsonNode ref:json.readTree(snapshot==null?"{}":snapshot).path("references")) if(provider.equals(ref.path("providerAssetId").asText().replaceFirst("^asset://",""))) return true;}
-                catch(Exception e) {return true;}
-            }
+            return protectedByVideoSnapshot(provider);
         } else {
             if(jdbc.queryForObject("select count(*) from virtual_avatar_task where group_resource_id=? and group_resource_generation=? and group_resource_scope=? and provider_project=? and tenant_id=? and project_id=? and (status in ('QUEUED','RUNNING') or error_code='SUBMISSION_UNKNOWN')",
                 Long.class,id,row.get("generation"),row.get("scope_key"),row.get("provider_project"),row.get("tenant_id"),row.get("project_id"))>0)return true;
@@ -1766,6 +1758,28 @@ public class ArkAssetPool {
         }
         return false;
     }
+    boolean protectedByVideoSnapshot(String provider) {
+        return Boolean.TRUE.equals(jdbc.query("""
+            select t.id,%s from ai_video_task t
+            where deleted_at is null and status in ('PENDING','SUBMITTING','GENERATING')
+            union all
+            select t.id,%s from ai_video_task t
+            where external_status in ('SUBMIT_UNKNOWN','QUERY_UNKNOWN')
+              and (deleted_at is not null or status not in ('PENDING','SUBMITTING','GENERATING'))
+            """.formatted(VideoSnapshots.BODY,VideoSnapshots.BODY),rs -> {
+            while (rs.next()) {
+                var snapshot=rs.getString(2);
+                try {
+                    var body=json.readTree(VideoSnapshots.require(rs.getLong(1),snapshot));
+                    if(!body.isObject() || body.isEmpty())return true;
+                    for(JsonNode ref:body.path("references"))
+                        if(provider.equals(ref.path("providerAssetId").asText().replaceFirst("^asset://","")))return true;
+                } catch(java.io.IOException | IllegalStateException invalid) {return true;}
+            }
+            return false;
+        }));
+    }
+
     private boolean evicted(Map<String,Object> row) {
         return Boolean.TRUE.equals(tx.execute(s -> {
             int changed=updateVersion(version(row),"status='EVICTED',error_message=null");

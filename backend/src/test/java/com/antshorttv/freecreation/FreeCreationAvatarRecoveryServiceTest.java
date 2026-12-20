@@ -37,6 +37,7 @@ class FreeCreationAvatarRecoveryServiceTest {
         jdbc.execute("create table free_creation(id bigint primary key,tenant_id bigint,execution_id bigint,provider_started_at timestamp,provider_result_json clob)");
         jdbc.execute("create table ai_execution_task(id bigint primary key,status varchar(32))");
         jdbc.execute("create table ai_video_task(id bigint primary key,deleted_at timestamp,status varchar(32),external_status varchar(32),request_snapshot_json clob)");
+        jdbc.execute("create table ai_video_task_snapshot(task_id bigint primary key,request_snapshot_json clob not null)");
         jdbc.execute("create table virtual_avatar_task(id bigint primary key,provider_project varchar(255))");
         new ResourceDatabasePopulator(new ClassPathResource("db/migration/V164__seedance_avatar_recovery_and_capacity.sql"),
             new ClassPathResource("db/migration/V166__free_creation_avatar_recovery.sql")).execute(data);

@@ -6,6 +6,7 @@ import com.antshorttv.execution.*;
 import com.antshorttv.operationlog.OperationLogService;
 import com.antshorttv.operationlog.OperationResult;
 import com.antshorttv.video.SeedanceArkVideoProviderAdapter;
+import com.antshorttv.video.VideoSnapshots;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
@@ -295,9 +296,14 @@ public class VideoQueryRecoveryService {
     }
 
     private Map<String,Object> owner(AiExecutionTaskEntity task,boolean lock) {
-        String table=project(task)?"ai_video_task":"free_creation";
-        var rows=jdbc.queryForList("select * from "+table+" where id=?"+(lock?" for update":""),task.businessId);
-        if(rows.size()!=1)throw invalid();return rows.get(0);
+        boolean video=project(task);
+        String query=video ? "select t.*,"+VideoSnapshots.BODY+" snapshot_body from ai_video_task t"
+            : "select * from free_creation";
+        var rows=jdbc.queryForList(query+" where id=?"+(lock?" for update":""),task.businessId);
+        if(rows.size()!=1)throw invalid();
+        var row=rows.get(0);
+        if(video)row.put("request_snapshot_json",VideoSnapshots.require(task.businessId,text(row,"snapshot_body")));
+        return row;
     }
 
     private boolean project(AiExecutionTaskEntity task) {

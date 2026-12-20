@@ -213,9 +213,10 @@ public class StoryboardMediaQueryService {
             + "case when ar.status in ('PENDING','RUNNING') then null when ar.status='FAILED' then ar.error_message when rv.id is not null then rv.error_message else t.error_message end error_message, "
             + "case when ar.status in ('PENDING','RUNNING') then null else coalesce(rv.execution_id,t.execution_id) end execution_id, "
             + "case when ar.status in ('PENDING','RUNNING') then 'AVATAR_PREPARING' else coalesce(rv.execution_phase,t.execution_phase) end execution_phase, "
-            + "coalesce(rv.request_snapshot_json,t.request_snapshot_json) request_snapshot_json, "+VideoTaskPresentation.RESULT_ID+" result_task_id, "
+            + "coalesce(vs.request_snapshot_json,case when rv.id is null then t.request_snapshot_json else rv.request_snapshot_json end) request_snapshot_json, "+VideoTaskPresentation.RESULT_ID+" result_task_id, "
             + "row_number() over (partition by t.storyboard_id order by t.created_at desc,t.id desc) media_rank "
             + "from ai_video_task t left join ai_execution_task e on e.id=t.execution_id and e.tenant_id=t.tenant_id "+VideoTaskPresentation.JOIN
+            + "left join ai_video_task_snapshot vs on vs.task_id="+VideoTaskPresentation.RESULT_ID+" "
             + "where t.tenant_id=? and t.project_id=? and t.deleted_at is null and t.avatar_recovery_source_task_id is null "
             + "and t.storyboard_id in ("+placeholders(ids.size())+")) t where media_rank=1"+boundClause+" order by created_at desc,id desc",params.toArray());
         if (rows.isEmpty()) return List.of();

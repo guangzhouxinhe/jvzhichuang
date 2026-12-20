@@ -31,6 +31,7 @@ public class VideoTaskPresentation {
 
     public List<View> views(List<AiVideoTaskEntity> tasks) {
         if(tasks.isEmpty()) return List.of();
+        VideoSnapshots.load(videos, tasks);
         // A batch belongs to one authorized project. Never accept a cross-tenant recovery pointer.
         long tenant=tasks.get(0).tenantId,project=tasks.get(0).projectId;
         var rows=sql.queryForList("select * from seedance_avatar_recovery where tenant_id=:tenant and project_id=:project and source_task_id in (:ids)",
@@ -42,7 +43,12 @@ public class VideoTaskPresentation {
             if(row.get("retry_task_id") instanceof Number id) childIds.add(id.longValue());
         }
         Map<Long,AiVideoTaskEntity> children=new HashMap<>();
-        if(!childIds.isEmpty()) videos.selectBatchIds(childIds).forEach(t->children.put(t.id,t));
+        if(!childIds.isEmpty()) {
+            var retries=videos.selectBatchIds(childIds).stream()
+                .filter(t -> Long.valueOf(tenant).equals(t.tenantId) && Long.valueOf(project).equals(t.projectId)).toList();
+            VideoSnapshots.load(videos, retries);
+            retries.forEach(t->children.put(t.id,t));
+        }
         var views=tasks.stream().map(source->{
             var recovery=recoveries.get(source.id);
             if(recovery==null || !"FAILED".equals(source.status)) return new View(source,source.id);

@@ -51,8 +51,11 @@ public class ReferenceAudioPreparation {
         };
         try {
             claims.requireActive(context.claim());
-            ObjectNode snapshot = read(jdbc.queryForObject("select " + domain.snapshot + " from " + domain.table
-                + " where id=? and execution_id=? and tenant_id=?", String.class, task.businessId, task.id, task.tenantId));
+            boolean video = "AI_VIDEO_TASK".equals(task.businessType);
+            String originalBody = jdbc.queryForObject("select " + (video ? VideoSnapshots.BODY : domain.snapshot)
+                + " from " + domain.table + " t where t.id=? and t.execution_id=? and t.tenant_id=?",
+                String.class, task.businessId, task.id, task.tenantId);
+            ObjectNode snapshot = read(video ? VideoSnapshots.require(task.businessId, originalBody) : originalBody);
             JsonNode changes = snapshot.path(ReferenceAudioPlan.SNAPSHOT_FIELD);
             if (!changes.isArray() || changes.isEmpty()) throw new IllegalStateException("Audio adaptation plan is missing");
             for (JsonNode change : changes) {
@@ -84,7 +87,8 @@ public class ReferenceAudioPreparation {
                     where id=? and claim_token=? and phase='AUDIO_PREPARE' and status='RUNNING'
                     """, domain.nextPhase, task.id, context.claim().claimToken());
                 if (moved != 1) throw new AiExecutionClaimLostException(task.id);
-                jdbc.update("update " + domain.table + " set " + domain.snapshot + "=?,updated_at=current_timestamp where id=?",
+                if (video) VideoSnapshots.replaceLocked(jdbc, task.businessId, originalBody, snapshot.toString());
+                else jdbc.update("update " + domain.table + " set " + domain.snapshot + "=?,updated_at=current_timestamp where id=?",
                     snapshot.toString(), task.businessId);
                 jdbc.update("update ai_execution_attempt set status='SUCCEEDED',finished_at=current_timestamp where id=? and status='STARTED'",
                     context.claim().attemptId());

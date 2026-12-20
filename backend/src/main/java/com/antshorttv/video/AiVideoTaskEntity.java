@@ -33,6 +33,7 @@ public class AiVideoTaskEntity {
     public String resolution;
     public Boolean generateAudio;
     public Boolean watermark;
+    @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.NEVER)
     public String requestSnapshotJson;
     public String providerResultMetadataJson;
     public String motionStrength;
