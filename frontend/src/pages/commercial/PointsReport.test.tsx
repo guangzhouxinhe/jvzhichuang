@@ -29,6 +29,16 @@ async function openFrozen() {
   return view;
 }
 
+it('displays rounded report totals without hiding a small hold', async () => {
+  const totals = { spent: 5492297.2983631, frozen: 0.00000001, pending: 0, review: 1 };
+  api.request.mockResolvedValue({ data: { team: true, totals, groups: [{ ...totals, label: '项目' }], rows: [], total: 0 } });
+  render(<PointsReport />);
+  await screen.findByText('团队消耗 5,492,297');
+  expect(screen.getByText('冻结 <1')).toBeInTheDocument();
+  expect(screen.getByText('5,492,297')).toBeInTheDocument();
+  expect(screen.getByText('<1')).toBeInTheDocument();
+});
+
 it('previews across pages and submits only the eligible immutable decisions', async () => {
   await openFrozen();
   expect(await screen.findByLabelText('选择执行 #108')).toBeDisabled();
@@ -37,8 +47,8 @@ it('previews across pages and submits only the eligible immutable decisions', as
   api.request.mockResolvedValueOnce({success:true,data:rows}).mockResolvedValueOnce({success:true,data:'batch-1'})
     .mockResolvedValueOnce({success:true,data:[{execution:1,status:'DONE',message:'RELEASED'},{execution:2,status:'SKIPPED'},{execution:3,status:'UNKNOWN'}]});
   fireEvent.click(screen.getByText('复核全部筛选结果'));
-  await screen.findByText('预计扣款 0.75');
-  expect(screen.getByText('解冻 3.25')).toBeInTheDocument();
+  await screen.findByText('预计扣款 1');
+  expect(screen.getByText('解冻 3')).toBeInTheDocument();
   expect(api.request).toHaveBeenLastCalledWith('/api/tenants/10/points/review/preview',expect.objectContaining({data:expect.objectContaining({all:true})}));
   expect(screen.getByRole('button',{name:'确认提交后台'})).toBeDisabled();
   fireEvent.change(screen.getByLabelText('批量复核原因'),{target:{value:'核查'}});
@@ -89,7 +99,7 @@ it('filters the skipped manual rows across pages, requires evidence and confirms
   expect(screen.getByRole('button',{name:'核对处理结果'})).toBeDisabled();
   fireEvent.change(screen.getByLabelText('批量核账凭证'),{target:{value:'bill-7'}});
   fireEvent.click(screen.getByRole('button',{name:'核对处理结果'}));
-  expect(screen.getByText('解冻 2.5')).toBeInTheDocument();
+  expect(screen.getByText('解冻 3')).toBeInTheDocument();
   expect(api.request).toHaveBeenLastCalledWith('/api/tenants/10/points/review/preview',expect.anything());
   fireEvent.click(screen.getByRole('button',{name:'确认解冻 2 笔'}));
   await screen.findByText(/已处理 1\/1/);

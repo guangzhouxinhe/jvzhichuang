@@ -1,5 +1,6 @@
 import { Alert, Button, Descriptions, Input, Modal } from 'antd';
 import { useEffect, useState } from 'react';
+import { formatReportedPoints as points } from '@/utils/points';
 import { displayEnum, displayTime } from './presentation';
 import {
   controlScriptDispatch,
@@ -24,7 +25,6 @@ const dispatchLabels: Record<string, string> = {
   DISPATCHED: '派发已处理',
   NOT_RECORDED: '没有派发事件',
 };
-const points = (value: number) => value.toLocaleString('zh-CN', { maximumFractionDigits: 8 });
 type Operation = 'pause' | 'resume' | 'review';
 
 export default function ScriptTaskRecovery({ tenant, task, recovery, onUpdated }: {

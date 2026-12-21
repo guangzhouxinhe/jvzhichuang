@@ -1,6 +1,7 @@
 import { history, request, useAccess, useModel } from '@umijs/max';
 import { Button, Drawer, Select, Table, Tabs } from 'antd';
 import { useEffect, useState } from 'react';
+import { formatReportedPoints as points } from '@/utils/points';
 import type { ApiResponse } from '@/services/account-team/types';
 import ScriptTaskRecovery from '../tasks/ScriptTaskRecovery';
 import { type ScriptRecovery, taskDetail } from '../tasks/service';
@@ -15,7 +16,6 @@ type Report = { team: boolean; totals: Totals; groups: Totals[]; rows: Detail[];
 const states: Record<string, string> = { ALL: '全部状态', FROZEN: '冻结与待复核', RESERVED: '待结算', SETTLEMENT_REVIEW_REQUIRED: '待复核',
   SETTLED: '已结算', RELEASED: '已释放', REFUNDED: '已退款' };
 const dimensions: Record<string, string> = { member: '成员', project: '项目', scene: '业务类型', model: '模型', episode: '剧集', shot: '分镜' };
-const points = (value: number) => Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 8 });
 function age(row:Detail) {
   if (row.status!=='SETTLEMENT_REVIEW_REQUIRED' || !(row.frozen>0) || !row.frozenSince) return '—';
   const hours=Math.max(0,Math.floor((Date.now()-Date.parse(row.frozenSince.replace(' ','T')+'+08:00'))/3600000));

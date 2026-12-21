@@ -1,6 +1,7 @@
 import { request } from '@umijs/max';
 import { Button, Drawer, Input, Modal, Select, Table } from 'antd';
 import { useEffect, useRef, useState } from 'react';
+import { formatReportedPoints as points } from '@/utils/points';
 import type { ApiResponse } from '@/services/account-team/types';
 import styles from './index.less';
 import { formatCommercialDate } from './purchasePresentation';
@@ -13,7 +14,6 @@ export const outcomes: Record<string,string> = {
 const actions: Record<string,string> = { SETTLE:'按用量结算', RELEASE:'确认免计解冻', QUERY:'补查原任务', MANUAL:'待人工核账',
   WAIVE:'凭证确认未收费', ABSORB:'平台承担剩余费用', CHARGE:'凭证指定本次扣款', DEFER:'保留冻结', VIEW:'仅查看' };
 const taskStatus: Record<string,string> = { FAILED:'失败', CANCELED:'已取消', TIMED_OUT:'超时', SUCCEEDED:'成功' };
-const points = (value: number) => value == null ? '—' : Number(value).toLocaleString('zh-CN',{maximumFractionDigits:8});
 const units = (n:number) => Math.round(n*1e8);
 const eligible = ['RELEASE','SETTLE','QUERY'];
 type Row = { execution:number; revision:string; action:string; frozen:number; charge:number; reason:string; scene:string; member:string; project:string;
@@ -78,20 +78,20 @@ export function ReviewDrawer({tenant,execution,scene,close,refresh}:{tenant:numb
       <div className={styles.reportControls}><strong>冻结 {points(view.frozen)}</strong><span>预占 {points(view.reserved)}</span><span>已扣 {points(view.settled)}</span></div>
       <p className={styles.reviewNote}>{taskStatus[view.taskStatus] || view.taskStatus} · {view.reason}</p>
       {view.receipt && <p>供应商原单：{view.receipt}</p>}
-      {Object.keys(view.usage).length>0 && <p>已核实用量：{Object.entries(view.usage).map(([k,v])=>`${k} ${points(v)}`).join(' · ')}</p>}
+      {Object.keys(view.usage).length>0 && <p>已核实用量：{Object.entries(view.usage).map(([k,v])=>`${k} ${v.toLocaleString('zh-CN',{maximumFractionDigits:8})}`).join(' · ')}</p>}
       {view.action!=='VIEW' && !error && <section className={styles.reviewForm}>
         <h3>复核处理</h3>
         <Select aria-label="复核操作" placeholder="选择处理方式" value={action || undefined} options={options.map(value=>({value,label:actions[value]}))}
           onChange={value=>{setAction(value);setEvidence('');setAmount('');}} />
         {action==='QUERY' && <span>只查询原单状态，不重新生成。即使任务失败，仍需核对费用。</span>}
-        {action==='CHARGE' && <Input aria-label="本次扣款" placeholder={`仅填本次新增扣款，最多 ${points(view.action==='SETTLE'?view.charge:view.frozen)}`} value={amount} onChange={e=>setAmount(e.target.value)} />}
+        {action==='CHARGE' && <Input aria-label="本次扣款" placeholder="仅填本次新增扣款，不得超过可扣额度" value={amount} onChange={e=>setAmount(e.target.value)} />}
         {action==='ABSORB' && <span>由平台承担剩余费用，系统自动生成复核单号。</span>}
         {proof && <Input aria-label="核账凭证" maxLength={300} placeholder="填写供应商账单号或核账凭证编号" value={evidence} onChange={e=>setEvidence(e.target.value)} />}
         <Input.TextArea aria-label="复核原因" placeholder="填写复核原因，记录将保留在本笔历史中" maxLength={500} value={note} onChange={e=>setNote(e.target.value)} />
         {action && <strong>{action==='CHARGE' && (!Number.isFinite(charge) || remaining<0 || !(charge>0))?'请核对扣款金额':summary}</strong>}
         <Button type="primary" disabled={!valid || saving} onClick={()=>setConfirm(true)}>核对处理结果</Button>
         <Modal open={confirm} title={`${actions[action]} · 执行 #${execution}`} okText="确认处理" cancelText="返回修改" confirmLoading={saving} onOk={submit} onCancel={()=>{if(!saving)setConfirm(false);}}>
-          <p>{summary}</p><p>此前已扣 {points(view.settled)} 积分保持不变。{note}</p>{proof && <p>凭证：{evidence}</p>}
+          <p>{summary}</p><p>此前已扣 {points(view.settled)} 积分保持不变。积分按整数展示，实际按原值结算。{note}</p>{proof && <p>凭证：{evidence}</p>}
         </Modal>
       </section>}
       <h3>调用记录 · 最近 12 次</h3>
@@ -221,7 +221,7 @@ export function BatchReview({tenant,filter,batch,manual=false,remember,close}:{t
         {title:human?'异常 / 冻结时长':'处理方式',width:155,render:(_,r)=>human?`${r.issue} · ${r.hours} 小时`:r.action==='MANUAL' && !r.manualBatch?'需逐笔复核':actions[r.action]},
         {title:'依据',dataIndex:'reason'},
       ]}/>
-      {!human && <p className={styles.reviewNote}>补查不重跑、不变更积分。待人工核账的任务可切换到批量人工复核，金额不一致的任务需逐笔核对。</p>}
+      {!human && <p className={styles.reviewNote}>积分按整数展示，实际按原值结算。补查不重跑、不变更积分。待人工核账的任务可切换到批量人工复核，金额不一致的任务需逐笔核对。</p>}
       {!!items.length && !confirm && <div className={styles.batchInputs}>
         {human && action==='WAIVE' && <Input aria-label="批量核账凭证" maxLength={300} placeholder="填写覆盖本批全部任务的账单号或核账凭证编号" value={evidence} onChange={e=>setEvidence(e.target.value)}/>}
         <Input.TextArea aria-label="批量复核原因" placeholder="填写统一复核原因，系统将逐笔生成复核单号" maxLength={500} value={note} onChange={e=>setNote(e.target.value)} />
