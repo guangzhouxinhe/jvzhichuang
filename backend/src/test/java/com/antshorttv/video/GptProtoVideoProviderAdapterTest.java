@@ -163,13 +163,33 @@ class GptProtoVideoProviderAdapterTest {
             var audioRequest = requests.get(requests.size() - 1);
             assertEquals("/api/v3/doubao/" + GptProtoVideoProviderAdapter.SEEDANCE_25 + "/reference-to-video", audioRequest.path);
             assertEquals(voices, json.readTree(audioRequest.body).path("audios"));
+            var images = json.createArrayNode();
+            var videos = json.createArrayNode();
+            for (int i = 1; i <= 30; i++) {
+                String image = "https://example.test/image-" + i + ".png";
+                references.addObject().put("providerUrl", image).putObject("reference").put("mediaType", "IMAGE");
+                images.add(image);
+                if (i <= 10) {
+                    String video = "https://example.test/video-" + i + ".mp4";
+                    references.addObject().put("providerUrl", video).putObject("reference").put("mediaType", "VIDEO");
+                    videos.add(video);
+                }
+            }
+            task.requestSnapshotJson = snapshot.toString();
+            adapter.submit(model(GptProtoVideoProviderAdapter.SEEDANCE_25), task);
+            var mixedRequest = requests.get(requests.size() - 1);
+            assertEquals(audioRequest.path, mixedRequest.path);
+            var payload = json.readTree(mixedRequest.body);
+            assertEquals(images, payload.path("images"));
+            assertEquals(videos, payload.path("videos"));
+            assertEquals(voices, payload.path("audios"));
             for (Request request : requests) {
                 if ("POST".equals(request.method)) {
                     assertTrue(json.readTree(request.body).path("is_upload_oss").booleanValue(), request.path);
                 }
             }
             assertThrows(IOException.class, () -> adapter.poll("../unrelated"));
-            assertEquals(17, requests.size());
+            assertEquals(18, requests.size());
         } finally {
             server.stop(0);
         }
