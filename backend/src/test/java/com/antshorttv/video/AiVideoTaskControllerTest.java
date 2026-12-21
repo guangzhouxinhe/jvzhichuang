@@ -305,6 +305,57 @@ class AiVideoTaskControllerTest extends com.antshorttv.support.RegistrationTestS
     }
 
     @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"SCENE,3", "PROP,2"})
+    void estimatesAndCreatesWithDeletedFormalLook(String type, int version) throws Exception {
+        String token = registerUser("13800016092", "Deleted look owner");
+        Long tenant = createTenant(token, "Deleted look team");
+        Long owner = userIdByMobile("13800016092");
+        Long project = createProject(token, tenant, owner, "Deleted look project", "DELETED_LOOK");
+        Long model = enableSeedanceMini();
+        Long board = createStoryboard(tenant, project, owner);
+        long old = seedStoryboardImageReference(tenant, project, board, owner);
+        long current = seedStoryboardImageReference(tenant, project, board, owner);
+        jdbc.update("SCENE".equals(type) ? """
+            insert into scene_asset (id,tenant_id,project_id,name,scene_type,status,created_by,created_at,updated_at)
+            values (96992,?,?,'Room','INTERIOR','CONFIRMED',?,now(),now())
+            """ : """
+            insert into prop_asset (id,tenant_id,project_id,name,prop_type,status,created_by,created_at,updated_at)
+            values (96992,?,?,'Photo','KEY_PROP','CONFIRMED',?,now(),now())
+            """, tenant, project, owner);
+        jdbc.update("update asset_visual_variant set asset_type=?, asset_id=96992,deleted_at=now() where id=?", type, old);
+        jdbc.update("update asset_visual_variant set asset_type=?, asset_id=96992,generation_status='COMPLETED',is_primary=true where id=?", type, current);
+        jdbc.update("""
+            insert into storyboard_asset_reference (tenant_id,project_id,storyboard_id,asset_type,asset_id,variant_id,
+                reference_role,sort_order,resolution_status,source_type,source_name,locked_by_user,created_by,created_at,updated_at)
+            values (?,?,?,?,96992,?,'VISIBLE',0,'ASSET_PENDING','AI','Subject',false,?,now(),now())
+            """, tenant, project, board, type, old, owner);
+        String document = """
+            {"version":%d,"nodes":[{"type":"text","text":"Show "},
+              {"type":"mention","mediaType":"IMAGE","sourceType":"ASSET_VISUAL_VARIANT","sourceId":%d,
+               "variantId":%d,%s"displayName":"Subject","bindingSource":"FORMAL"}]}
+            """.formatted(version, old, old, version == 3 ? "\"assetType\":\"SCENE\",\"assetId\":96992," : "");
+        jdbc.update("update storyboard set prompt_document_json=? where id=?", document, board);
+        grantTeamPoints(tenant, 10);
+        String operation = "/api/projects/%d/ai-video-tasks".formatted(project);
+        String data = """
+            {"storyboardId":%d,"modelId":%d,"prompt":"Show subject","durationSeconds":5,
+             "aspectRatio":"9:16","resolution":"720p"}
+            """.formatted(board, model);
+        mockMvc.perform(post("/api/tenants/%d/points/estimate".formatted(tenant))
+                .with(com.antshorttv.support.SessionTestSupport.authenticated(token)).header("X-Tenant-Id", tenant)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"operations\":[{\"url\":\"" + operation + "\",\"data\":" + data + "}]}"))
+            .andExpect(status().isOk());
+        assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenant)).isZero();
+        var created = mockMvc.perform(post(operation)
+                .with(com.antshorttv.support.SessionTestSupport.authenticated(token)).header("X-Tenant-Id", tenant)
+                .contentType(MediaType.APPLICATION_JSON).content(data))
+            .andExpect(status().isOk()).andReturn();
+        assertThat(jdbc.queryForList("select source_id from ai_video_task_reference where task_id=?", Long.class,
+            readLong(created, "$.data.id"))).containsExactly(current);
+        assertThat(jdbc.queryForObject("select prompt_document_json from storyboard where id=?", String.class, board)).isEqualTo(document);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"false,false", "true,false", "false,true", "true,true"})
     void reconcilesChangedFormalBindingWithoutChangingExplicitVariant(boolean removeBinding, boolean freeform) throws Exception {
         String token = registerUser("13800016091", "Formal Binding Owner");

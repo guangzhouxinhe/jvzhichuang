@@ -56,20 +56,17 @@ public class StoryboardAssetReferenceRepository {
         return grouped;
     }
 
-    public Map<Long, List<StoryboardAssetReferenceResponse>> listResponsesForStoryboards(
-        Long tenantId, Long projectId, List<Long> storyboardIds
+    private <T> List<T> queryWithFallback(
+        Long tenantId, Long projectId, List<Long> storyboardIds, org.springframework.jdbc.core.RowMapper<T> rowMapper
     ) {
-        if (storyboardIds == null || storyboardIds.isEmpty()) return Map.of();
+        if (storyboardIds == null || storyboardIds.isEmpty()) return List.of();
         String placeholders = String.join(",", Collections.nCopies(storyboardIds.size(), "?"));
         List<Object> arguments = new ArrayList<>(List.of(tenantId, projectId));
         arguments.addAll(storyboardIds);
-        var production = new PropProductionService(jdbc, new com.fasterxml.jackson.databind.ObjectMapper());
-        List<Map.Entry<Long, StoryboardAssetReferenceResponse>> rows = jdbc.query("""
-            select reference.storyboard_id,reference.id,reference.asset_type,reference.asset_id,
+        return jdbc.query("""
+            select reference.*,
                    coalesce(character_row.name,scene_row.name,prop_row.name) asset_name,
-                   reference.variant_id,variant_row.name variant_name,variant_row.current_image_url,
-                   reference.reference_role,reference.sort_order,reference.resolution_status,
-                   reference.source_type,reference.source_name,reference.locked_by_user,
+                   variant_row.name variant_name,variant_row.current_image_url,
                    replacement.id fallback_id,replacement.name fallback_name,
                    replacement.current_image_url fallback_url,replacement.generation_status fallback_status,
                    replacement.current_image_result_id fallback_result
@@ -98,7 +95,37 @@ public class StoryboardAssetReferenceRepository {
              order by case reference.asset_type
                         when 'CHARACTER' then 0 when 'SCENE' then 1 else 2 end,
                       reference.sort_order, reference.id
-            """.formatted(placeholders),
+            """.formatted(placeholders), rowMapper, arguments.toArray());
+    }
+
+    public List<StoryboardAssetReferenceEntity> listForVideo(
+        Long tenantId, Long projectId, Long storyboardId, Map<Long, Long> variantRemap
+    ) {
+        var production = new PropProductionService(jdbc, new com.fasterxml.jackson.databind.ObjectMapper());
+        return queryWithFallback(tenantId, projectId, List.of(storyboardId), (rs, index) -> {
+            var row = map(rs, index);
+            if (canFallback(rs, production, tenantId, projectId)) {
+                long replacement = rs.getLong("fallback_id");
+                variantRemap.put(row.variantId, replacement);
+                row.variantId = replacement;
+                row.resolutionStatus = fallbackStatus(rs);
+            }
+            return row;
+        });
+    }
+
+    private boolean canFallback(ResultSet rs, PropProductionService production, Long tenantId, Long projectId)
+        throws SQLException {
+        return rs.getObject("fallback_id") != null && rs.getString("asset_name") != null
+            && (!"PROP".equals(rs.getString("asset_type"))
+                || production.policy(tenantId, projectId, rs.getLong("asset_id")).isEmpty());
+    }
+
+    public Map<Long, List<StoryboardAssetReferenceResponse>> listResponsesForStoryboards(
+        Long tenantId, Long projectId, List<Long> storyboardIds
+    ) {
+        var production = new PropProductionService(jdbc, new com.fasterxml.jackson.databind.ObjectMapper());
+        var rows = queryWithFallback(tenantId, projectId, storyboardIds,
             (rs, rowNum) -> {
                 var reference = new StoryboardAssetReferenceResponse(
                     rs.getLong("id"), rs.getString("asset_type"),
@@ -108,27 +135,29 @@ public class StoryboardAssetReferenceRepository {
                     rs.getInt("sort_order"), rs.getString("resolution_status"),
                     rs.getString("source_type"), rs.getString("source_name"),
                     rs.getBoolean("locked_by_user"));
-                if (rs.getObject("fallback_id") != null && reference.assetName() != null
-                    && (!"PROP".equals(reference.assetType())
-                        || production.policy(tenantId, projectId, reference.assetId()).isEmpty())) {
+                if (canFallback(rs, production, tenantId, projectId)) {
                     reference = withFallback(reference, rs);
                 }
                 return Map.entry(rs.getLong("storyboard_id"), reference);
-            }, arguments.toArray());
+            });
         Map<Long, List<StoryboardAssetReferenceResponse>> grouped = new LinkedHashMap<>();
         rows.forEach(row -> grouped.computeIfAbsent(row.getKey(), ignored -> new ArrayList<>())
             .add(production.reference(tenantId, projectId, row.getValue())));
         return grouped;
     }
 
-    private StoryboardAssetReferenceResponse withFallback(StoryboardAssetReferenceResponse reference,
-        ResultSet rs) throws SQLException {
+    private String fallbackStatus(ResultSet rs) throws SQLException {
         String url = rs.getString("fallback_url");
         boolean usable = "COMPLETED".equals(rs.getString("fallback_status"))
             && (rs.getObject("fallback_result") != null || (url != null && !url.isBlank()));
+        return usable ? "RESOLVED" : "ASSET_PENDING";
+    }
+
+    private StoryboardAssetReferenceResponse withFallback(StoryboardAssetReferenceResponse reference,
+        ResultSet rs) throws SQLException {
         return new StoryboardAssetReferenceResponse(reference.id(), reference.assetType(), reference.assetId(),
-            reference.assetName(), rs.getLong("fallback_id"), rs.getString("fallback_name"), url, reference.referenceRole(),
-            reference.sortOrder(), usable ? "RESOLVED" : "ASSET_PENDING", reference.sourceType(),
+            reference.assetName(), rs.getLong("fallback_id"), rs.getString("fallback_name"), rs.getString("fallback_url"), reference.referenceRole(),
+            reference.sortOrder(), fallbackStatus(rs), reference.sourceType(),
             reference.sourceName(), reference.lockedByUser());
     }
 

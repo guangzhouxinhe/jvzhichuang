@@ -1173,10 +1173,10 @@ public class AiVideoTaskService {
         AiModelRoute route, CreateAiVideoTaskRequest request, boolean includeCurrentContinuation) {
         boolean textOnly = Boolean.TRUE.equals(request.textOnly());
         boolean skipUnavailableImages = Boolean.TRUE.equals(request.skipUnavailableImages());
-        List<StoryboardAssetReferenceEntity> formalRows = textOnly ? List.of() : storyboardReferenceRepository.listActive(
-            storyboard.tenantId, storyboard.projectId, storyboard.id);
+        Map<Long, Long> variantRemap = new java.util.HashMap<>();
+        List<StoryboardAssetReferenceEntity> formalRows = textOnly ? List.of() : storyboardReferenceRepository.listForVideo(
+            storyboard.tenantId, storyboard.projectId, storyboard.id, variantRemap);
         List<Map<String, Object>> omittedReferences = new ArrayList<>();
-        Map<Long,Long> propVariantRemap=new java.util.HashMap<>();
         Map<Long,String> scenePropMentions=new java.util.HashMap<>();
         List<StoryboardPromptCompiler.BindingReference> formalBindings = new ArrayList<>();
         for (StoryboardAssetReferenceEntity row : formalRows) {
@@ -1194,7 +1194,7 @@ public class AiVideoTaskService {
                 }
                 if(!propProduction.policy(storyboard.tenantId,storyboard.projectId,row.assetId).isEmpty()) {
                     if(target.unresolved()||target.variantId()==null) throw new BusinessException(ErrorCode.VALIDATION_ERROR,"道具关键版本未确定，请先选择正确的视觉形象。");
-                    if(row.variantId!=null) propVariantRemap.put(row.variantId,target.variantId());
+                    if(row.variantId!=null) variantRemap.put(row.variantId,target.variantId());
                     row.variantId=target.variantId();row.resolutionStatus="RESOLVED";
                 }
             }
@@ -1241,9 +1241,9 @@ public class AiVideoTaskService {
                             var candidates = formalRows.stream().filter(row -> node.hasNonNull("assetId")
                                 ? Objects.equals(row.assetId, node.path("assetId").asLong())
                                     && Objects.equals(row.assetType, node.path("assetType").asText())
-                                : Objects.equals(row.variantId, propVariantRemap.getOrDefault(original, original))).toList();
+                                : Objects.equals(row.variantId, variantRemap.getOrDefault(original, original))).toList();
                             long preferred = node.path("variantId").asLong(original);
-                            long effectiveVariant = propVariantRemap.getOrDefault(preferred, preferred);
+                            long effectiveVariant = variantRemap.getOrDefault(preferred, preferred);
                             var current = candidates.stream().filter(row -> Objects.equals(row.variantId, effectiveVariant))
                                 .findFirst().orElse(null);
                             if (current == null && !candidates.isEmpty() && candidates.stream().map(row -> row.variantId).distinct().count() == 1L) {
@@ -1258,8 +1258,8 @@ public class AiVideoTaskService {
                             if ("RESOLVED".equals(current.resolutionStatus) && current.variantId != null) {
                                 mention.put("sourceId", current.variantId).put("variantId", current.variantId);
                             }
-                        } else if (propVariantRemap.containsKey(original)) {
-                            mention.put("sourceId", propVariantRemap.get(original));
+                        } else if (variantRemap.containsKey(original)) {
+                            mention.put("sourceId", variantRemap.get(original)).put("variantId", variantRemap.get(original));
                         }
                     }
                     if (!skipUnavailableImages && "mention".equals(node.path("type").asText())
