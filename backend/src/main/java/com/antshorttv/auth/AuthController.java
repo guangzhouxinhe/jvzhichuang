@@ -5,7 +5,10 @@ import com.antshorttv.authsession.AuthSessionCookieService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -50,6 +53,17 @@ public class AuthController {
         AuthResult result = authService.login(request, servletRequest);
         cookieService.write(servletResponse, result.issuedSession());
         return ApiResponse.success(result.response());
+    }
+
+    public record Nickname(@NotBlank @Size(max = 64) String nickname) {}
+
+    @PutMapping("/auth/nickname")
+    public ApiResponse<Nickname> updateNickname(
+        @Valid @RequestBody Nickname request, HttpServletRequest servletRequest
+    ) {
+        String nickname = request.nickname().strip();
+        authService.updateNickname(nickname, servletRequest);
+        return ApiResponse.success(new Nickname(nickname));
     }
 
     @PostMapping("/auth/logout")

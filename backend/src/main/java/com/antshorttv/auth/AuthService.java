@@ -17,6 +17,7 @@ import com.antshorttv.user.UserEntity;
 import com.antshorttv.user.UserMapper;
 import com.antshorttv.user.UserProfileResponse;
 import com.antshorttv.user.UserStatus;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -97,6 +98,25 @@ public class AuthService {
         platformAdminBootstrap.assignIfConfigured(user);
         operationLogService.record(user.getId(), null, "LOGIN", user.getId(), OperationResult.SUCCESS, servletRequest);
         return sessionFor(user, "CREATE_OR_JOIN_TEAM", servletRequest);
+    }
+
+    @Transactional
+    public void updateNickname(String nickname, HttpServletRequest servletRequest) {
+        var principal = currentPrincipal.require();
+        if (principal.impersonation() != null) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "代登录期间不能修改昵称。");
+        }
+        Long userId = principal.userId();
+        int updated = userMapper.update(null, new LambdaUpdateWrapper<UserEntity>()
+            .eq(UserEntity::getId, userId)
+            .eq(UserEntity::getStatus, UserStatus.ACTIVE.name())
+            .isNull(UserEntity::getDeletedAt)
+            .set(UserEntity::getNickname, nickname)
+            .set(UserEntity::getUpdatedAt, LocalDateTime.now()));
+        if (updated != 1) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "当前账号不可用。");
+        }
+        operationLogService.record(userId, null, "UPDATE_NICKNAME", userId, OperationResult.SUCCESS, servletRequest);
     }
 
     public void logout(HttpServletRequest servletRequest) {

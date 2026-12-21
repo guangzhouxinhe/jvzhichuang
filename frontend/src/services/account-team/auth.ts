@@ -77,6 +77,13 @@ export async function registerByMobile(params: RegisterParams) {
   return response;
 }
 
+export async function updateMyNickname(nickname: string) {
+  return request<ApiResponse<{ nickname: string }>>('/api/auth/nickname', {
+    method: 'PUT',
+    data: { nickname },
+  });
+}
+
 export async function logout() {
   try {
     await request<ApiResponse<void>>('/api/auth/logout', { method: 'POST' });

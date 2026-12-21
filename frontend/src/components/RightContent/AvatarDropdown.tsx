@@ -1,13 +1,15 @@
 import {
   LogoutOutlined,
   SettingOutlined,
+  TeamOutlined,
 } from '@ant-design/icons';
-import { history, useModel } from '@umijs/max';
+import { history, useAccess, useModel } from '@umijs/max';
 import type { MenuProps } from 'antd';
 import { Avatar, Spin } from 'antd';
-import React, { startTransition } from 'react';
+import React, { startTransition, useState } from 'react';
 import { logout } from '@/services/account-team/auth';
 import HeaderDropdown from '../HeaderDropdown';
+import PersonalSettings from './PersonalSettings';
 
 type GlobalHeaderRightProps = {
   children?: React.ReactNode;
@@ -15,22 +17,6 @@ type GlobalHeaderRightProps = {
   placement?: 'bottomRight' | 'topLeft';
   triggerClassName?: string;
 };
-
-const menuItems: MenuProps['items'] = [
-  {
-    key: 'settings',
-    icon: <SettingOutlined />,
-    label: '个人设置',
-  },
-  {
-    type: 'divider' as const,
-  },
-  {
-    key: 'logout',
-    icon: <LogoutOutlined />,
-    label: '退出登录',
-  },
-];
 
 const loginOut = async () => {
   try {
@@ -59,6 +45,26 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
   triggerClassName = 'ant-short-account-trigger',
 }) => {
   const { initialState, setInitialState } = useModel('@@initialState');
+  const { canViewTeamManagement } = useAccess();
+  const [editing, setEditing] = useState(false);
+  const impersonating = initialState?.bootstrap?.session?.impersonation;
+  const menuItems: MenuProps['items'] = [];
+  if (!impersonating) {
+    menuItems.push({
+      key: 'personal',
+      icon: <SettingOutlined />,
+      label: '个人设置',
+    });
+  }
+  if (initialState?.currentTenantId && canViewTeamManagement) {
+    menuItems.push({ key: 'team', icon: <TeamOutlined />, label: '团队设置' });
+  }
+  if (menuItems.length) menuItems.push({ type: 'divider' });
+  menuItems.push({
+    key: 'logout',
+    icon: <LogoutOutlined />,
+    label: '退出登录',
+  });
 
   const onMenuClick: MenuProps['onClick'] = (event) => {
     const { key } = event;
@@ -69,7 +75,8 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
       loginOut();
       return;
     }
-    if (key === 'settings') {
+    if (key === 'personal') setEditing(true);
+    if (key === 'team') {
       history.push('/team/settings');
     }
   };
@@ -85,28 +92,56 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
   }
 
   return (
-    <HeaderDropdown
-      overlayClassName={overlayClassName}
-      placement={placement}
-      menu={{
-        selectedKeys: [],
-        onClick: onMenuClick,
-        items: menuItems,
-      }}
-      arrow
-    >
-      <span className={triggerClassName}>
-        <Avatar
-          size={22}
-          src={currentUser.avatar}
-          alt={currentUser.name || '当前用户'}
-        >
-          {currentUser.name?.slice(0, 1)}
-        </Avatar>
-        <span className="ant-short-account-name">
-          {currentUser.name || children}
+    <>
+      <HeaderDropdown
+        overlayClassName={overlayClassName}
+        placement={placement}
+        menu={{
+          selectedKeys: [],
+          onClick: onMenuClick,
+          items: menuItems,
+        }}
+        arrow
+      >
+        <span className={triggerClassName}>
+          <Avatar
+            size={22}
+            src={currentUser.avatar}
+            alt={currentUser.name || '当前用户'}
+          >
+            {Array.from(currentUser.name ?? '')[0]}
+          </Avatar>
+          <span className="ant-short-account-name">
+            {currentUser.name || children}
+          </span>
         </span>
-      </span>
-    </HeaderDropdown>
+      </HeaderDropdown>
+      {editing && !impersonating && (
+        <PersonalSettings
+          key={currentUser.userid}
+          user={currentUser}
+          onClose={() => setEditing(false)}
+          onSaved={(nickname) => {
+            setInitialState((state) => {
+              if (
+                !state?.currentUser ||
+                state.currentUser.userid !== currentUser.userid
+              )
+                return state;
+              const { bootstrap } = state;
+              return {
+                ...state,
+                currentUser: { ...state.currentUser, name: nickname },
+                bootstrap: bootstrap && {
+                  ...bootstrap,
+                  user: { ...bootstrap.user, nickname },
+                },
+              };
+            });
+            setEditing(false);
+          }}
+        />
+      )}
+    </>
   );
 };

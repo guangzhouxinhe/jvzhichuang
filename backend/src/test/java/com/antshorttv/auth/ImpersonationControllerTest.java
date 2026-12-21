@@ -71,6 +71,14 @@ class ImpersonationControllerTest {
     }
 
     @Test
+    void impersonationCannotChangeTheTargetsNickname() throws Exception {
+        mvc.perform(put("/api/auth/nickname").cookie(start()).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"Changed\"}"))
+            .andExpect(status().isForbidden());
+        assertThat(users.selectById(target.getId()).getNickname()).isEqualTo("Target member");
+    }
+
+    @Test
     void switchesToTargetPermissionsAuditsWritesAndReturnsWithoutExtendingSession() throws Exception {
         LocalDateTime expiry = sessions.authenticate(adminCookie.getValue()).orElseThrow().expiresAt();
         String originalId = sessions.authenticate(adminCookie.getValue()).orElseThrow().sessionId();

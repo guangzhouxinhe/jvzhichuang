@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -127,6 +128,43 @@ class AuthControllerTest {
             .andExpect(jsonPath("$.success", is(true)))
             .andExpect(jsonPath("$.data.user.mobile", is("13800000004")))
             .andExpect(jsonPath("$.data.user.nickname", is("赵六")));
+    }
+
+    @Test
+    void nicknameUsesOnlyTheSignedInAccountEvenWithoutATeam() throws Exception {
+        Cookie me = registerUser("13800000041", "Password123", "原昵称");
+        Cookie other = registerUser("13800000042", "Password123", "其他用户");
+        Long otherId = userMapper.selectByMobile("13800000042").getId();
+        mockMvc.perform(put("/api/auth/nickname").cookie(me).with(csrf())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"nickname":"  新昵称  ","userId":%d,"mobile":"13800000042"}
+                    """.formatted(otherId)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.nickname", is("新昵称")));
+        mockMvc.perform(get("/api/auth/bootstrap").cookie(me))
+            .andExpect(jsonPath("$.data.user.nickname", is("新昵称")))
+            .andExpect(jsonPath("$.data.user.mobile", is("13800000041")));
+        mockMvc.perform(get("/api/auth/bootstrap").cookie(other))
+            .andExpect(jsonPath("$.data.user.nickname", is("其他用户")));
+    }
+
+    @Test
+    void invalidOrUnauthenticatedNicknameChangesAreRejected() throws Exception {
+        Cookie me = registerUser("13800000043", "Password123", "原昵称");
+        mockMvc.perform(put("/api/auth/nickname").with(csrf())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"New\"}"))
+            .andExpect(status().isUnauthorized());
+        mockMvc.perform(put("/api/auth/nickname").cookie(me)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"nickname\":\"New\"}"))
+            .andExpect(status().isForbidden());
+        for (String invalid : new String[]{"", "   ", "名".repeat(65)}) {
+            mockMvc.perform(put("/api/auth/nickname").cookie(me).with(csrf())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"nickname\":\"%s\"}".formatted(invalid)))
+                .andExpect(status().isBadRequest());
+        }
+        assertThat(userMapper.selectByMobile("13800000043").getNickname()).isEqualTo("原昵称");
     }
 
     private Cookie registerUser(String mobile, String password, String nickname) throws Exception {
