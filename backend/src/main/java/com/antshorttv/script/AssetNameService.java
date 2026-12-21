@@ -108,7 +108,7 @@ public class AssetNameService {
                 || (node.hasNonNull("assetId") && variant.owner().id() != node.path("assetId").asLong())
                 || (node.hasNonNull("variantId") && sourceId != node.path("variantId").asLong()))
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "素材归属已变化，请刷新后重新选择。");
-            // Deleted-character fallback runs first. Other deleted-variant behavior stays unchanged.
+            // Deleted variants with a valid fallback have already been redirected.
             if (variant.deleted()) continue;
             mention.put("displayName", assetName + " / " + variant.name());
         }

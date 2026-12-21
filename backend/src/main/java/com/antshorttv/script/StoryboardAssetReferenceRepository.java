@@ -63,12 +63,16 @@ public class StoryboardAssetReferenceRepository {
         String placeholders = String.join(",", Collections.nCopies(storyboardIds.size(), "?"));
         List<Object> arguments = new ArrayList<>(List.of(tenantId, projectId));
         arguments.addAll(storyboardIds);
+        var production = new PropProductionService(jdbc, new com.fasterxml.jackson.databind.ObjectMapper());
         List<Map.Entry<Long, StoryboardAssetReferenceResponse>> rows = jdbc.query("""
             select reference.storyboard_id,reference.id,reference.asset_type,reference.asset_id,
                    coalesce(character_row.name,scene_row.name,prop_row.name) asset_name,
                    reference.variant_id,variant_row.name variant_name,variant_row.current_image_url,
                    reference.reference_role,reference.sort_order,reference.resolution_status,
-                   reference.source_type,reference.source_name,reference.locked_by_user
+                   reference.source_type,reference.source_name,reference.locked_by_user,
+                   replacement.id fallback_id,replacement.name fallback_name,
+                   replacement.current_image_url fallback_url,replacement.generation_status fallback_status,
+                   replacement.current_image_result_id fallback_result
               from storyboard_asset_reference reference
               left join character_asset character_row on reference.asset_type='CHARACTER'
                 and character_row.id=reference.asset_id and character_row.tenant_id=reference.tenant_id
@@ -82,26 +86,50 @@ public class StoryboardAssetReferenceRepository {
               left join asset_visual_variant variant_row on variant_row.id=reference.variant_id
                 and variant_row.tenant_id=reference.tenant_id and variant_row.project_id=reference.project_id
                 and variant_row.deleted_at is null
+              left join asset_visual_variant deleted_variant on deleted_variant.id=reference.variant_id
+                and deleted_variant.tenant_id=reference.tenant_id and deleted_variant.project_id=reference.project_id
+                and deleted_variant.asset_type=reference.asset_type and deleted_variant.asset_id=reference.asset_id
+                and deleted_variant.deleted_at is not null and reference.asset_type in ('SCENE','PROP')
+              left join asset_visual_variant replacement on replacement.tenant_id=deleted_variant.tenant_id
+                and replacement.project_id=deleted_variant.project_id and replacement.asset_type=deleted_variant.asset_type
+                and replacement.asset_id=deleted_variant.asset_id and replacement.is_primary=true and replacement.deleted_at is null
              where reference.tenant_id=? and reference.project_id=? and reference.retired_at is null
                and reference.storyboard_id in (%s)
              order by case reference.asset_type
                         when 'CHARACTER' then 0 when 'SCENE' then 1 else 2 end,
                       reference.sort_order, reference.id
             """.formatted(placeholders),
-            (rs, rowNum) -> Map.entry(rs.getLong("storyboard_id"),
-                new StoryboardAssetReferenceResponse(
+            (rs, rowNum) -> {
+                var reference = new StoryboardAssetReferenceResponse(
                     rs.getLong("id"), rs.getString("asset_type"),
                     rs.getObject("asset_id", Long.class), rs.getString("asset_name"),
                     rs.getObject("variant_id", Long.class), rs.getString("variant_name"),
                     rs.getString("current_image_url"), rs.getString("reference_role"),
                     rs.getInt("sort_order"), rs.getString("resolution_status"),
                     rs.getString("source_type"), rs.getString("source_name"),
-                    rs.getBoolean("locked_by_user"))), arguments.toArray());
+                    rs.getBoolean("locked_by_user"));
+                if (rs.getObject("fallback_id") != null && reference.assetName() != null
+                    && (!"PROP".equals(reference.assetType())
+                        || production.policy(tenantId, projectId, reference.assetId()).isEmpty())) {
+                    reference = withFallback(reference, rs);
+                }
+                return Map.entry(rs.getLong("storyboard_id"), reference);
+            }, arguments.toArray());
         Map<Long, List<StoryboardAssetReferenceResponse>> grouped = new LinkedHashMap<>();
-        var production=new PropProductionService(jdbc,new com.fasterxml.jackson.databind.ObjectMapper());
         rows.forEach(row -> grouped.computeIfAbsent(row.getKey(), ignored -> new ArrayList<>())
-            .add(production.reference(tenantId,projectId,row.getValue())));
+            .add(production.reference(tenantId, projectId, row.getValue())));
         return grouped;
+    }
+
+    private StoryboardAssetReferenceResponse withFallback(StoryboardAssetReferenceResponse reference,
+        ResultSet rs) throws SQLException {
+        String url = rs.getString("fallback_url");
+        boolean usable = "COMPLETED".equals(rs.getString("fallback_status"))
+            && (rs.getObject("fallback_result") != null || (url != null && !url.isBlank()));
+        return new StoryboardAssetReferenceResponse(reference.id(), reference.assetType(), reference.assetId(),
+            reference.assetName(), rs.getLong("fallback_id"), rs.getString("fallback_name"), url, reference.referenceRole(),
+            reference.sortOrder(), usable ? "RESOLVED" : "ASSET_PENDING", reference.sourceType(),
+            reference.sourceName(), reference.lockedByUser());
     }
 
     @Transactional

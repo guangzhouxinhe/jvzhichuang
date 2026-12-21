@@ -24,6 +24,7 @@ class StoryboardAssetReferenceServiceTest {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private StoryboardAssetReferenceRepository repository;
     @Autowired private StoryboardAssetReferenceLegacyResolver legacyResolver;
+    @Autowired private PropProductionService propProduction;
     private StoryboardAssetReferenceService service;
 
     @BeforeEach
@@ -65,6 +66,106 @@ class StoryboardAssetReferenceServiceTest {
         var result=service.replace(9901L,9911L,9921L,new ReplaceStoryboardAssetReferencesRequest(List.of(command("CHARACTER",9931L,9950L,"VISIBLE",0))));
         assertThat(result.get(0).variantId()).isEqualTo(9941L);
         assertThat(jdbc.queryForObject("select variant_id from storyboard_asset_reference where storyboard_id=9921 and retired_at is null",Long.class)).isEqualTo(9941L);
+    }
+
+    @Test
+    void staleSceneAndPropUseCurrentImagesInWorkspaceAndDetail() {
+        seedDeletedLooks();
+        jdbc.update("""
+            insert into storyboard_asset_reference
+              (tenant_id,project_id,storyboard_id,asset_type,asset_id,variant_id,reference_role,sort_order,
+               resolution_status,source_type,source_name,locked_by_user,created_by,created_at,updated_at)
+            values (9901,9911,9921,'SCENE',9932,9950,'MAIN',0,'ASSET_PENDING','AI','走廊',false,1,now(),now()),
+                   (9901,9911,9921,'PROP',9933,9951,'VISIBLE',0,'ASSET_PENDING','AI','手机',false,1,now(),now())
+            """);
+        var page = repository.listResponsesForStoryboards(9901L, 9911L, List.of(9921L)).get(9921L);
+        assertThat(page).extracting(StoryboardAssetReferenceResponse::variantId).containsExactly(9942L, 9943L);
+        assertThat(page).extracting(StoryboardAssetReferenceResponse::imageUrl).containsExactly("/hall.png", "/phone.png");
+        assertThat(page).extracting(StoryboardAssetReferenceResponse::resolutionStatus).containsOnly("RESOLVED");
+        assertThat(service.list(9901L, 9911L, 9921L)).isEqualTo(page);
+        jdbc.update("update asset_visual_variant set generation_status='NOT_STARTED',current_image_url=null where id=9942");
+        assertThat(repository.listResponsesForStoryboards(9901L, 9911L, List.of(9921L)).get(9921L).get(0)
+            .resolutionStatus()).isEqualTo("ASSET_PENDING");
+    }
+
+    @Test
+    void savingStaleSceneAndPropRejectsOtherAssetsButAcceptsOwnDeletedLooks() {
+        seedDeletedLooks();
+        var saved = service.replace(9901L, 9911L, 9921L, new ReplaceStoryboardAssetReferencesRequest(List.of(
+            command("SCENE", 9932L, 9950L, "MAIN", 0), command("PROP", 9933L, 9951L, "VISIBLE", 0))));
+        assertThat(saved).extracting(StoryboardAssetReferenceResponse::variantId).containsExactly(9942L, 9943L);
+        assertThatThrownBy(() -> service.replace(9901L, 9911L, 9921L, new ReplaceStoryboardAssetReferencesRequest(
+            List.of(command("SCENE", 9932L, 9952L, "MAIN", 0))))).isInstanceOf(BusinessException.class);
+        assertThat(repository.listActive(9901L, 9911L, 9921L)).extracting(item -> item.variantId)
+            .containsExactly(9942L, 9943L);
+    }
+
+    @Test
+    void stalePromptMentionsFollowSameSceneAndPropWithoutChangingOriginal() throws Exception {
+        seedDeletedLooks();
+        var doc = new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+            {"version":3,"nodes":[
+              {"type":"mention","mediaType":"IMAGE","sourceType":"ASSET_VISUAL_VARIANT","sourceId":9950,
+               "bindingSource":"FORMAL","assetType":"SCENE","assetId":9932,"variantId":9950,"thumbnailUrl":"/old.png"},
+              {"type":"mention","mediaType":"IMAGE","sourceType":"ASSET_VISUAL_VARIANT","sourceId":9951,
+               "bindingSource":"FORMAL","assetType":"PROP","assetId":9933,"variantId":9951},
+              {"type":"mention","mediaType":"IMAGE","sourceType":"ASSET_VISUAL_VARIANT","sourceId":9950,
+               "assetType":"SCENE","assetId":9932,"variantId":9950}]}
+            """);
+        var nodes = CharacterVariantReferenceFallback.normalizeDocument(jdbc, 9901, 9911, doc).path("nodes");
+        assertThat(nodes.get(0).path("sourceId").asLong()).isEqualTo(9942L);
+        assertThat(nodes.get(0).has("thumbnailUrl")).isFalse();
+        assertThat(nodes.get(1).path("variantId").asLong()).isEqualTo(9943L);
+        assertThat(nodes.get(2)).isEqualTo(doc.path("nodes").get(2));
+        assertThat(doc.path("nodes").get(0).path("sourceId").asLong()).isEqualTo(9950L);
+    }
+
+    private void seedDeletedLooks() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "propProduction", propProduction);
+        jdbc.update("""
+            insert into asset_visual_variant (id,tenant_id,project_id,asset_type,asset_id,name,source_type,generation_status,is_primary,created_by,created_at,updated_at,deleted_at)
+            values (9950,9901,9911,'SCENE',9932,'旧走廊','MANUAL','NOT_STARTED',false,1,now(),now(),now()),
+                   (9951,9901,9911,'PROP',9933,'旧手机','MANUAL','NOT_STARTED',false,1,now(),now(),now()),
+                   (9952,9901,9911,'SCENE',9935,'其他场景','MANUAL','NOT_STARTED',false,1,now(),now(),now())
+            """);
+        jdbc.update("update asset_visual_variant set generation_status='COMPLETED',current_image_url='/phone.png' where id=9943");
+    }
+
+    @Test
+    void addingCharacterReplacesDeletedPropVariantOnlyForItsOwnProp() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "propProduction", propProduction);
+        jdbc.update("""
+            insert into asset_visual_variant (id,tenant_id,project_id,asset_type,asset_id,name,source_type,generation_status,is_primary,created_by,created_at,updated_at,deleted_at)
+            values (9950,9901,9911,'PROP',9933,'旧手机','MANUAL','COMPLETED',false,1,now(),now(),now()),
+                   (9951,9901,9911,'PROP',9935,'其他道具','MANUAL','COMPLETED',false,1,now(),now(),now())
+            """);
+        jdbc.update("update asset_visual_variant set generation_status='COMPLETED',current_image_url='/phone.png' where id=9943");
+        var character = command("CHARACTER", 9931L, 9941L, "VISIBLE", 0);
+        var saved = service.replace(9901L, 9911L, 9921L, new ReplaceStoryboardAssetReferencesRequest(List.of(
+            character, command("PROP", 9933L, 9950L, "VISIBLE", 0))));
+        assertThat(saved).extracting(StoryboardAssetReferenceResponse::variantId).containsExactlyInAnyOrder(9941L, 9943L);
+        assertThat(saved).extracting(StoryboardAssetReferenceResponse::resolutionStatus).containsOnly("RESOLVED");
+        assertThatThrownBy(() -> service.replace(9901L, 9911L, 9921L, new ReplaceStoryboardAssetReferencesRequest(
+            List.of(character, command("PROP", 9933L, 9951L, "VISIBLE", 0))))).isInstanceOf(BusinessException.class);
+        assertThat(repository.listActive(9901L, 9911L, 9921L)).extracting(item -> item.variantId)
+            .containsExactlyInAnyOrder(9941L, 9943L);
+    }
+
+    @Test
+    void referenceSaveReturnsTheNextEditVersionAndRejectsStaleClears() {
+        String original = jdbc.queryForObject("select * from storyboard where id=9921",
+            (row, index) -> StoryboardEditVersion.read(row));
+        var saved = service.replace(9901L, 9911L, 9921L, new ReplaceStoryboardAssetReferencesRequest(
+            List.of(command("CHARACTER", 9931L, 9941L, "VISIBLE", 0))), original);
+        assertThat(saved.editVersion()).isNotEqualTo(original);
+        var clear = new ReplaceStoryboardAssetReferencesRequest(List.of());
+        assertThatThrownBy(() -> service.replace(9901L, 9911L, 9921L, clear, original))
+            .isInstanceOfSatisfying(BusinessException.class, error ->
+                assertThat(error.getErrorCode()).isEqualTo(com.antshorttv.common.ErrorCode.SCRIPT_VERSION_CONFLICT));
+        assertThat(repository.listActive(9901L, 9911L, 9921L)).hasSize(1);
+        var cleared = service.replace(9901L, 9911L, 9921L, clear, saved.editVersion());
+        assertThat(cleared.references()).isEmpty();
+        assertThat(cleared.editVersion()).isNotEqualTo(saved.editVersion());
     }
 
     @Test

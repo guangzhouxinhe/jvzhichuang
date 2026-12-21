@@ -35,22 +35,28 @@ public final class CharacterVariantReferenceFallback {
                  where id=? and tenant_id=? and project_id=? for update
                 """,(rs,n)->new Origin(rs.getLong(1),rs.getString(2),rs.getObject(3)!=null),
                 node.path("sourceId").asLong(),tenantId,projectId);
-            if (origins.isEmpty() || !origins.get(0).deleted() || !"CHARACTER".equals(origins.get(0).type())) continue;
+            if (origins.isEmpty() || !origins.get(0).deleted()) continue;
             var origin=origins.get(0);
+            if (!"CHARACTER".equals(origin.type()) && !"FORMAL".equals(node.path("bindingSource").asText())) continue;
+            if ("PROP".equals(origin.type()) && !new PropProductionService(jdbc, JSON)
+                .policy(tenantId, projectId, origin.assetId()).isEmpty()) continue;
             if ((node.hasNonNull("assetId") && node.path("assetId").asLong()!=origin.assetId())
-                || (node.hasNonNull("assetType") && !"CHARACTER".equals(node.path("assetType").asText())))
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR,"视觉形象不属于所选人物。");
-            var redirected=mergedVisual(jdbc,tenantId,projectId,origin.assetId(),node.path("sourceId").asLong());
+                || (node.hasNonNull("assetType") && !origin.type().equals(node.path("assetType").asText()))
+                || (node.hasNonNull("variantId") && node.path("variantId").asLong()!=node.path("sourceId").asLong()))
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,"视觉形象不属于所选素材。");
+            var redirected = "CHARACTER".equals(origin.type())
+                ? mergedVisual(jdbc,tenantId,projectId,origin.assetId(),node.path("sourceId").asLong()) : null;
             var defaults=redirected!=null?java.util.List.of(redirected):jdbc.query("""
                 select v.id,v.name from asset_visual_variant v
-                 where v.tenant_id=? and v.project_id=? and v.asset_type='CHARACTER' and v.asset_id=?
+                 where v.tenant_id=? and v.project_id=? and v.asset_type=? and v.asset_id=?
                    and v.deleted_at is null and v.is_primary=true order by v.id limit 1 for update
-                """,(rs,n)->new DefaultVisual(rs.getLong(1),rs.getString(2)),tenantId,projectId,origin.assetId());
-            if (defaults.isEmpty()) throw new BusinessException(ErrorCode.VALIDATION_ERROR,"所选人物形态已删除，且暂无默认形象，请重新选择。");
+                """,(rs,n)->new DefaultVisual(rs.getLong(1),rs.getString(2)),tenantId,projectId,origin.type(),origin.assetId());
+            if (defaults.isEmpty()) throw new BusinessException(ErrorCode.VALIDATION_ERROR,"所选形态已删除，且暂无默认形象，请重新选择。");
             mention.put("sourceId",defaults.get(0).id());mention.put("variantId",defaults.get(0).id());
-            String assetName=jdbc.queryForObject("select name from character_asset where id=? and tenant_id=? and project_id=? and deleted_at is null",
+            String table = ScriptElementType.from(origin.type()).tableName();
+            String assetName=jdbc.queryForObject("select name from " + table + " where id=? and tenant_id=? and project_id=? and deleted_at is null",
                 String.class,origin.assetId(),tenantId,projectId);
-            mention.put("assetId",origin.assetId());mention.put("assetType","CHARACTER");mention.put("displayName",assetName+"·"+defaults.get(0).name());
+            mention.put("assetId",origin.assetId());mention.put("assetType",origin.type());mention.put("displayName",assetName+"·"+defaults.get(0).name());
             mention.remove(java.util.List.of("imageUrl","thumbnailUrl","previewUrl"));
         }
         return normalized;
