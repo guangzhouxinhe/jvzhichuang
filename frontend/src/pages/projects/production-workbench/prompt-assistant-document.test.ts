@@ -2,6 +2,20 @@ import { expect, it } from 'vitest';
 import { encodePrompt, decodePrompt } from './prompt-assistant-document';
 import type { StoryboardPromptDocument } from './service';
 
+it('keeps freeform bindings and shot order during optimization', () => {
+  const original = { version: 3, freeform: true, nodes: [
+    { type: 'text', text: '素材绑定：\n\n镜头 1（' },
+    { type: 'duration', seconds: 3, shotId: 'a' },
+    { type: 'text', text: '雨声\n镜头 2（' },
+    { type: 'duration', seconds: 2, shotId: 'b' },
+  ] } satisfies StoryboardPromptDocument;
+  const encoded = encodePrompt(original);
+  expect(decodePrompt(encoded.replace('雨声', '风声'), original).freeform).toBe(true);
+  expect(() => decodePrompt(encoded.replace('素材绑定', '其他'), original)).toThrow();
+  expect(() => decodePrompt(encoded.replace('镜头 2', '镜头 3'), original)).toThrow();
+  expect(() => decodePrompt('[[REF:1]][[REF:0]]', original)).toThrow();
+});
+
 const document: StoryboardPromptDocument = { version: 2, nodes: [
   { type: 'text', text: '推近' },
   { type: 'mention', mediaType: 'IMAGE', sourceType: 'CHARACTER', sourceId: 7, displayName: '角色甲' },

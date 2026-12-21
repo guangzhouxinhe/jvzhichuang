@@ -16,6 +16,7 @@ public class StoryboardPromptCompiler {
 
     public CompiledPrompt compile(JsonNode document, List<BindingReference> formalBindings) {
         StoryboardPromptDocuments.validate(document);
+        boolean freeform = document.path("freeform").asBoolean();
         StringBuilder text = new StringBuilder();
         Map<ReferenceKey, Reference> references = new LinkedHashMap<>();
         Map<String, Integer> counters = new LinkedHashMap<>();
@@ -44,7 +45,7 @@ public class StoryboardPromptCompiler {
                 text.append(switch (node.path("kind").asText()) {
                     case "NARRATION" -> "[旁白 VO] ";
                     case "INNER_OS" -> "[内心 OS] ";
-                    default -> "[对白] ";
+                    default -> freeform ? "" : "[对白] ";
                 });
                 String speaker = node.path("speakerName").asText("");
                 var prefix = java.util.regex.Pattern.compile("^\\s*([^\\r\\n:：]+?)\\s*[:：]").matcher(node.path("text").asText());
@@ -92,7 +93,7 @@ public class StoryboardPromptCompiler {
             }
             text.append(reference.compiledLabel());
         }
-        String prefix = formalLabels.isEmpty() ? ""
+        String prefix = freeform || formalLabels.isEmpty() ? ""
             : "素材参考：" + String.join("、", formalLabels) + "。\n";
         return new CompiledPrompt(prefix + text, List.copyOf(new ArrayList<>(references.values())));
     }

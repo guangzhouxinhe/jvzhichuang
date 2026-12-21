@@ -71,10 +71,18 @@ public class WorkflowSkillDraftController {
         var old=rows(tenant,id,true).stream().findFirst();
         if(input.id()!=null && (old.isEmpty() || !Objects.equals(old.get().revision(),input.expectedRevision()))) throw conflict();
         String revision=UUID.randomUUID().toString();
+        String code = input.code();
+        if (tenantId != null && (input.baseRevision() == null || "NEW".equals(input.baseRevision()))) {
+            boolean storyboard = input.templateCode() != null && TenantStoryboardSkillPolicy.EDITABLE_CODES.contains(input.templateCode());
+            boolean legacy = old.isPresent() && old.get().templateCode() != null
+                && TenantStoryboardSkillPolicy.EDITABLE_CODES.contains(old.get().templateCode())
+                && !StoryboardPromptLayout.isFree(old.get().code());
+            code = storyboard && !legacy ? StoryboardPromptLayout.FREE_PREFIX + id : null;
+        }
         if(old.isEmpty()) jdbc.update("insert into workflow_skill_draft (scope_tenant_id,draft_id,skill_code,template_code,base_revision,name,description,content,revision,updated_by,updated_at) values (?,?,?,?,?,?,?,?,?,?,now(6))",
-            tenant,id,input.code(),input.templateCode(),input.baseRevision(),Objects.requireNonNullElse(input.name(),""),Objects.requireNonNullElse(input.description(),""),content,revision,principal.require().userId());
+            tenant,id,code,input.templateCode(),input.baseRevision(),Objects.requireNonNullElse(input.name(),""),Objects.requireNonNullElse(input.description(),""),content,revision,principal.require().userId());
         else jdbc.update("update workflow_skill_draft set skill_code=?,template_code=?,base_revision=?,name=?,description=?,content=?,revision=?,updated_by=?,updated_at=now(6) where scope_tenant_id=? and draft_id=?",
-            input.code(),input.templateCode(),input.baseRevision(),Objects.requireNonNullElse(input.name(),""),Objects.requireNonNullElse(input.description(),""),content,revision,principal.require().userId(),tenant,id);
+            code,input.templateCode(),input.baseRevision(),Objects.requireNonNullElse(input.name(),""),Objects.requireNonNullElse(input.description(),""),content,revision,principal.require().userId(),tenant,id);
         return ApiResponse.success(rows(tenant,id,false).get(0));
     }
 
@@ -92,7 +100,7 @@ public class WorkflowSkillDraftController {
         if(tenantId!=null) {
             if(draft.templateCode()==null || draft.templateCode().isBlank()) throw new BusinessException(ErrorCode.VALIDATION_ERROR,"请先选择 Skill 规则模板。");
             saved=draft.baseRevision()==null || "NEW".equals(draft.baseRevision())
-                ? teams.create(tenantId,draft.templateCode(),draft.content())
+                ? teams.createVariant(tenantId,draft.templateCode(),draft.content(),null,StoryboardPromptLayout.isFree(draft.code()))
                 : teams.save(tenantId,draft.code(),draft.content(),draft.baseRevision());
         } else {
             new SkillPathResolver(java.nio.file.Path.of("skills")).skillFile(draft.code());

@@ -72,7 +72,7 @@ public class StoryboardToolDataService {
                 "分镜来源指纹与本次读取的当前剧集不一致。");
         }
         int schemaVersion = payload.path("schemaVersion").asInt();
-        if (schemaVersion != 3) {
+        if (schemaVersion != (freeform(context) ? 4 : 3)) {
             throw invalid("不支持的分镜 Schema 版本。");
         }
         JsonNode submitted = payload.path("storyboards");
@@ -118,6 +118,24 @@ public class StoryboardToolDataService {
             "select storyboard_skill_version from project where id=? and tenant_id=? and deleted_at is null",
             String.class, context.projectId(), context.tenantId()));
         StoryboardNormalizer.Result normalization = new StoryboardNormalizer(json).normalize(submitted, segments, skillVersion);
+        if (freeform(context)) {
+            for (int i = 0; i < submitted.size(); i++) {
+                var before = submitted.get(i);
+                var after = normalization.storyboards().get(i);
+                if (!before.path("storyboardNo").equals(after.path("storyboardNo"))
+                    || !before.path("sourceTo").equals(after.path("sourceTo")))
+                    throw validation("BOARD_RANGE_INVALID", "$.storyboards[" + i + "]", i + 1, "请核对分镜编号和截止段。");
+                for (int j = 0; j < before.path("shots").size(); j++) {
+                    var shot = before.path("shots").get(j);
+                    var normalized = after.path("shots").get(j);
+                    if (!shot.path("shotNo").equals(normalized.path("shotNo"))
+                        || !shot.path("sourceAnchor").equals(normalized.path("sourceAnchor"))
+                        || !shot.path("durationSeconds").equals(normalized.path("durationSeconds")))
+                        throw validation("SHOT_RANGE_INVALID", "$.storyboards[" + i + "].shots[" + j + "]", i + 1,
+                            "请核对镜号、时长和累计截止段。");
+                }
+            }
+        }
         submitted = normalization.storyboards();
         List<ValidatedStoryboard> validated;
         try {
@@ -427,8 +445,9 @@ public class StoryboardToolDataService {
                     throw invalid("内部镜头时长必须为 1.5 至 " + skillVersion.maximumShotDuration() + " 秒。");
                 }
                 total = total.add(duration);
-                String action = requiredText(shot, "action");
-                requiredText(shot, "positioning");
+                boolean free = layout != null && layout.freeform();
+                String action = free ? "" : requiredText(shot, "action");
+                if (!free) requiredText(shot, "positioning");
                 if (action.length() > 1000) {
                     throw invalid("单个镜头只能承载一个主要动作或一个明确情绪变化。");
                 }
@@ -448,7 +467,7 @@ public class StoryboardToolDataService {
                 throw validation("STORYBOARD_DURATION_OUT_OF_RANGE", storyboardNo, null, null,
                     "每个正式分镜总时长必须为 " + skillVersion.minimumBoardDuration() + " 至 15 秒。");
             }
-            if (layout != null && total.stripTrailingZeros().scale() > 0) {
+            if (layout != null && !layout.freeform() && total.stripTrailingZeros().scale() > 0) {
                 throw validation("STORYBOARD_DURATION_NOT_INTEGER", storyboardNo, null, null,
                     "当前分镜各镜合计 " + total + " 秒，请按实际动作与对白调整为整数秒，单镜可为小数。");
             }
@@ -459,7 +478,9 @@ public class StoryboardToolDataService {
                 if (!locked.isEmpty()) materials = mergeLockedMaterials(materials, locked);
             }
             ArrayNode frames = resolveVideoFrames(context, board);
-            RenderedPrompt prompt = render(visualStyle, validatedBoard, materials, frames, layout);
+            RenderedPrompt prompt = layout != null && layout.freeform()
+                ? renderFreeform(validatedBoard, materials, frames, warnings)
+                : render(visualStyle, validatedBoard, materials, frames, layout);
             values.add(new ValidatedStoryboard(storyboardNo, total, validatedBoard, prompt,
                 materials.pending() ? "ASSET_PENDING" : "BOUND", materials));
         }
@@ -474,6 +495,11 @@ public class StoryboardToolDataService {
             }
         }
         return values;
+    }
+
+    private boolean freeform(ToolExecutionContext context) {
+        var layout = context.runState().get(StoryboardPromptLayout.RUN_STATE_KEY, StoryboardPromptLayout.class);
+        return layout != null && layout.freeform();
     }
 
     private MaterialSet resolveMaterials(ToolExecutionContext context, JsonNode board, int boardIndex) {
@@ -505,7 +531,7 @@ public class StoryboardToolDataService {
                     JsonNode name = unmatched.get(unmatchedIndex);
                     String value = name.asText().trim();
                     if (value.isEmpty()) continue;
-                    Material resolved = resolveExactName(context, kind, value);
+                    Material resolved = freeform(context) ? Material.unmatched(kind, value) : resolveExactName(context, kind, value);
                     materials.add(resolved.withSortOrder(keys.size() + unmatchedIndex));
                 }
             }
@@ -616,6 +642,15 @@ public class StoryboardToolDataService {
             if (variantId == null) throw validation("VARIANT_OWNERSHIP_INVALID",
                 childPath(path, "variantKey"), storyboardNo,
                 "视觉形象 key 不属于所选素材：" + variantKey);
+        }
+        if (variantId == null && freeform(context)) {
+            var variants = jdbc.queryForList("""
+                select id from asset_visual_variant where tenant_id=? and project_id=? and asset_type=?
+                and asset_id=? and deleted_at is null limit 2
+                """, Long.class, context.tenantId(), context.projectId(), kind.assetType, assetId);
+            if (variants.size() > 1) throw validation("VARIANT_AMBIGUOUS", childPath(path, "variantKey"),
+                storyboardNo, "素材存在多个形象，请明确指定 variantKey：" + key);
+            if (!variants.isEmpty()) variantId = variants.get(0);
         }
         if (variantId == null) variantId = firstLong("""
             select variant.id
@@ -782,6 +817,111 @@ public class StoryboardToolDataService {
         return new RenderedPrompt(text.toString(), document);
     }
 
+    private static final Pattern RESERVED_TEXT = Pattern.compile(
+        "(?i)https?://|(?:图片|视频|音频|image|video|audio)\\s*\\d+|\\[\\[\\s*REF\\s*:|素材绑定\\s*[：:]|\\b[cspv]_\\d+\\b");
+
+    private String creativeText(JsonNode value) {
+        if (!value.isTextual() || value.textValue().length() > 4000 || RESERVED_TEXT.matcher(value.textValue()).find())
+            throw invalid("正文必须为普通文字，不能自行填写素材绑定、网址、素材键或附件编号。");
+        return value.textValue();
+    }
+
+    private RenderedPrompt renderFreeform(ObjectNode board, MaterialSet materials, ArrayNode frames, ArrayNode warnings) {
+        board.put("freeform", true);
+        var document = json.createObjectNode().put("version", 3).put("freeform", true);
+        var nodes = document.putArray("nodes");
+        Map<String, Material> bindings = new LinkedHashMap<>();
+        addText(nodes, "素材绑定：\n");
+        for (var kind : AssetKind.values()) {
+            boolean first = true;
+            for (var material : materials.materials) {
+                if (material.kind != kind) continue;
+                addText(nodes, first ? switch (kind) {
+                    case CHARACTER -> "人物：";
+                    case SCENE -> "场景：";
+                    case PROP -> "道具：";
+                } : "、");
+                first = false;
+                if (material.assetId != null && bindings.put(kind.prefix + material.assetId, material) != null)
+                    throw invalid("同一素材只能绑定一个形象，请拆分分镜。");
+                appendFreeMaterial(nodes, material);
+            }
+            if (!first) addText(nodes, "\n");
+        }
+        for (JsonNode frame : frames) {
+            nodes.add(frame);
+            addText(nodes, "\n");
+        }
+        addText(nodes, "\n");
+        if (board.has("opening")) addText(nodes, creativeText(board.get("opening")) + "\n");
+        int number = board.path("storyboardNo").asInt();
+        for (var shot : board.path("shots")) {
+            int n = shot.path("shotNo").asInt();
+            String path = "$.storyboards[" + (number - 1) + "].shots[" + (n - 1) + "].content";
+            addText(nodes, "镜头 " + n + "（");
+            nodes.addObject().put("type", "duration").put("shotId", shot.path("shotId").asText())
+                .put("seconds", shot.path("durationSeconds").decimalValue());
+            addText(nodes, "）\n");
+            int start = nodes.size();
+            int spoken = 0;
+            var sounds = shot.path("soundSegments");
+            var parts = shot.path("content");
+            if (!parts.isArray() || parts.isEmpty() || parts.size() > 200)
+                throw validation("CONTENT_INVALID", path, number, "请提交非空镜头正文。");
+            StringBuilder ordinary = new StringBuilder();
+            for (var part : parts) {
+                if (!part.isObject() || part.size() != 1)
+                    throw validation("CONTENT_INVALID", path, number, "正文每项只能有一个键。");
+                if (part.has("text")) {
+                    String text = creativeText(part.get("text"));
+                    ordinary.append(text);
+                    addText(nodes, text);
+                } else if (part.has("assetKey")) {
+                    var material = bindings.get(part.path("assetKey").asText());
+                    if (material == null) throw validation("CONTENT_ASSET_INVALID", path, number, "正文素材不在本条绑定清单中。");
+                    appendFreeMaterial(nodes, material);
+                } else if (part.has("soundId")) {
+                    var sound = sounds.path(spoken++);
+                    if (sound.isMissingNode() || !sound.path("sourceSegmentId").equals(part.get("soundId")))
+                        throw validation("CONTENT_SOUND_INVALID", path, number, "原文人声须在本镜按序各引用一次。");
+                    ObjectNode dialogue = sound.deepCopy();
+                    nodes.add(dialogue.put("type", "dialogue").put("shotId", shot.path("shotId").asText()));
+                } else throw validation("CONTENT_INVALID", path, number, "正文只允许文字、素材或人声。");
+            }
+            if (spoken != sounds.size()) throw validation("CONTENT_SOUND_MISSING", path, number, "本镜缺少原文人声。");
+            String body = plainContent(nodes, start);
+            if (body.isBlank()) throw validation("CONTENT_EMPTY", path, number, "镜头正文不能为空。");
+            for (var m : bindings.values()) {
+                if (m.kind == AssetKind.CHARACTER && ordinary.indexOf(m.name) >= 0)
+                    warnings.addObject().put("code", "PLAIN_CHARACTER_NAME").put("storyboardNo", number)
+                        .put("shotNo", n).put("message", "请复核未标注的人名：" + m.name);
+            }
+            // Legacy list summaries only; the editor reads the ordered document.
+            ((ObjectNode) shot).put("action", body);
+            addText(nodes, "\n\n");
+        }
+        if (board.has("ending")) addText(nodes, creativeText(board.get("ending")));
+        return new RenderedPrompt(plainContent(nodes, 0), document);
+    }
+
+    private void appendFreeMaterial(ArrayNode nodes, Material material) {
+        if (material.variantId == null) addText(nodes, material.name);
+        else addFormalMention(nodes, material);
+    }
+
+    private String plainContent(ArrayNode nodes, int start) {
+        var text = new StringBuilder();
+        for (int i = start; i < nodes.size(); i++) {
+            var node = nodes.get(i);
+            text.append(switch (node.path("type").asText()) {
+                case "mention" -> node.path("displayName").asText();
+                case "duration" -> formatDuration(node.path("seconds").decimalValue()) + "s";
+                default -> node.path("text").asText();
+            });
+        }
+        return text.toString();
+    }
+
     private void appendReferences(StringBuilder text, List<Material> materials, AssetKind kind, String heading) {
         List<Material> filtered = materials.stream().filter(m -> m.kind == kind).toList();
         if (filtered.isEmpty()) return;
@@ -817,6 +957,12 @@ public class StoryboardToolDataService {
                 break;
             }
             addText(nodes, text.substring(cursor, next));
+            addFormalMention(nodes, match);
+            cursor = next + match.name.length();
+        }
+    }
+
+    private void addFormalMention(ArrayNode nodes, Material match) {
             ObjectNode mention = nodes.addObject();
             mention.put("type", "mention");
             mention.put("mediaType", "IMAGE");
@@ -827,8 +973,6 @@ public class StoryboardToolDataService {
             mention.put("variantId", match.variantId);
             mention.put("displayName", match.name);
             mention.put("bindingSource", "FORMAL");
-            cursor = next + match.name.length();
-        }
     }
 
     private void addText(ArrayNode nodes, String value) {

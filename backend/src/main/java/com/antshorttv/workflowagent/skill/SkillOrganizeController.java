@@ -38,6 +38,8 @@ public class SkillOrganizeController {
         var template = parser.parse(base,system.content());
         // Missing chapters can be organized; an unreadable draft must never reach the model.
         var checked = skills.inspect(system, code, input.content());
+        if (checked.result().valid() && StoryboardPromptLayout.isFree(code))
+            return ApiResponse.success(new Preview(input.content(), base, system.revision(), true, List.of(), List.of(), List.of()));
         if (!checked.result().canOrganize()) throw V1SkillLayout.invalid(checked.result().issues().get(0).message());
         var layout = new V1SkillLayout(template, checked.document());
         var parts=layout.paragraphs(); var destinations=new ArrayList<Integer>(); var placements=new ArrayList<Placement>(); var conflicts=new ArrayList<String>();

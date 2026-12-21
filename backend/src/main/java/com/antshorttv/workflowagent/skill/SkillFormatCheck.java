@@ -10,8 +10,10 @@ final class SkillFormatCheck {
     record Checked(Result result,SkillDocument document) {}
     static Checked inspect(SkillDocumentParser parser,WorkflowSkillView template,String code,String raw,long limit) {
         String base=template.code();
+        boolean free = StoryboardPromptLayout.isFree(code) && TenantStoryboardSkillPolicy.EDITABLE_CODES.contains(base);
         String scope=V1SkillLayout.CODE.equals(base)?"分镜 V1 创作章节及通用格式":base.endsWith("storyboard-production-v2")?"通用格式（未检查 V2 章节）":"通用格式及资产协议";
         SkillDocument system=parser.parse(base,template.content());
+        if (free) scope = "自由正文（通用格式）";
         boolean plain=false; int shift=0;
         try {
             if(raw==null || raw.isBlank()) throw V1SkillLayout.invalid("请输入 Skill 正文");
@@ -25,11 +27,11 @@ final class SkillFormatCheck {
             if(doc.name().length()>200 || doc.description().length()>2000) throw V1SkillLayout.invalid("名称最多 200 字，描述最多 2000 字。");
             if(AssetExtractionSkillService.selectable(system)) TenantAssetExtractionSkillPolicy.validateContract(system,doc);
             List<SkillFormatIssue> issues=List.of();
-            if(V1SkillLayout.CODE.equals(base)) {
+            if(!free && V1SkillLayout.CODE.equals(base)) {
                 var layout=new V1SkillLayout(system,doc); final int offset=plain?shift:0;
                 issues=layout.issues().stream().map(i->new SkillFormatIssue(i.code(),i.message(),i.line()==null?null:i.line()-offset,i.column(),i.section(),i.expected(),i.actual(),i.insert(),i.beforeLine()==null?null:i.beforeLine()-offset)).toList();
             }
-            return new Checked(new Result(scope,template.revision(),V1SkillLayout.CODE.equals(base),issues.isEmpty(),issues),doc);
+            return new Checked(new Result(scope,template.revision(),!free && V1SkillLayout.CODE.equals(base),issues.isEmpty(),issues),doc);
         } catch(BusinessException ex) {
             var issue=ex instanceof SkillHeaderSyntaxError e?SkillFormatIssue.error("YAML",e.getMessage(),e.line,e.column):SkillFormatIssue.error("FORMAT",ex.getMessage(),null,null);
             return new Checked(new Result(scope,template.revision(),false,false,List.of(issue)),null);

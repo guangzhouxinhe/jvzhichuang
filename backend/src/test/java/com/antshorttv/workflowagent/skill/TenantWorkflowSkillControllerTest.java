@@ -289,6 +289,23 @@ class TenantWorkflowSkillControllerTest extends RegistrationTestSupport {
     @Autowired com.antshorttv.workflowagent.run.WorkflowAgentRunner runner;
 
     @Test
+    void newStoryboardVariantFreezesWithoutLegacySaveContract() throws Exception {
+        Actor owner = actor(null);
+        String content = "---\nname: 自由分镜\ndescription: 自由创作\n---\n[机位] 在 [站位] 前，保留 [声音]。";
+        var response = mvc.perform(post(path(owner) + "/" + PLANNING).with(SessionTestSupport.authenticated(owner.credential()))
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(Map.of("content", content, "expectedRevision", "NEW"))))
+            .andExpect(status().isOk()).andReturn().getResponse();
+        String code = json.readTree(response.getContentAsByteArray()).path("data").path("code").asText();
+        assertThat(code).startsWith("variant-free-");
+        jdbc.update("insert into project(tenant_id,name,code,owner_id,status,created_by,created_at,updated_at,storyboard_team_skill) values (?,'自由版','FREEFORM',?,'ACTIVE',?,now(),now(),?)",
+            owner.tenantId(), owner.userId(), owner.userId(), "team:" + code);
+        Long project = jdbc.queryForObject("select id from project where tenant_id=? and code='FREEFORM'", Long.class, owner.tenantId());
+        var plan = runner.freezeFormal("short-drama-storyboard", owner.tenantId(), project);
+        assertThat(StoryboardPromptLayout.resolve(plan.skillSnapshots()).freeform()).isTrue();
+        assertThat(plan.skillSnapshots()).noneMatch(s -> s.code().equals("short-drama-storyboard-save-contract"));
+    }
+
+    @Test
     void projectExplicitlySelectsOneVariantAndFrozenRulesSurviveDeletion() throws Exception {
         Actor a = actor(null), b = actor(null);
         String base = AssetExtractionSkillService.LIVE_ACTION;

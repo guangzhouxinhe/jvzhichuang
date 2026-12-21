@@ -85,6 +85,17 @@ class AvailableVideoReferencesTest {
         assertThat(result.compiled().text()).isEqualTo("素材参考：图片1。\n角色");
         assertThat(result.compiled().references()).extracting(StoryboardPromptCompiler.Reference::sourceId).containsExactly(11L);
         assertThat(bindings).hasSize(2);
+        var free = json.readTree("""
+            {"version":3,"freeform":true,"nodes":[
+              {"type":"text","text":"素材绑定：人物："},
+              {"type":"mention","mediaType":"IMAGE","sourceType":"ASSET_VISUAL_VARIANT","sourceId":10,"variantId":10,"displayName":"角色","bindingSource":"FORMAL"},
+              {"type":"text","text":"，场景："},
+              {"type":"mention","mediaType":"IMAGE","sourceType":"ASSET_VISUAL_VARIANT","sourceId":11,"variantId":11,"displayName":"餐厅","bindingSource":"FORMAL"},
+              {"type":"text","text":"。 [机位] 低角度。"}]}
+            """);
+        var skipped = new AvailableVideoReferences(compiler, resolver).compile(1L, 2L, free, bindings);
+        assertThat(skipped.compiled().text()).isEqualTo("素材绑定：人物：角色，场景：图片1。 [机位] 低角度。");
+        assertThat(skipped.compiled().references()).extracting(StoryboardPromptCompiler.Reference::sourceId).containsExactly(11L);
     }
 
     @Test

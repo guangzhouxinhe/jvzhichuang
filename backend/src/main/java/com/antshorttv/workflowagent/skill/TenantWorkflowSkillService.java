@@ -96,7 +96,13 @@ public class TenantWorkflowSkillService {
 
     @Transactional
     public WorkflowSkillView create(Long tenantId,String template,String content,String templateRevision) {
-        return persist(tenantId, "variant-" + UUID.randomUUID(), template, content, NEW_REVISION,templateRevision);
+        return createVariant(tenantId, template, content, templateRevision, true);
+    }
+
+    WorkflowSkillView createVariant(Long tenantId, String template, String content, String templateRevision, boolean free) {
+        String prefix = free && template != null && TenantStoryboardSkillPolicy.EDITABLE_CODES.contains(template)
+            ? StoryboardPromptLayout.FREE_PREFIX : "variant-";
+        return persist(tenantId, prefix + UUID.randomUUID(), template, content, NEW_REVISION, templateRevision);
     }
 
     SkillFormatCheck.Checked inspect(WorkflowSkillView template, String code, String content) {

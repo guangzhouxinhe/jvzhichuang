@@ -142,6 +142,10 @@ const suggestVisibleCharacter = (
   storyboard: StoryboardShot,
   assets: CharacterAsset[],
 ) => {
+  if (storyboard.promptDocument?.freeform) {
+    const ids = new Set(storyboard.assetReferences?.filter(ref => ref.assetType === 'CHARACTER').map(ref => ref.assetId));
+    return ids.size === 1 ? assets.find(asset => ids.has(asset.id)) : undefined;
+  }
   const descriptions = [
     storyboard.visualDescription,
     ...(storyboard.shotPlan?.shots || []).flatMap((shot) => [

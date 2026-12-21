@@ -265,11 +265,15 @@ export const promptNodeText = (node: StoryboardPromptNode): string => {
   return node.displayName;
 };
 
-export const promptText = (document: StoryboardPromptDocument) => document.nodes.map(promptNodeText).join('');
+const documentText = (document: StoryboardPromptDocument, node: StoryboardPromptNode) =>
+  document.freeform && node.type === 'dialogue' && node.kind === 'DIALOGUE'
+    ? promptNodeText(node).replace(/^\[对白\] /, '') : promptNodeText(node);
+
+export const promptText = (document: StoryboardPromptDocument) => document.nodes.map(node => documentText(document, node)).join('');
 
 export const promptClipboardText = (document: StoryboardPromptDocument, bindings: StoryboardAssetReference[]) =>
   document.nodes.map(node => {
-    if (node.type !== 'mention' || node.bindingSource !== 'FORMAL' || !node.assetType) return promptNodeText(node);
+    if (node.type !== 'mention' || node.bindingSource !== 'FORMAL' || !node.assetType) return documentText(document, node);
     const binding = bindings.find(item => item.assetType === node.assetType && item.assetId === node.assetId
       && item.variantId === (node.variantId ?? node.sourceId));
     const name = binding?.assetName || binding?.sourceName;
@@ -326,7 +330,7 @@ export const hydratePromptDocument = (
     if (cursor < node.text.length) result.push({ type: 'text', text: node.text.slice(cursor) });
     return result;
   });
-  return { version: document?.version || 2, nodes: hydrated };
+  return { ...document, version: document?.version || 2, nodes: hydrated };
 };
 
 export const withFirstFrameReference = (
@@ -351,7 +355,7 @@ export const withFirstFrameReference = (
   } else {
     nodes.unshift(mention, { type: 'text', text: '\n' });
   }
-  return { version: document.version, nodes };
+  return { ...document, nodes };
 };
 
 export const withPromptToolReferences = (

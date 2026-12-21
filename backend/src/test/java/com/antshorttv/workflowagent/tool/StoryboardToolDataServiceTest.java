@@ -1351,6 +1351,76 @@ class StoryboardToolDataServiceTest {
         assertThat(result.path("actionWarnings").get(0).path("shotNo").asInt()).isEqualTo(1);
     }
 
+    @Test
+    void freeformRetainsCameraAndAmbientSoundWithOneRealBindingAndOneSourceLine() throws Exception {
+        var execution = context();
+        execution.runState().put("storyboardSkillV2", true);
+        var layout = StoryboardPromptLayout.resolve(List.of(new WorkflowAgentSkillSnapshot(
+            "variant-free-test", "hl 2.5", "1", "镜头模板：[机位] [站位] [动作] [台词] [声音]",
+            "TENANT", tenantId, "short-drama-storyboard-production-v2")));
+        assertThat(layout).isNotNull();
+        execution.runState().put(StoryboardPromptLayout.RUN_STATE_KEY, layout);
+        long id = insertCharacter("Serena", "serena");
+        long variant = insertVariant("CHARACTER", id);
+        var payload = (ObjectNode) validPayload();
+        payload.put("schemaVersion", 4);
+        var board = (ObjectNode) payload.at("/storyboards/0");
+        board.remove(List.of("time","lighting"));
+        addReferences((ArrayNode) board.at("/usedAssetKeys/characters"), "c_", List.of(id), List.of(variant), "MAIN");
+        var shots = board.putArray("shots");
+        var first = shots.addObject().put("shotNo", 1).put("durationSeconds", 3.5).put("sourceAnchor","S0001").putArray("content");
+        first.addObject().put("text", "[机位] 低机位全景\n[站位] ");
+        first.addObject().put("assetKey", "c_" + id);
+        first.addObject().put("text", "在门外\n[动作] 抬头\n[声音] 雨声");
+        var second = shots.addObject().put("shotNo", 2).put("durationSeconds", 3).put("sourceAnchor","S0003").putArray("content");
+        second.addObject().put("assetKey", "c_" + id);
+        second.addObject().put("text","走进来。\n[台词] ");
+        second.addObject().put("soundId","S0002");
+        board.put("ending","不要字幕。");
+        var originalSchema = new ScreenplayToolConfiguration().saveEpisodeStoryboardsTool(null, json).inputSchema();
+        new WorkflowToolSchemaValidator().validate(layout.saveSchema(originalSchema), payload);
+        assertThatThrownBy(() -> new WorkflowToolSchemaValidator().validate(originalSchema, payload))
+            .isInstanceOf(IllegalArgumentException.class);
+        service.saveEpisodeStoryboards(execution, payload);
+        var row = jdbc.queryForMap("select video_prompt,prompt_document_json from storyboard where id=?", currentStoryboardId());
+        var doc = json.readTree(row.get("prompt_document_json").toString());
+        assertThat(row.get("video_prompt").toString()).containsSubsequence("[机位]", "[站位]", "[动作]", "[声音]", "[台词] Serena: No...");
+        var compiled = promptCompiler.compile(doc, List.of(new StoryboardPromptCompiler.BindingReference(
+            "CHARACTER", id, variant, "Serena", "MAIN", 0)));
+        assertThat(compiled.references()).hasSize(1);
+        assertThat(compiled.text()).containsOnlyOnce("Serena: No...").contains("[台词] Serena: No...")
+            .doesNotContain("[对白]", "[运镜]", "素材参考：").endsWith("不要字幕。");
+        assertThat(doc.path("nodes").findValuesAsText("type")).containsOnlyOnce("dialogue");
+        assertThat(doc.path("nodes").findValuesAsText("variantId")).containsExactlyElementsOf(
+            java.util.Collections.nCopies(3, String.valueOf(variant)));
+        long saved = currentStoryboardId();
+        second.addObject().put("soundId","S0002");
+        assertThatThrownBy(() -> service.saveEpisodeStoryboards(execution,payload)).hasMessageContaining("人声");
+        second.remove(3);
+        ((ObjectNode) first.get(1)).put("assetKey","c_9999999");
+        assertThatThrownBy(() -> service.saveEpisodeStoryboards(execution,payload)).hasMessageContaining("素材");
+        assertThat(currentStoryboardId()).isEqualTo(saved);
+    }
+
+    @Test
+    void freeformProseDoesNotAcquireLegacyHeadings() throws Exception {
+        var execution = context();
+        execution.runState().put("storyboardSkillV2", true);
+        execution.runState().put(StoryboardPromptLayout.RUN_STATE_KEY, new StoryboardPromptLayout("", true));
+        var payload = (ObjectNode) validPayload();
+        payload.put("schemaVersion", 4);
+        var board = (ObjectNode) payload.at("/storyboards/0");
+        board.remove(List.of("time", "lighting"));
+        var parts = board.putArray("shots").addObject().put("shotNo", 1).put("durationSeconds", 6)
+            .put("sourceAnchor", "S0003").putArray("content");
+        parts.addObject().put("text", "雨声渐弱，门被推开。\n");
+        parts.addObject().put("soundId", "S0002");
+        parts.addObject().put("text", "\n镜头停在门外。");
+        service.saveEpisodeStoryboards(execution, payload);
+        assertThat(jdbc.queryForObject("select video_prompt from storyboard where id=?", String.class, currentStoryboardId()))
+            .contains("雨声渐弱，门被推开。\nSerena: No...\n镜头停在门外。").doesNotContain("[动作]", "[运镜]", "贯穿约束词");
+    }
+
     private ToolExecutionContext context() {
         return context(false);
     }

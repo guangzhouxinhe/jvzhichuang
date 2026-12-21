@@ -482,6 +482,7 @@ const MaterialPromptEditor = ({
   const readDocument = () => {
     const nodes = readNodes(editorRef.current);
     const nextDocument: StoryboardPromptDocument = {
+      ...document,
       version: document?.version === 3 || nodes.some(node => node.type === 'duration' || node.type === 'dialogue' || node.type === 'voice') ? 3 : 2, nodes,
     };
     const plain = plainTextFromDocument(nextDocument);

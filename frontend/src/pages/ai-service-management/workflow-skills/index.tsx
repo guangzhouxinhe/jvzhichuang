@@ -235,11 +235,16 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
     );
   };
 
-  const editTenantSkill = async (record: WorkflowSkill) => {
+  const editTenantSkill = async (record: WorkflowSkill, copyFree = false) => {
     if (tenantId === undefined) return;
     try {
       const response = await queryTenantWorkflowSkill(tenantId, record.code);
-      openEditor('edit', response.data);
+      if (copyFree) {
+        const skill = response.data;
+        openEditor('create', { ...skill, code: '', templateCode: skill.templateCode || skill.code, revision: 'NEW', baseRevision: 'NEW' });
+        form.setFieldValue('name', `${skill.name}（自由版）`);
+        setDirty(true);
+      } else openEditor('edit', response.data);
     } catch (caught) {
       message.error(errorMessage(caught, '加载团队 Skill 失败'));
     }
@@ -457,6 +462,13 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
                 }
               >
                 {tenantMode && record.scope !== 'TENANT' ? '自定义' : '编辑'}
+              </Button>
+            )}
+            {tenantMode && !record.draftId && record.scope === 'TENANT' && canEditRow(record)
+              && !record.code.startsWith('variant-free-')
+              && (record.templateCode || record.code).startsWith('short-drama-storyboard-production') && (
+              <Button type="link" icon={<CopyOutlined />} onClick={() => void editTenantSkill(record, true)}>
+                另存自由版
               </Button>
             )}
             {!record.draftId && editable && !tenantMode && record.scope !== 'TENANT' && (
@@ -738,10 +750,10 @@ const WorkflowSkillsPage = ({ tenantId }: { tenantId?: number }) => {
             />
           </Form.Item>
           {tenantId !== undefined && source && selectedTemplate && (mode === 'create' || mode === 'edit') && (
-            <SkillFormatPanel key={`${tenantId}:${source.code}:${source.revision}`} tenant={tenantId} code={source.draftId || mode === 'create' ? selectedTemplate : source.code} revision={source.draftId || mode === 'create' ? 'NEW' : source.revision}
+            <SkillFormatPanel key={`${tenantId}:${source.code}:${source.revision}`} tenant={tenantId} code={source.revision === 'NEW' || mode === 'create' ? selectedTemplate : source.code} revision={mode === 'create' ? 'NEW' : source.revision}
               text={formattedDraft} disabled={saving || templateLoading} change={applyDocument} />
           )}
-          {tenantId !== undefined && source && !source.draftId && (mode === 'create' || mode === 'edit') && (source.templateCode ?? source.code) === 'short-drama-storyboard-production' && (
+          {tenantId !== undefined && source && !source.draftId && mode === 'edit' && !source.code.startsWith('variant-free-') && (source.templateCode ?? source.code) === 'short-drama-storyboard-production' && (
             <SkillOrganizePreview key={`${tenantId}:${mode}:${source.code}:${source.revision}`} tenant={tenantId} code={source.code} revision={source.revision}
               disabled={saving || templateLoading} draft={fullDraft}
               apply={(text, revision) => {

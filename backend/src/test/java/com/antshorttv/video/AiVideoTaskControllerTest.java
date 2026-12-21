@@ -305,8 +305,8 @@ class AiVideoTaskControllerTest extends com.antshorttv.support.RegistrationTestS
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
-    void reconcilesChangedFormalBindingWithoutChangingExplicitVariant(boolean removeBinding) throws Exception {
+    @org.junit.jupiter.params.provider.CsvSource({"false,false", "true,false", "false,true", "true,true"})
+    void reconcilesChangedFormalBindingWithoutChangingExplicitVariant(boolean removeBinding, boolean freeform) throws Exception {
         String token = registerUser("13800016091", "Formal Binding Owner");
         Long tenant = createTenant(token, "Formal binding team");
         Long owner = userIdByMobile("13800016091");
@@ -328,6 +328,23 @@ class AiVideoTaskControllerTest extends com.antshorttv.support.RegistrationTestS
               {"type":"mention","mediaType":"IMAGE","sourceType":"ASSET_VISUAL_VARIANT",
                "sourceId":%d,"variantId":%d,"assetType":"CHARACTER","assetId":96991,"displayName":"Explicit actor"}]}
             """.formatted(original, original, original, original);
+        if (freeform) {
+            var doc = (com.fasterxml.jackson.databind.node.ObjectNode) new com.fasterxml.jackson.databind.ObjectMapper().readTree(document);
+            var actor = doc.at("/nodes/0");
+            var explicit = doc.at("/nodes/2");
+            var nodes = doc.put("freeform", true).putArray("nodes");
+            nodes.addObject().put("type", "text").put("text", "素材绑定：\n人物：");
+            nodes.add(actor);
+            nodes.addObject().put("type", "text").put("text", "\n\n镜头 1（");
+            nodes.addObject().put("type", "duration").put("shotId", "a").put("seconds", 5);
+            nodes.addObject().put("type", "text").put("text", "）\n[机位] 低机位\n[站位] ");
+            nodes.add(actor);
+            nodes.addObject().put("type", "text").put("text", "\n[动作] ");
+            nodes.add(actor);
+            nodes.addObject().put("type", "text").put("text", "回头\n[声音] 雨声\n参考：");
+            nodes.add(explicit);
+            document = doc.toString();
+        }
         jdbc.update("update storyboard set prompt_document_json=? where id=?", document, board);
         String referenceUrl = "/api/projects/%d/storyboards/%d/asset-references".formatted(project, board);
         for (String references : java.util.List.of(
@@ -360,7 +377,13 @@ class AiVideoTaskControllerTest extends com.antshorttv.support.RegistrationTestS
         Long task = readLong(created, "$.data.id");
         var snapshot = new com.fasterxml.jackson.databind.ObjectMapper().readTree(jdbc.queryForObject(
             "select request_snapshot_json from ai_video_task where id=?", String.class, task));
-        assertThat(snapshot.path("compiledPrompt").asText()).contains(removeBinding ? "Formal actor and 图片1" : "图片1 and 图片2");
+        if (freeform) {
+            String actor = removeBinding ? "Formal actor" : "图片1";
+            assertThat(snapshot.path("compiledPrompt").asText())
+                .containsOnlyOnce("素材绑定：").doesNotContain("素材参考：", "[运镜]")
+                .containsSubsequence("人物：" + actor, "镜头 1（5s）", "[机位] 低机位", "[站位] " + actor,
+                    "[动作] " + actor + "回头", "[声音] 雨声", removeBinding ? "参考：图片1" : "参考：图片2");
+        } else assertThat(snapshot.path("compiledPrompt").asText()).contains(removeBinding ? "Formal actor and 图片1" : "图片1 and 图片2");
         var sources = jdbc.queryForList("select source_id from ai_video_task_reference where task_id=? order by sort_order", Long.class, task);
         assertThat(sources).containsExactlyElementsOf(removeBinding ? java.util.List.of(original) : java.util.List.of(replacement, original));
         assertThat(jdbc.queryForObject("select prompt_document_json from storyboard where id=?", String.class, board)).isEqualTo(document);

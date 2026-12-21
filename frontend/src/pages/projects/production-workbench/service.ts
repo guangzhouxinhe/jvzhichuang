@@ -328,6 +328,7 @@ export type StoryboardPromptNode =
 
 export type StoryboardPromptDocument = {
   version: 2 | 3;
+  freeform?: boolean;
   nodes: StoryboardPromptNode[];
 };
 

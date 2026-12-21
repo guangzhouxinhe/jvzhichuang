@@ -238,6 +238,13 @@ public class WorkflowAgentRunner {
             ? StoryboardPromptLayout.resolve(skillSnapshots) : null;
         String prompt = composePrompt(agent, skillSnapshots, storyboardLayout);
         if (storyboardLayout != null) prompt += storyboardLayout.agentInstruction();
+        if (storyboardLayout != null && storyboardLayout.freeform()) {
+            var version = skillSnapshots.stream().anyMatch(s ->
+                com.antshorttv.project.StoryboardSkillVersion.V2.skillCode().equals(s.templateCode()))
+                ? com.antshorttv.project.StoryboardSkillVersion.V2 : com.antshorttv.project.StoryboardSkillVersion.V1;
+            prompt += "每条至少 " + version.minimumShots() + " 镜，每镜 1.5 至 " + version.maximumShotDuration()
+                + " 秒，合计 " + version.minimumBoardDuration() + " 至 15 秒。\n";
+        }
         if (singlePassNormalization) prompt += "\n当前执行方式覆盖上述读取流程：完整资产清单和全剧原文已由服务端一次预置，"
             + "仅允许一次模型调用。不要再读取工具，不要输出文字计划或分批保存。"
             + "直接调用一次 save_asset_normalization，groups 必须覆盖全部资产（独立身份用单例），"
@@ -504,7 +511,9 @@ public class WorkflowAgentRunner {
                     rejectTrustedScope(arguments);
                     // Asset persistence validates each item against trusted content and returns partial-save warnings.
                     if (!"save_episode_assets".equals(call.code())) {
-                        schemaValidator.validate(definition.inputSchema(), arguments);
+                        schemaValidator.validate(storyboardLayout != null && storyboardLayout.freeform()
+                            && "save_episode_storyboards".equals(call.code())
+                            ? storyboardLayout.saveSchema(definition.inputSchema()) : definition.inputSchema(), arguments);
                     }
                     JsonNode output = definition.executor().execute(context, arguments);
                     toolReturned = true;
@@ -577,13 +586,15 @@ public class WorkflowAgentRunner {
                         }
                         messages.add(AiChatMessage.user(
                             "分镜保存校验失败。仅修正错误所指的分镜和字段，保持剧集指纹与其他有效内容，"
-                                + "使用 schemaVersion 3 再调用一次 save_episode_storyboards；"
+                                + "使用 schemaVersion " + (storyboardLayout != null && storyboardLayout.freeform() ? 4 : 3)
+                                + " 再调用一次 save_episode_storyboards；"
                                 + "不要调用读取工具。\n" + correctionContext(arguments, exception)));
                         break;
                     }
                     if ("short-drama-storyboard".equals(agent.code())
                         && "save_episode_storyboards".equals(call.code())
                         && storyboardSaveCorrections >= STORYBOARD_SAVE_CORRECTIONS
+                        && (storyboardLayout == null || !storyboardLayout.freeform())
                         && !Boolean.TRUE.equals(context.runState().get("storyboardSkillV2", Boolean.class))
                         && isCorrectableStoryboardSaveFailure(exception, toolReturned)
                         && exception instanceof WorkflowToolValidationException validation) {
@@ -854,16 +865,18 @@ public class WorkflowAgentRunner {
             return new WorkflowAgentSkillSnapshot(skill.code(), skill.name(), skill.revision(), skill.content(), skill.scope(), skill.tenantId(), skill.templateCode());
         }).toList());
         if ("short-drama-storyboard".equals(agentCode)) {
-            snapshots.add(new WorkflowAgentSkillSnapshot("storyboard-reference-protocol", "分镜引用字段协议", "v2", """
+            var layout = StoryboardPromptLayout.resolve(snapshots);
+            boolean free = layout != null && layout.freeform();
+            snapshots.add(new WorkflowAgentSkillSnapshot("storyboard-reference-protocol", "分镜引用字段协议", free ? "v4" : "v2", """
                 本节是服务端接口协议，不修改系统或团队 Skill 的创作规则。
-                Agent 输出 schemaVersion=3 与编辑器文档 version=3 是不同协议，不提交编辑器 nodes。
+                Agent 输出 schemaVersion=%d 与编辑器文档 version=3 是不同协议，不提交编辑器 nodes。
                 每个分镜可提交 videoFrameIds:[图片结果ID]，最多9项、不可重复；省略表示没有新增截图引用。
                 仅使用本次授权的 search_project_video_frames 返回的 sourceId；可按 episodeNo、shotNo、sourceVideoResultId
                 筛选同项目所有集及历史视频版本，current 从1开始、pageSize最多50，hasMore=true时继续下一页。
                 thumbnailPath 是需要登录授权的预览路径，并不代表模型已经看过图像；没有实际视觉证据不得猜画面。
                 没有明确匹配时省略 videoFrameIds，不编造ID，不自动截图、上传或发起视频生成。
                 后端将合法ID转成 IMAGE / VIDEO_FRAME 的稳定 mention，生成阶段再次校验状态和权限。
-                内部镜头 shots[].durationSeconds 使用数值，可为小数，不将时长仅写入 action；
+                内部镜头 shots[].durationSeconds 使用数值，可为小数，不将时长仅写入正文；
                 后端生成稳定shotId和duration节点，保存后编辑器修改按shotId同步，不自行编造shotId。
                 台词原文及DIALOGUE/NARRATION/INNER_OS类型由可信声音片段派生，不补造或改写台词；
                 后端构建dialogue节点，唯一角色匹配才绑定speakerId，歧义保持待确认。
@@ -878,9 +891,10 @@ public class WorkflowAgentRunner {
                 手工明确选择使用EXPLICIT、取消参考使用NONE、默认使用INHERIT，均由保存和生成链路校验。
                 工具清单的授权与Schema优先于旧的只保存描述；预加载完成后可按需查询，最后必须成功
                 save_episode_storyboards。查询成功不是分镜保存成功；为最终保存和纠错预留执行步数。
-                """));
+                """.formatted(free ? 4 : 3)));
         }
-        if (contract != null) {
+        var selectedLayout = StoryboardPromptLayout.resolve(snapshots);
+        if (contract != null && (selectedLayout == null || !selectedLayout.freeform())) {
             var skill = skills.detail(contract);
             snapshots.add(new WorkflowAgentSkillSnapshot(skill.code(), skill.name(), skill.revision(), skill.content()));
         }

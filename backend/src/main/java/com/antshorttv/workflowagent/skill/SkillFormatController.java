@@ -28,6 +28,8 @@ public class SkillFormatController {
         }
         var template=skills.template(tenantId,base);
         if(body.templateRevision()!=null && !body.templateRevision().equals(template.revision())) throw new BusinessException(ErrorCode.WORKFLOW_SKILL_CONFLICT,"系统模板已修改，请重新检查");
-        return ApiResponse.success(SkillFormatCheck.inspect(parser,template,code,body.content(),properties.getMaxSkillFileBytes()).result());
+        String target = "NEW".equals(body.expectedRevision()) && TenantStoryboardSkillPolicy.EDITABLE_CODES.contains(base)
+            ? StoryboardPromptLayout.FREE_PREFIX + "preview" : code;
+        return ApiResponse.success(SkillFormatCheck.inspect(parser,template,target,body.content(),properties.getMaxSkillFileBytes()).result());
     }
 }
