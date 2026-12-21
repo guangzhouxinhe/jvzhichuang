@@ -50,6 +50,7 @@ class StoryboardEditorQueryServiceTest {
     private void shot(long id, int no, int episodeNo) throws Exception {
         var plan = json.createObjectNode();
         plan.put("storyboardNo", no);
+        plan.put("sourceText", "52-1 Interior\nThe door closes.");
         plan.put("durationSeconds", 5);
         plan.put("time", "night");
         plan.put("lighting", "warm");
@@ -161,6 +162,7 @@ class StoryboardEditorQueryServiceTest {
         assertThat(result.episodes().get(0).summary()).isNull();
         var item = result.storyboards().get(0);
         assertThat(item.shotPlan().has("rawProviderResponse")).isFalse();
+        assertThat(item.shotPlan().path("sourceText").asText()).isEqualTo("52-1 Interior\nThe door closes.");
         assertThat(item.shotPlan().path("shots").get(0).path("action").asText()).isEqualTo("walk");
         assertThat(item.shotPlan().path("warnings").size()).isEqualTo(1);
         assertThat(item.shotPlan().path("diagnostics").path("normalizationCount").asInt()).isEqualTo(2);

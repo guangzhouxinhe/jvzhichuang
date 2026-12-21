@@ -455,6 +455,11 @@ const StoryboardCardView = ({
   const [previewVersion, setPreviewVersion] = useState<AiVideoResult>();
   const [largeVideoOpen, setLargeVideoOpen] = useState(false);
   const [continuationOpen, setContinuationOpen] = useState(false);
+  const [editingDescription, setEditingDescription] = useState(false);
+  const sourceText = item.shotPlan?.sourceText ?? '';
+  const hasSource = Boolean(sourceText.trim());
+  const viewingSource = hasSource && !editingDescription;
+  const scriptLabel = hasSource && editingDescription ? '分镜描述' : '剧本原文';
   const promptEditorRef = useRef<MaterialPromptEditorHandle>(null);
   useEffect(() => {
     setPreviewVersion(undefined);
@@ -820,17 +825,20 @@ const StoryboardCardView = ({
             </Flex>
           ) : null}
           <div className="storyboard-script-heading">
-            剧本原文
-            <span>可编辑</span>
+            {scriptLabel}
+            {hasSource ? (
+              <Button type="link" size="small" onClick={() => setEditingDescription(!editingDescription)}>
+                {viewingSource ? '编辑分镜描述' : '查看原文'}
+              </Button>
+            ) : <span>可编辑</span>}
           </div>
           <Input.TextArea
             className="storyboard-script-editor"
-            aria-label={`分镜${index + 1}剧本原文`}
-            value={draft.scriptText}
-            onChange={(event) =>
-              updateDraft({ scriptText: event.target.value })
-            }
-            onBlur={() => saveScript()}
+            aria-label={`分镜${index + 1}${scriptLabel}`}
+            readOnly={viewingSource}
+            value={viewingSource ? sourceText : draft.scriptText}
+            onChange={viewingSource ? undefined : (event) => updateDraft({ scriptText: event.target.value })}
+            onBlur={viewingSource ? undefined : () => saveScript()}
             autoSize={{ minRows: 4, maxRows: 5 }}
           />
           <label className="storyboard-script-duration">镜头时长（秒）{' '}
@@ -1064,7 +1072,7 @@ const StoryboardCardView = ({
               open={continuationOpen} onOpenChange={setContinuationOpen}
               disabled={!canCaptureVideo} modelSupported={(modelConstraints?.video?.maxCount ?? 0) > 0} />
             <Button size="small" icon={<CommentOutlined />} onClick={() => openPromptAssistant({
-              id: item.id, shotNo: item.storyboardNo || item.shotNo, source: draft.scriptText,
+              id: item.id, shotNo: item.storyboardNo || item.shotNo, source: hasSource ? sourceText : draft.scriptText,
                 read: () => {
                   const current = assistantTarget.current;
                   return current.promptFor(current.item);

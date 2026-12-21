@@ -357,9 +357,10 @@ vi.mock('antd', async (original) => ({
   ),
   Tooltip: ({ children }: any) => children,
   Input: {
-    TextArea: ({ 'aria-label': ariaLabel, onBlur, onChange, value }: any) => (
+    TextArea: ({ 'aria-label': ariaLabel, onBlur, onChange, readOnly, value }: any) => (
       <textarea
         aria-label={ariaLabel}
+        readOnly={readOnly}
         onBlur={onBlur}
         onChange={onChange}
         value={value}
@@ -2507,6 +2508,26 @@ describe('ProductionWorkbench script page', () => {
     expect(mocks.createAiVideoTask).not.toHaveBeenCalled();
     resolveSave({ data: {} });
     await waitFor(() => expect(mocks.createAiVideoTask).toHaveBeenCalled());
+  });
+
+  it('keeps the original excerpt separate from the editable storyboard description and prompt', async () => {
+    const sourceText = '52-1 日 内 客厅\n▲他推开门。\n夏：是谁？';
+    setupWorkspaceResponse({ storyboards: [{
+      id: 301, shotNo: 1, episodeNo: 1, durationSeconds: 5,
+      visualDescription: '[机位] 特写', videoPrompt: '缓慢推进',
+      shotPlan: { sourceText, freeform: true, shots: [] },
+    }] });
+    render(<ProductionWorkbench />);
+    const source = await screen.findByLabelText('分镜1剧本原文');
+    expect(source).toHaveValue(sourceText);
+    expect(source).toHaveAttribute('readonly');
+    fireEvent.blur(source);
+    expect(mocks.updateStoryboard).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '编辑分镜描述' }));
+    expect(screen.getByLabelText('分镜1分镜描述')).toHaveValue('[机位] 特写');
+    fireEvent.click(screen.getByRole('button', { name: '查看原文' }));
+    expect(screen.getByLabelText('分镜1剧本原文')).toHaveValue(sourceText);
+    expect(screen.getByLabelText('分镜1视频提示词')).toHaveTextContent('缓慢推进');
   });
 
   it('does not overwrite a just-edited script while saving the video prompt', async () => {

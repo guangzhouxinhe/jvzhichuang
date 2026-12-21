@@ -258,6 +258,7 @@ export type StoryboardDiagnostics = {
 };
 
 export type StoryboardShotPlan = {
+  sourceText?: string | null;
   storyboardNo: number;
   durationSeconds: number;
   time?: string | null;

@@ -18,7 +18,7 @@ import org.springframework.stereotype.Service;
 @Service
 class StoryboardEditorQueryService {
     private static final List<String> PLAN_FIELDS = List.of(
-        "storyboardNo", "durationSeconds", "freeform", "time", "lighting", "shots", "warnings", "diagnostics");
+        "storyboardNo", "durationSeconds", "sourceText", "freeform", "time", "lighting", "shots", "warnings", "diagnostics");
     private static final List<String> DIAGNOSTIC_FIELDS = List.of(
         "normalizationCount", "derivedSoundCount", "actionWarnings", "classificationWarnings",
         "businessCallCount", "technicalRetryCount");
