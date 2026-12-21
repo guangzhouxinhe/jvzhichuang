@@ -25,7 +25,8 @@ public class GptProtoTextAdapter extends AbstractCompatibleProviderAdapter {
     protected AiTextResponse invokeText(AiProviderEntity provider, AiProviderConfigEntity config,
         AiModelEntity model, AiTextRequest request, String apiKey, String key, long started
     ) throws Exception {
-        if (!"gpt-6.2-sol".equalsIgnoreCase(model.getModelCode())) {
+        if (!"gpt-6.2-sol".equalsIgnoreCase(model.getModelCode())
+            && !"gpt-6.3-astra".equalsIgnoreCase(model.getModelCode())) {
             return super.invokeText(provider, config, model, request, apiKey, key, started);
         }
         Map<String, Object> payload = new LinkedHashMap<>();

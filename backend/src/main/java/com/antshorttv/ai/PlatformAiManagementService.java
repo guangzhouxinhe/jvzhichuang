@@ -208,13 +208,17 @@ public class PlatformAiManagementService {
                 message = exception.getMessage() == null ? "连接测试失败。" : exception.getMessage();
             }
         } else {
+            String modelLabel = "";
             try {
                 AiModelEntity model = aiModelMapper.selectList(new LambdaQueryWrapper<AiModelEntity>()
                         .eq(AiModelEntity::getProviderId, provider.getId())
                         .eq(AiModelEntity::getStatus, "ENABLED")
-                        .orderByDesc(AiModelEntity::getSort))
+                        .orderByDesc(AiModelEntity::getSort)
+                        .orderByDesc(AiModelEntity::getId))
                     .stream()
-                    .sorted(java.util.Comparator.comparing(candidate -> !"TEXT".equals(candidate.getServiceType())))
+                    .sorted(java.util.Comparator.comparingInt((AiModelEntity candidate) ->
+                        "TEXT".equals(candidate.getServiceType()) ? 0 : 1)
+                        .thenComparing(candidate -> !Boolean.TRUE.equals(candidate.getIsDefault())))
                     .filter(candidate -> capabilityMapper.selectList(new LambdaQueryWrapper<AiModelCapabilityEntity>()
                         .eq(AiModelCapabilityEntity::getModelId, candidate.getId())
                         .eq(AiModelCapabilityEntity::getStatus, "ENABLED")).stream().anyMatch(capability ->
@@ -234,14 +238,24 @@ public class PlatformAiManagementService {
                         .testConnection(config, model);
                     message = "视频服务连接及鉴权通过，未验证模型生成权限；未创建视频任务。";
                 } else {
+                    modelLabel = model.getModelCode() + "：";
                     AiModelRoute route = aiModelRouter.route(model.getId(), AiCapability.TEXT.modelServiceType());
-                    route.adapter().text(provider, config, model, new AiTextRequest(null, "连接测试", 0.0, 8, null));
+                    boolean gptProto = route.adapter() instanceof GptProtoTextAdapter;
+                    var probe = gptProto
+                        ? new AiTextRequest(null, "仅回复 OK", null, 64, null)
+                        : new AiTextRequest(null, "连接测试", 0.0, 8, null);
+                    AiTextResponse result = route.adapter().text(provider, config, model, probe);
+                    if (gptProto && (result.truncated() || result.content() == null || result.content().isBlank())) {
+                        throw new AiGatewayException(ErrorCode.AI_RESPONSE_INVALID,
+                            result.truncated() ? "连接成功，但测试输出被截断。" : "连接成功，但模型未返回文本。");
+                    }
                     message = "服务配置可用。";
                 }
                 status = "SUCCESS";
             } catch (Exception exception) {
                 message = exception.getMessage() == null ? "连接测试失败。" : exception.getMessage();
             }
+            message = modelLabel + message;
         }
         if (config != null) {
             config.setLastTestStatus(status);

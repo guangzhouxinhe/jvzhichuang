@@ -55,9 +55,82 @@ class PlatformAiManagementServiceTest {
             assertThat(response.status()).isEqualTo("SUCCESS");
             assertThat(authorization.get()).isEqualTo("Bearer sk-real-platform-test");
             assertThat(body.get()).contains("\"model\":\"platform-connectivity-model\"");
+            assertThat(new ObjectMapper().readTree(body.get()).path("max_tokens").asInt()).isEqualTo(8);
         } finally {
             server.stop(0);
         }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"gpt-6.2-sol", "gpt-6.3-astra"})
+    void gptProtoProbePrefersDefaultAndNamesTestedModel(String modelCode) throws Exception {
+        var json = new ObjectMapper();
+        var body = new AtomicReference<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/responses", exchange -> {
+            body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            boolean valid = json.readTree(body.get()).path("max_output_tokens").asInt() >= 16;
+            String result = "{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}]}";
+            byte[] response = (valid ? result : "{\"error\":\"minimum 16\"}").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(valid ? 200 : 400, response.length);
+            exchange.getResponseBody().write(response);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var route = prepareGptProto(server, modelCode);
+            var other = new AiModelEntity();
+            other.setId(11L);
+            other.setServiceType("TEXT");
+            other.setModelCode(modelCode.equals("gpt-6.3-astra") ? "gpt-6.2-sol" : "gpt-6.3-astra");
+            other.setIsDefault(false);
+            when(modelMapper.selectList(any())).thenReturn(List.of(other, route.model()));
+            when(router.route(11L, "TEXT")).thenReturn(new AiModelRoute(other, route.provider(), route.providerConfig(), route.adapter()));
+
+            var response = service.testProvider(1L, null);
+
+            assertThat(response.status()).as(response.message()).isEqualTo("SUCCESS");
+            assertThat(json.readTree(body.get()).path("model").asText()).isEqualTo(modelCode);
+            assertThat(response.message()).contains(modelCode);
+            assertThat(route.providerConfig().getLastTestMessage()).isEqualTo(response.message());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"401,HTTP 401", "200,截断"})
+    void gptProtoProbeDoesNotReportFailedOrIncompleteOutputAsSuccess(int status, String reason) throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/responses", exchange -> {
+            byte[] data = (status == 200 ? "{\"status\":\"incomplete\",\"output\":[]}" : "{\"error\":\"denied\"}")
+                .getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, data.length);
+            exchange.getResponseBody().write(data);
+            exchange.close();
+        });
+        server.start();
+        try {
+            var route = prepareGptProto(server, "gpt-6.3-astra");
+            var response = service.testProvider(1L, null);
+            assertThat(response.status()).isEqualTo("FAILED");
+            assertThat(response.message()).contains("gpt-6.3-astra", reason);
+            assertThat(route.providerConfig().getLastTestStatus()).isEqualTo("FAILED");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private AiModelRoute prepareGptProto(HttpServer server, String modelCode) {
+        var base = route("http://127.0.0.1:%d/v1".formatted(server.getAddress().getPort()));
+        base.model().setModelCode(modelCode);
+        base.model().setIsDefault(true);
+        base.provider().setCode("GPTPROTO_TEXT");
+        var route = new AiModelRoute(base.model(), base.provider(), base.providerConfig(),
+            new GptProtoTextAdapter(secretCodec, new ObjectMapper()));
+        prepare(route);
+        when(providerMapper.selectById(1L)).thenReturn(route.provider());
+        return route;
     }
 
     @org.junit.jupiter.params.ParameterizedTest
