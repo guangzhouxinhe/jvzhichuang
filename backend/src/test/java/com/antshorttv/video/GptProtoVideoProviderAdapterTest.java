@@ -150,13 +150,26 @@ class GptProtoVideoProviderAdapterTest {
                 assertTrue(mixed.path("is_upload_media").booleanValue());
                 assertEquals("https://example.test/voice.mp3", mixed.path("audios").path(0).asText());
             }
+            var snapshot = json.createObjectNode();
+            var references = snapshot.putArray("references");
+            var voices = json.createArrayNode();
+            for (int i = 1; i <= 10; i++) {
+                String url = "https://example.test/voice-" + i + ".wav";
+                references.addObject().put("providerUrl", url).putObject("reference").put("mediaType", "AUDIO");
+                voices.add(url);
+            }
+            task.requestSnapshotJson = snapshot.toString();
+            adapter.submit(model(GptProtoVideoProviderAdapter.SEEDANCE_25), task);
+            var audioRequest = requests.get(requests.size() - 1);
+            assertEquals("/api/v3/doubao/" + GptProtoVideoProviderAdapter.SEEDANCE_25 + "/reference-to-video", audioRequest.path);
+            assertEquals(voices, json.readTree(audioRequest.body).path("audios"));
             for (Request request : requests) {
                 if ("POST".equals(request.method)) {
                     assertTrue(json.readTree(request.body).path("is_upload_oss").booleanValue(), request.path);
                 }
             }
             assertThrows(IOException.class, () -> adapter.poll("../unrelated"));
-            assertEquals(16, requests.size());
+            assertEquals(17, requests.size());
         } finally {
             server.stop(0);
         }

@@ -80,7 +80,9 @@ class CharacterVoiceVideoReferencesTest {
         var constraints = new ObjectMapper().readTree("""
             {"audio":{"maxCount":1,"maxTotalDurationSeconds":15}}
             """);
-        assertThatThrownBy(() -> new VideoReferenceSubsetSelector().select(result.references(), constraints))
+        var selection = new VideoReferenceSubsetSelector().select(result.references(), constraints);
+        assertThat(selection.kept()).hasSize(2);
+        assertThatThrownBy(() -> ReferenceAudioPlan.prepare(selection.kept(), constraints.path("audio")))
             .isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> result.selectedReferences(List.of(result.references().get(0))))
             .isInstanceOf(BusinessException.class).hasMessageContaining("音频数量或总时长限制");
