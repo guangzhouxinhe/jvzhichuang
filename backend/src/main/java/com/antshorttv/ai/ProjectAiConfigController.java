@@ -21,6 +21,17 @@ public class ProjectAiConfigController {
         this.service = service;
     }
 
+    @GetMapping("/me")
+    public ApiResponse<java.util.Map<String,Object>> personal(@PathVariable Long projectId, HttpServletRequest request) {
+        return ApiResponse.success(service.personal(requireTenantId(request),projectId));
+    }
+
+    @PutMapping("/me")
+    public ApiResponse<java.util.Map<String,Object>> savePersonal(@PathVariable Long projectId,
+        @RequestBody MemberAiSettings.Choice choice, HttpServletRequest request) {
+        return ApiResponse.success(service.savePersonal(requireTenantId(request),projectId,choice));
+    }
+
     @GetMapping("/models")
     @RequireProjectPermission("PROJECT_AI_CONFIG_VIEW")
     public ApiResponse<ProjectAiModelsResponse> models(@PathVariable Long projectId, HttpServletRequest request) {

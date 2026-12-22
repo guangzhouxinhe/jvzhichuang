@@ -92,7 +92,8 @@ public class StoryboardToolDataService {
                    and source_fingerprint=? and execution_id=? and origin='AUTO'
                 """, Integer.class, context.tenantId(), context.projectId(), context.episodeId(),
                 trustedFingerprint, context.executionId());
-            if (automatic != null && automatic > 0) {
+            if ((automatic != null && automatic > 0) || (context.runState().get("boardMaxSeconds",Integer.class)!=null
+                && !Boolean.TRUE.equals(context.runState().get("overwritePrompts",Boolean.class)))) {
                 Integer existing = jdbc.queryForObject("""
                     select count(*) from storyboard
                      where tenant_id=? and project_id=? and deleted_at is null
@@ -100,7 +101,7 @@ public class StoryboardToolDataService {
                     """, Integer.class, context.tenantId(), context.projectId(), context.episodeId(),
                     context.scriptId(), episode.episodeNo());
                 if (existing != null && existing > 0) {
-                    throw invalid("当前剧集已有分镜，自动任务不能覆盖人工或既有成果。");
+                    throw invalid("当前剧集已有分镜，未确认覆盖，已停止保存。");
                 }
             }
         }
@@ -463,11 +464,13 @@ public class StoryboardToolDataService {
                     from.ordinal, to.ordinal);
                 bindSoundSpeakers(context, validatedShot);
             }
-            if (total.compareTo(skillVersion.minimumBoardDuration()) < 0 || total.compareTo(new BigDecimal("15")) > 0) {
+            Integer limit = context.runState().get("boardMaxSeconds",Integer.class);
+            int maximum = limit == null ? 15 : limit;
+            if (total.compareTo(skillVersion.minimumBoardDuration()) < 0 || total.compareTo(BigDecimal.valueOf(maximum)) > 0) {
                 throw validation("STORYBOARD_DURATION_OUT_OF_RANGE", storyboardNo, null, null,
-                    "每个正式分镜总时长必须为 " + skillVersion.minimumBoardDuration() + " 至 15 秒。");
+                    "每个正式分镜总时长必须为 " + skillVersion.minimumBoardDuration() + " 至 " + maximum + " 秒。");
             }
-            if (layout != null && !layout.freeform() && total.stripTrailingZeros().scale() > 0) {
+            if ((limit!=null || (layout != null && !layout.freeform())) && total.stripTrailingZeros().scale() > 0) {
                 throw validation("STORYBOARD_DURATION_NOT_INTEGER", storyboardNo, null, null,
                     "当前分镜各镜合计 " + total + " 秒，请按实际动作与对白调整为整数秒，单镜可为小数。");
             }

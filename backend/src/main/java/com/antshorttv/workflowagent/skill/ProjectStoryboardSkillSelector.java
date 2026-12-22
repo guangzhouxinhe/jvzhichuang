@@ -20,6 +20,10 @@ public class ProjectStoryboardSkillSelector {
         if (tenantId == null) throw new BusinessException(ErrorCode.FORBIDDEN, "项目分镜必须指定所属团队。");
         ProjectEntity project = projects.selectByTenantIdAndId(tenantId, projectId);
         if (project == null) throw new BusinessException(ErrorCode.PROJECT_NOT_FOUND, "项目不存在。");
+        return select(project,configured);
+    }
+
+    public List<String> select(ProjectEntity project, List<String> configured) {
         StoryboardSkillVersion version = StoryboardSkillVersion.resolve(project.storyboardSkillVersion);
         String selectedCode = AssetExtractionSkillService.team(project.storyboardTeamSkill) ? project.storyboardTeamSkill : version.skillCode();
         if (version == StoryboardSkillVersion.V1) return configured.stream().map(code -> code.equals(version.skillCode()) ? selectedCode : code).toList();

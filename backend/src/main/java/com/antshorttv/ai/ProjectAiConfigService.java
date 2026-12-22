@@ -19,6 +19,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ProjectAiConfigService {
+    @org.springframework.beans.factory.annotation.Autowired private MemberAiSettings members;
+    @org.springframework.beans.factory.annotation.Autowired private com.antshorttv.project.ProjectAccessResolver access;
+    @org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy
+    private com.antshorttv.workflowagent.skill.AssetExtractionSkillService skills;
     @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.querycache.QueryResultCache queryCache = com.antshorttv.querycache.QueryResultCache.disabled();
     private final TenantContextResolver tenantContextResolver;
@@ -93,6 +97,54 @@ public class ProjectAiConfigService {
         }
         operationLogService.record(context.userId(), tenantId, "SAVE_PROJECT_AI_CONFIG", projectId, OperationResult.SUCCESS, servletRequest);
         return response(config);
+    }
+
+    public Long productionModel(Long tenant, Long project, String type) {
+        return productionModel(tenant, project, tenantContextResolver.requireActiveMember(tenant).userId(), type);
+    }
+
+    public Long productionModel(Long tenant, Long project, Long user, String type) {
+        Long personal = members.get(tenant,project,user).model(type);
+        return personal != null ? personal : resolveModelId(tenant,project,type);
+    }
+
+    public String storyboardSkill(Long tenant, Long project, Long user) {
+        String skill = members.get(tenant,project,user).skill();
+        if (skill != null) return skill;
+        var defaults = projectMapper.selectByTenantIdAndId(tenant,project);
+        return defaults.storyboardTeamSkill != null && !defaults.storyboardTeamSkill.isBlank()
+            ? defaults.storyboardTeamSkill : com.antshorttv.project.StoryboardSkillVersion.resolve(defaults.storyboardSkillVersion).name();
+    }
+
+    java.util.Map<String,Object> personal(Long tenant, Long project) {
+        access.requireView(tenant,project);
+        Long user = tenantContextResolver.requireActiveMember(tenant).userId();
+        var choice = members.get(tenant,project,user);
+        var effective = new MemberAiSettings.Choice(
+            choice.textModelId()!=null ? choice.textModelId() : resolveModelId(tenant,project,"TEXT"),
+            choice.imageModelId()!=null ? choice.imageModelId() : resolveModelId(tenant,project,"IMAGE"),
+            choice.videoModelId()!=null ? choice.videoModelId() : resolveModelId(tenant,project,"VIDEO"),
+            choice.audioModelId()!=null ? choice.audioModelId() : resolveModelId(tenant,project,"AUDIO"),
+            storyboardSkill(tenant,project,user));
+        return java.util.Map.of("overrides",choice,"effective",effective,"skills",skills.options(tenant,true),
+            "models",availableModels(tenant,project));
+    }
+
+    @Transactional
+    public java.util.Map<String,Object> savePersonal(Long tenant, Long project, MemberAiSettings.Choice choice) {
+        access.requireView(tenant,project);
+        Long user = tenantContextResolver.requireActiveMember(tenant).userId();
+        var old = members.get(tenant,project,user);
+        for (String type : List.of("TEXT","IMAGE","VIDEO","AUDIO")) {
+            if (!java.util.Objects.equals(choice.model(type),old.model(type))) validateModel(choice.model(type),type);
+        }
+        if (choice.skill()!=null && !choice.skill().equals(old.skill())) {
+            var detached = new ProjectEntity();
+            detached.tenantId = tenant;
+            skills.configureStoryboard(detached,choice.skill());
+        }
+        members.put(tenant,project,user,choice);
+        return personal(tenant,project);
     }
 
     public Long resolveModelId(Long tenantId, Long projectId, String serviceType) {

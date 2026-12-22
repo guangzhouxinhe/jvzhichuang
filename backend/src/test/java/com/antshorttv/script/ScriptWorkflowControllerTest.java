@@ -62,8 +62,92 @@ class ScriptWorkflowControllerTest extends com.antshorttv.support.OfflineMediaTe
     @org.springframework.boot.test.mock.mockito.SpyBean private com.antshorttv.ai.XiongXiongAiAdapter controlledProvider;
     @org.springframework.boot.test.mock.mockito.MockBean(name = "tencentCloudSmsSender") private SmsSender smsSender;
 
+    private void enableTargetVideo() {
+        jdbcTemplate.update("update ai_provider set status='ENABLED' where code='VOLCENGINE_ARK'");
+        jdbcTemplate.update("update ai_provider_config set api_key_cipher='test',base_url='mock://seedance',status='ENABLED' where provider_id in (select id from ai_provider where code='VOLCENGINE_ARK')");
+        jdbcTemplate.update("update ai_model set status='ENABLED',is_default=true,model_code='ep-test-mini' where code='SEEDANCE_2_0_MINI'");
+        jdbcTemplate.update("update ai_model_capability set status='ENABLED' where model_id in (select id from ai_model where code='SEEDANCE_2_0_MINI')");
+    }
+
     @Test
-    void automaticStoryboardResumesFundsAndRecoversSubmissionWithoutDoubleReservation() throws Exception {
+    void manualFiveEpisodeSample() throws Exception {
+        enableTargetVideo();
+        String token=registerUser("13800013992","Manual test");
+        Long tenant=createTenant(token,"手动分镜");
+        Long owner=userIdByMobile("13800013992");
+        createDefaultTextService(tenant,owner);
+        grantTeamPoints(tenant,100);
+        Long project=createProject(token,tenant,owner,"分镜样本","MANUAL_SAMPLE","第1集\n走进客厅。");
+        String base="/api/projects/"+project;
+        var auth=com.antshorttv.support.SessionTestSupport.authenticated(token);
+        String content="第1集\n走进客厅。\n第2集\n打开窗。\n第3集\n关上门。\n第4集\n坐下。\n第5集\n起身。";
+        mockMvc.perform(put(base+"/scripts/current").with(auth).header("X-Tenant-Id",tenant)
+            .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of("title","样本","content",content,"status","DRAFT"))))
+            .andExpect(status().isOk());
+        var ids=jdbcTemplate.queryForList("select id from script_episode where project_id=? and retired_at is null order by episode_no",Long.class,project);
+        assertThat(ids).hasSize(5);
+        String sample=System.getenv("STORYBOARD_SAMPLE");
+        if (sample!=null) {
+            var input=new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(java.util.Base64.getDecoder().decode(sample)));
+            var lines=new String(input.readAllBytes(),java.nio.charset.StandardCharsets.US_ASCII).lines().toList();
+            assertThat(lines.size()).isEqualTo(5);
+            for(int i=0;i<5;i++){
+                var bytes=java.util.HexFormat.of().parseHex(lines.get(i));
+                jdbcTemplate.update("update script_episode set content=?,content_fingerprint=? where id=?",
+                    new String(bytes,java.nio.charset.StandardCharsets.UTF_8),java.util.HexFormat.of().formatHex(
+                        java.security.MessageDigest.getInstance("SHA-256").digest(bytes)),ids.get(i));
+            }
+        }
+        jdbcTemplate.update("""
+            insert into script_analysis_task(tenant_id,project_id,script_id,script_version_id,workflow_code,status,current_stage,
+              overall_progress,current_action,idempotency_key,created_by,created_at,updated_at)
+            select tenant_id,project_id,id,current_version_id,'SCRIPT_INITIAL_ANALYSIS','COMPLETED','GLOBAL_UNDERSTANDING',
+              100,'完成','five-ready',?,now(),now() from script where project_id=? and deleted_at is null
+            """,owner,project);
+        jdbcTemplate.update("""
+            insert into script_episode_summary(tenant_id,project_id,script_id,episode_id,schema_version,content_json,source,
+              created_by,updated_by,created_at,updated_at)
+            select tenant_id,project_id,script_id,id,1,'{}','AI',?,?,now(),now() from script_episode where project_id=?
+            """,owner,owner,project);
+        String assets="""
+            insert into script_episode_asset_analysis(tenant_id,project_id,script_id,episode_id,schema_version,content_fingerprint,
+             content_json,created_by,updated_by,created_at,updated_at)
+            select tenant_id,project_id,script_id,id,1,content_fingerprint,'{}',?,?,now(),now() from script_episode where project_id=? and episode_no
+            """;
+        jdbcTemplate.update(assets+" < 5",owner,owner,project);
+        mockMvc.perform(get(base+"/storyboards/scope").with(auth).header("X-Tenant-Id",tenant)).andExpect(status().isBadRequest());
+        jdbcTemplate.update(assets+" = 5",owner,owner,project);
+        mockMvc.perform(get(base+"/storyboards/scope").with(auth).header("X-Tenant-Id",tenant))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.data.episodes",hasSize(5)));
+        assertThat(jdbcTemplate.queryForObject("select count(*) from episode_auto_storyboard_event where project_id=?",Integer.class,project)).isZero();
+        mockMvc.perform(put(base+"/ai/me").with(auth).header("X-Tenant-Id",tenant).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"skill\":\"V2\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.data.effective.skill",is("V2")));
+        mockMvc.perform(post(base+"/storyboards").with(auth).header("X-Tenant-Id",tenant).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"episodeNo\":1,\"shotNo\":1,\"visualDescription\":\"保留\"}")).andExpect(status().isOk());
+        var preview=mockMvc.perform(post(base+"/storyboards/preview").with(auth).header("X-Tenant-Id",tenant)
+            .contentType(MediaType.APPLICATION_JSON).content("{\"maxSeconds\":15}")).andExpect(status().isOk()).andReturn();
+        var options=objectMapper.readTree(preview.getResponse().getContentAsByteArray()).get("data");
+        var batch=Map.of("episodeIds",ids,"options",options);
+        mockMvc.perform(post("/api/tenants/"+tenant+"/points/estimate").with(auth).header("X-Tenant-Id",tenant)
+            .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(Map.of("operations",List.of(
+                Map.of("url",base+"/storyboard-batches","data",batch)))))).andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.lines",hasSize(4)));
+        mockMvc.perform(post(base+"/storyboard-batches").with(auth).header("X-Tenant-Id",tenant)
+            .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(batch)))
+            .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.total",is(4)));
+        mockMvc.perform(post(base+"/storyboard-batches").with(auth).header("X-Tenant-Id",tenant)
+            .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(batch))).andExpect(status().isBadRequest());
+        mockMvc.perform(put(base+"/ai/me").with(auth).header("X-Tenant-Id",tenant).contentType(MediaType.APPLICATION_JSON)
+            .content("{}")).andExpect(status().isOk()).andExpect(jsonPath("$.data.effective.skill",is("V1")));
+        assertThat(jdbcTemplate.queryForObject("select count(*) from ai_point_reservation where tenant_id=?",Integer.class,tenant)).isEqualTo(4);
+        var plans=jdbcTemplate.queryForList("select plan_json from storyboard_operation_snapshot",String.class);
+        assertThat(plans).hasSize(4);
+        for(var plan:plans) assertThat(objectMapper.readTree(plan).path("options").path("skill").asText()).isEqualTo("V2");
+    }
+
+    @Test
+    void legacyEventStaysDormantAndManualRetryDoesNotDoubleReserve() throws Exception {
+        enableTargetVideo();
         String token = registerUser("13800013991", "Automatic Storyboard Owner");
         Long tenantId = createTenant(token, "自动分镜恢复团队");
         Long ownerId = userIdByMobile("13800013991");
@@ -86,25 +170,31 @@ class ScriptWorkflowControllerTest extends com.antshorttv.support.OfflineMediaTe
             values (?,?,?,?,1,?,'{}',?,?,now(),now())
             """, tenantId, projectId, scriptId, episodeId, episode.get("content_fingerprint"), ownerId, ownerId);
         Long analysisId = jdbcTemplate.queryForObject("select id from script_episode_asset_analysis where episode_id=?", Long.class, episodeId);
+        jdbcTemplate.update("update script_episode set episode_no=2 where id=?",episodeId);
         long eventId = autoStoryboardEvents.recordPending(new AutoStoryboardEventRepository.Draft(
             tenantId,projectId,scriptId,episodeId,String.valueOf(episode.get("stable_key")),
             String.valueOf(episode.get("content_fingerprint")),analysisId,null,ownerId));
-        var dispatcher = new AutoStoryboardDispatchService(autoStoryboardEvents, scriptAiOperations, rbacPermissions, jdbcTemplate, 120);
-        dispatcher.dispatchOne();
-        assertThat(jdbcTemplate.queryForObject("select status from episode_auto_storyboard_event where id=?", String.class, eventId)).isEqualTo("BLOCKED_FUNDS");
+        mockMvc.perform(post("/api/projects/%d/storyboards/ai-breakdown".formatted(projectId))
+            .with(com.antshorttv.support.SessionTestSupport.authenticated(token))
+            .header("X-Tenant-Id",tenantId).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"episodeId\":"+episodeId+"}")).andExpect(status().isBadRequest());
         assertThat(jdbcTemplate.queryForObject("select count(*) from ai_point_reservation where tenant_id=?", Integer.class, tenantId)).isZero();
         grantTeamPoints(tenantId, 3);
-        jdbcTemplate.update("update episode_auto_storyboard_event set next_attempt_at=now() where id=?", eventId);
-        var crashing = org.mockito.Mockito.mock(AutoStoryboardEventRepository.class,
-            org.mockito.AdditionalAnswers.delegatesTo(autoStoryboardEvents));
-        org.mockito.Mockito.doThrow(new AssertionError("crash after committed operation"))
-            .when(crashing).markDispatched(org.mockito.ArgumentMatchers.eq(eventId), org.mockito.ArgumentMatchers.anyLong());
-        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
-            new AutoStoryboardDispatchService(crashing, scriptAiOperations, rbacPermissions, jdbcTemplate,120).dispatchOne())
-            .isInstanceOf(AssertionError.class);
-        jdbcTemplate.update("update episode_auto_storyboard_event set updated_at=dateadd('SECOND',-300,now()) where id=?", eventId);
-        dispatcher.dispatchOne();
-        assertThat(jdbcTemplate.queryForObject("select status from episode_auto_storyboard_event where id=?", String.class,eventId)).isEqualTo("DISPATCHED");
+        jdbcTemplate.update("""
+            insert into script_analysis_task(tenant_id,project_id,script_id,script_version_id,workflow_code,status,current_stage,
+              overall_progress,current_action,idempotency_key,created_by,created_at,updated_at)
+            select tenant_id,project_id,id,current_version_id,'SCRIPT_INITIAL_ANALYSIS','COMPLETED','GLOBAL_UNDERSTANDING',
+              100,'完成','manual-ready',?,now(),now() from script where id=?
+            """,ownerId,scriptId);
+        jdbcTemplate.update("""
+            insert into script_episode_summary(tenant_id,project_id,script_id,episode_id,schema_version,content_json,source,
+              created_by,updated_by,created_at,updated_at) values(?,?,?,?,1,'{}','AI',?,?,now(),now())
+            """,tenantId,projectId,scriptId,episodeId,ownerId,ownerId);
+        mockMvc.perform(post("/api/projects/%d/storyboards/ai-breakdown".formatted(projectId))
+            .with(com.antshorttv.support.SessionTestSupport.authenticated(token))
+            .header("X-Tenant-Id",tenantId).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"episodeId\":"+episodeId+"}")).andExpect(status().isAccepted());
+        assertThat(jdbcTemplate.queryForObject("select status from episode_auto_storyboard_event where id=?", String.class,eventId)).isEqualTo("PENDING");
         assertThat(jdbcTemplate.queryForObject("select count(*) from ai_execution_task where tenant_id=? and scene='storyboard_breakdown'",Integer.class,tenantId)).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("select count(*) from ai_point_reservation where tenant_id=?",Integer.class,tenantId)).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("select count(*) from script_episode_asset_analysis where episode_id=?",Integer.class,episodeId)).isEqualTo(1);
@@ -130,12 +220,10 @@ class ScriptWorkflowControllerTest extends com.antshorttv.support.OfflineMediaTe
         mockMvc.perform(post("/api/projects/%d/storyboards".formatted(projectId))
                 .with(com.antshorttv.support.SessionTestSupport.authenticated(token))
                 .header("X-Tenant-Id",tenantId).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"episodeNo\":1,\"shotNo\":1,\"visualDescription\":\"人工分镜\"}"))
+                .content("{\"episodeNo\":2,\"shotNo\":1,\"visualDescription\":\"人工分镜\"}"))
             .andExpect(status().isOk());
         assertThat(jdbcTemplate.queryForObject("select episode_id from storyboard where project_id=? and generated_by_run_id is null and deleted_at is null",Long.class,projectId)).isEqualTo(episodeId);
-        jdbcTemplate.update("update episode_auto_storyboard_event set status='PENDING',next_attempt_at=null where id=?",eventId);
-        dispatcher.dispatchOne();
-        assertThat(jdbcTemplate.queryForObject("select status from episode_auto_storyboard_event where id=?",String.class,eventId)).isEqualTo("PROTECTED");
+        assertThat(jdbcTemplate.queryForObject("select status from episode_auto_storyboard_event where id=?",String.class,eventId)).isEqualTo("PENDING");
         assertThat(jdbcTemplate.queryForObject("select count(*) from ai_point_reservation where tenant_id=?",Integer.class,tenantId)).isEqualTo(1);
     }
 
@@ -2016,7 +2104,7 @@ class ScriptWorkflowControllerTest extends com.antshorttv.support.OfflineMediaTe
             var materials=board.putObject("usedAssetKeys");
             for (String type : List.of("characters","scenes","props")) materials.putArray(type);
             var shots=board.putArray("shots");
-            for (int i=1;i<=4;i++) shots.addObject().put("shotNo",i).put("durationSeconds",i==4?3.8:3.0)
+            for (int i=1;i<=4;i++) shots.addObject().put("shotNo",i).put("durationSeconds",i==4?4.0:3.0)
                 .put("positioning","客厅内").put("action","镜头展示主角进入客厅");
             return new com.antshorttv.ai.AiTextResponse(null,"controlled-storyboard",10,10,20,1L,
                 Map.of("mode","controlled-test"),"tool_calls",false,

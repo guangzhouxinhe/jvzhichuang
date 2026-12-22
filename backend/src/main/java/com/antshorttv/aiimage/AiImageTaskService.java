@@ -628,7 +628,7 @@ public class AiImageTaskService {
 
     private ResolvedImageModel resolveImageModel(Long tenantId, Long projectId, Long requestedModelId) {
         Long modelId = requestedModelId == null
-            ? projectAiConfigService.resolveModelId(tenantId, projectId, "IMAGE")
+            ? projectAiConfigService.productionModel(tenantId, projectId, "IMAGE")
             : requestedModelId;
         AiModelRoute route = aiModelRouter.route(modelId, "IMAGE");
         return new ResolvedImageModel(route.model().getId(), route.provider().getCode(), route.model().getName());

@@ -52,7 +52,7 @@ public class StoryboardPromptOptimizeService {
         requireBoard(tenant, project, board);
         Map<String,Object> result = new LinkedHashMap<>();
         result.put("models", json.valueToTree(models.availableModels(tenant, project)).path("textModels"));
-        result.put("defaultModelId", models.resolveModelId(tenant, project, "TEXT"));
+        result.put("defaultModelId", models.productionModel(tenant, project, "TEXT"));
         result.put("skills", selectable(tenant).entrySet().stream().map(e -> new SkillOption(e.getKey(),
             e.getValue().name(), e.getValue().description(), e.getValue().revision())).toList());
         return result;

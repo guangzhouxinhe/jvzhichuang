@@ -147,8 +147,6 @@ ai:
     split-safe-context-tokens: ${AI_WORKFLOW_SPLIT_SAFE_CONTEXT_TOKENS:800000}
     split-prompt-reserve-tokens: ${AI_WORKFLOW_SPLIT_PROMPT_RESERVE_TOKENS:12000}
     split-tool-reserve-tokens: ${AI_WORKFLOW_SPLIT_TOOL_RESERVE_TOKENS:24000}
-    auto-storyboard-dispatch-delay-ms: ${AI_WORKFLOW_AUTO_STORYBOARD_DISPATCH_DELAY_MS:3000}
-    auto-storyboard-stale-dispatch-seconds: ${AI_WORKFLOW_AUTO_STORYBOARD_STALE_DISPATCH_SECONDS:120}
     fanout-concurrency: ${AI_WORKFLOW_FANOUT_CONCURRENCY:2}
   testing:
     mock-provider-enabled: ${AI_TESTING_MOCK_PROVIDER_ENABLED:false}

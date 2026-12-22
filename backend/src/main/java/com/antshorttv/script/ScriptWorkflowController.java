@@ -421,6 +421,18 @@ public class ScriptWorkflowController {
         return accepted(scriptWorkflowService.submitStoryboardBreakdown(tenantId(request), projectId, body, request));
     }
 
+    @GetMapping("/storyboards/scope")
+    @RequireProjectPermission("AI_SERVICE:USE")
+    public ApiResponse<ManualStoryboardService.Scope> scope(@PathVariable Long projectId,HttpServletRequest request) {
+        return ApiResponse.success(storyboardBatchService.scope(tenantId(request),projectId));
+    }
+
+    @PostMapping("/storyboards/preview")
+    @RequireProjectPermission("AI_SERVICE:USE")
+    public ApiResponse<StoryboardOptions> preview(@PathVariable Long projectId,@RequestBody StoryboardOptions options,HttpServletRequest request) {
+        return ApiResponse.success(storyboardBatchService.preview(tenantId(request),projectId,options));
+    }
+
     @PostMapping("/storyboard-batches")
     @RequireProjectPermission("AI_SERVICE:USE")
     public ResponseEntity<ApiResponse<StoryboardBatchResponse>> createStoryboardBatch(

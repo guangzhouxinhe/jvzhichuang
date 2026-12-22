@@ -20,8 +20,8 @@ import type {
   ProjectModelOption,
 } from './service';
 import {
-  queryProjectAiConfig,
-  queryProjectAiModels,
+  querySharedConfig as queryProjectAiConfig,
+  querySharedModels as queryProjectAiModels,
   saveProjectAiConfig,
 } from './service';
 

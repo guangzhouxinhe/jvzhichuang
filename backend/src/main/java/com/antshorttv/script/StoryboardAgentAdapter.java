@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class StoryboardAgentAdapter {
+    @org.springframework.beans.factory.annotation.Autowired private ManualStoryboardService manual;
     private final WorkflowAgentRunner runner;
     private final StoryboardToolDataService storyboards;
     private final AiExecutionAttemptMapper attempts;
@@ -92,7 +93,13 @@ public class StoryboardAgentAdapter {
             .withTrustedToolState(Map.of("materialOverwrite", overwriteMaterials, "overwritePrompts", overwritePrompts,
                 "protectedSourceRanges", protectedRanges, FirstEpisodeStoryboardSource.TRUSTED_RUN, true));
         try {
-            WorkflowAgentRunResult run = runner.runFormal(input);
+            var frozen = manual==null ? null : manual.load(operation.id);
+            if (frozen!=null) {
+                var state=new java.util.HashMap<>(input.trustedToolState());
+                state.put("boardMaxSeconds",frozen.options().maxSeconds());
+                input=input.withTrustedToolState(state);
+            }
+            WorkflowAgentRunResult run = frozen==null ? runner.runFormal(input) : runner.runFormal(frozen.plan(),input);
             if (!storyboards.hasCompleteRunSet(
                 operation.tenantId, operation.projectId, episodeId, run.runId())) {
                 throw new IllegalStateException("Agent 未提交本次剧集完整正式分镜。");

@@ -65,6 +65,8 @@ import {
   queryProjectAiModels,
 } from './ai-config/service';
 import BatchVideoGenerationModal from './BatchVideoGenerationModal';
+import StoryboardSetup from './StoryboardSetup';
+import type { StoryboardOptions } from './service';
 import ContinuationRunModal from './ContinuationRunModal';
 import { videoContinuationRunApi, type ContinuationChoice, type ContinuationRunInput } from './video-continuation-run-service';
 import StoryboardPositionRail from './StoryboardPositionRail';
@@ -167,17 +169,8 @@ const navigationFromPage = (
       hasVideo: Boolean(shot.currentVideoResultId || shot.currentVideoUrl),
     }));
 
-const normalizeVideoDuration = (
-  durationSeconds: number | undefined,
-  constraints?: ProjectModelOption['constraints'],
-) => {
-  const min = constraints?.duration?.min ?? 4;
-  const max = constraints?.duration?.max ?? 15;
-  if (durationSeconds === -1) return -1;
-  return Math.min(max, Math.max(min, Math.round(durationSeconds || min)));
-};
-
 const ProductionWorkbenchStoryboard = () => {
+  const [setup,setSetup]=useState<'personal'|'batch'|'single'>();
   const location = useLocation();
   const navigationTarget = readStoryboardTarget(location.search);
   const params = useParams<{ id: string }>();
@@ -1122,46 +1115,14 @@ const ProductionWorkbenchStoryboard = () => {
   const settingsFor = (storyboard: StoryboardShot): VideoGenerationSettings =>
     videoSettings.latest(storyboard.id) ||
     storyboard.videoGenerationSettings || {
-      durationSeconds: normalizeVideoDuration(
-        storyboard.durationSeconds,
-        selectedVideoModel?.constraints,
-      ),
+      durationSeconds: storyboard.durationSeconds ?? selectedVideoModel?.constraints?.duration?.min ?? 4,
       resolution: project?.videoResolution || '720p',
       generateAudio: project?.videoGenerateAudio !== false,
       watermark: project?.videoWatermark === true,
     };
   const changeSelectedModel = (value: number | string) => {
     explicitVideoModelSelection.current = true;
-    const nextId = Number(value);
-    const nextModel = videoModels.find((model) => model.id === nextId);
-    const supported = nextModel?.constraints?.resolutions || ['720p'];
-    let fellBack = false;
-    for (const storyboard of workspace.storyboards) {
-      const current = settingsFor(storyboard);
-      const resolution = supported.includes(current.resolution)
-        ? current.resolution
-        : supported.includes('720p')
-          ? '720p'
-          : supported[0] || '720p';
-      const durationSeconds = normalizeVideoDuration(
-        current.durationSeconds,
-        nextModel?.constraints,
-      );
-      if (resolution !== current.resolution) fellBack = true;
-      if (
-        resolution !== current.resolution ||
-        durationSeconds !== current.durationSeconds
-      ) {
-        videoSettings.save(storyboard.id, {
-          ...current,
-          resolution,
-          durationSeconds,
-        });
-      }
-    }
-    setSelectedModelId(nextId);
-    if (fellBack)
-      message.warning('所选模型不支持当前分辨率，已切换为支持的分辨率');
+    setSelectedModelId(Number(value));
   };
   const episodeNumbers = useMemo(() => {
     const fromEpisodes = (workspace.episodes || []).map(
@@ -1475,7 +1436,7 @@ const ProductionWorkbenchStoryboard = () => {
     }
   };
 
-  const generateEpisodeStoryboards = async () => {
+  const generateEpisodeStoryboards = async (options:StoryboardOptions,overwritePrompts:boolean) => {
     const scope = storyboardGenerationScope.current;
     const episode = workspace.episodes?.find(
       (item) => item.episodeNo === activeEpisode,
@@ -1486,23 +1447,12 @@ const ProductionWorkbenchStoryboard = () => {
     }
     setStoryboardBusy(true);
     try {
-      const confirmed = await new Promise<boolean>((resolve) => {
-        modal.confirm({
-          title: `重新解析第${episode.episodeNo}集分镜？`,
-          content: '将重新生成本集全部分镜提示词，覆盖已保存的人工修改。确认后开始解析。',
-          okText: '覆盖并重新解析',
-          okButtonProps: { danger: true },
-          cancelText: '取消',
-          onOk: () => resolve(true),
-          onCancel: () => resolve(false),
-        });
-      });
-      if (!confirmed || !scope.active) return;
       const response = await breakdownStoryboards(projectId, {
         episodeId: episode.episodeId,
-        overwritePrompts: true,
+        overwritePrompts,options,
       });
       if (!scope.active) return;
+      setSetup(undefined);
       if (!response.data) throw new Error('missing execution');
       setStoryboardExecutionEpisodeId(episode.episodeId);
       setStoryboardExecution(response.data);
@@ -1613,6 +1563,16 @@ const ProductionWorkbenchStoryboard = () => {
       throw new Error('视频提示词不能为空且不能超过 3000 字');
     }
     const settings = settingsFor(storyboard);
+    if (!selectedVideoModel) throw new Error('视频模型已不可用，请重新选择');
+    const limits = selectedVideoModel.constraints?.duration;
+    if (settings.durationSeconds === -1 ? limits?.intelligent === false :
+      !Number.isInteger(settings.durationSeconds) || settings.durationSeconds < (limits?.min ?? 1) ||
+      settings.durationSeconds > (limits?.max ?? 15)) {
+      throw new Error(`本分镜 ${settings.durationSeconds} 秒，模型支持 ${limits?.min ?? 1} 至 ${limits?.max ?? 15} 秒，请换模型或手动调整时长`);
+    }
+    const resolutions = selectedVideoModel.constraints?.resolutions;
+    if (resolutions?.length && !resolutions.includes(settings.resolution))
+      throw new Error('当前模型不支持该分辨率，请换模型或手动调整分辨率');
     return {
       storyboardId: storyboard.id,
       modelId: selectedModelId,
@@ -2950,30 +2910,33 @@ const ProductionWorkbenchStoryboard = () => {
                 stopActiveVideo();
                 setToonflow({ projectId, target: { kind: 'canvas', id: currentEpisodeId ?? activeEpisode, legacy: !currentEpisodeId } });
               }}>本集画布</Button>
-              <PointEstimateButton
-                compact
-                operations={
-                  workspace.episodes?.find(
-                    (item) => item.episodeNo === activeEpisode,
-                  )?.episodeId
-                    ? [
-                        {
-                          url: `/api/projects/${projectId}/storyboards/ai-breakdown`,
-                          data: {
-                            episodeId: workspace.episodes.find(
-                              (item) => item.episodeNo === activeEpisode,
-                            )?.episodeId,
-                          },
-                        },
-                      ]
-                    : undefined
-                }
+              <Button onClick={()=>setSetup('personal')}>我的 AI 设置</Button>
+              <Button onClick={()=>setSetup('batch')}>批量解析分镜</Button>
+              <Button
                 loading={storyboardBusy}
-                disabled={Boolean(activeGenerationStatus)}
-                onClick={generateEpisodeStoryboards}
+                disabled={Boolean(activeGenerationStatus) || !workspace.episodes?.some(e=>e.episodeNo===activeEpisode && e.episodeId)}
+                onClick={()=>setSetup('single')}
               >
-                重生本集分镜提示词
-              </PointEstimateButton>
+                {workspace.storyboards.some(s=>s.episodeNo===activeEpisode)?'重生本集分镜提示词':'生成本集分镜提示词'}
+              </Button>
+              {setup && <StoryboardSetup key={`${projectId}:${activeEpisode}:${setup}`} mode={setup}
+                tenant={currentTenantId() || 0} project={projectId} episodeNo={activeEpisode}
+                close={()=>setSetup(undefined)}
+                saved={({effective,models})=>{
+                  setVideoModels(models.videoModels);
+                  setImageModels(models.imageModels);
+                  setSelectedModelId(effective.videoModelId??undefined);
+                  setConfiguredImageModelId(effective.imageModelId??undefined);
+                }}
+                submit={async(episodeIds,options,overwrite)=>{
+                  if(setup==='single')return generateEpisodeStoryboards(options,overwrite);
+                  const scope=storyboardGenerationScope.current;
+                  const {data}=await createStoryboardBatch(projectId,{episodeIds,options});
+                  if(!scope.active)return;
+                  setStoryboardBatch(data);
+                  const skipped=Object.values(data.skipped||{});
+                  message.success(`已提交 ${data.items.length} 集${skipped.length?`，跳过 ${skipped.length} 集：${skipped.join('、')}`:''}`);
+                }}/>}
               </Flex>
             </Flex>
             <div className="storyboard-episode-summary-row">

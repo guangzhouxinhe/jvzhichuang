@@ -482,6 +482,30 @@ class StoryboardToolDataServiceTest {
     }
 
     @Test
+    void manualLimitAppliesToWholeBoardWithoutPaddingOrTruncating() throws Exception {
+        var payload=validPayload();
+        ArrayNode shots=(ArrayNode)payload.path("storyboards").get(0).path("shots");
+        int[] seconds={3,6,5,6,4,4};
+        for(int i=0;i<seconds.length;i++){
+            if(i>=shots.size())shots.add(shots.get(0).deepCopy());
+            ((ObjectNode)shots.get(i)).put("shotNo",i+1).put("durationSeconds",seconds[i]);
+        }
+        var run=context();
+        run.runState().put("storyboardSkillV2",true);
+        run.runState().put("boardMaxSeconds",20);
+        assertThatThrownBy(()->service.saveEpisodeStoryboards(run,payload)).hasMessageContaining("未确认覆盖");
+        run.runState().put("overwritePrompts",true);
+        assertThatThrownBy(()->service.saveEpisodeStoryboards(run,payload)).hasMessageContaining("4 至 20");
+        run.runState().put("boardMaxSeconds",30);
+        ((ObjectNode)shots.get(0)).put("durationSeconds",3.5);
+        assertThatThrownBy(()->service.saveEpisodeStoryboards(run,payload)).hasMessageContaining("整数秒");
+        ((ObjectNode)shots.get(0)).put("durationSeconds",3);
+        assertThat(service.saveEpisodeStoryboards(run,payload).path("saved").asBoolean()).isTrue();
+        assertThat(jdbc.queryForObject("select duration_seconds from storyboard where episode_id=? and deleted_at is null",
+            Integer.class,episodeId)).isEqualTo(28);
+    }
+
+    @Test
     void v2StillRejectsClipsBelowFourSecondsAndAboveFifteenSeconds() throws Exception {
         jdbc.update("update project set storyboard_skill_version='V2' where id=?", projectId);
         JsonNode payload = validPayload();

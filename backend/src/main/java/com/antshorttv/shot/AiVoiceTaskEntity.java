@@ -15,6 +15,7 @@ public class AiVoiceTaskEntity {
     public Long storyboardId;
     public String providerCode;
     public String model;
+    public Long requestedModelId;
     public String voiceType;
     public String speakerName;
     public String voiceId;

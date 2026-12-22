@@ -67,8 +67,12 @@ record UpdateScriptElementRequest(
 record StoryboardBreakdownRequest(
     @NotNull Long episodeId,
     Boolean overwriteMaterials,
-    Boolean overwritePrompts
+    Boolean overwritePrompts,
+    StoryboardOptions options
 ) {
+    StoryboardBreakdownRequest(Long episodeId, Boolean overwriteMaterials, Boolean overwritePrompts) {
+        this(episodeId,overwriteMaterials,overwritePrompts,null);
+    }
     StoryboardBreakdownRequest(Long episodeId, Boolean overwriteMaterials) {
         this(episodeId, overwriteMaterials, false);
     }
@@ -83,9 +87,14 @@ record ScopedAssetReextractionRequest(
 ) {
 }
 
+record StoryboardOptions(String skill, Long textModelId, Long videoModelId, Integer maxSeconds, Long scriptVersionId,
+                         String revision) {}
+
 record CreateStoryboardBatchRequest(
-    @NotNull @Size(min = 1, max = 200) java.util.List<@NotNull Long> episodeIds
+    @NotNull @Size(min = 1, max = 200) java.util.List<@NotNull Long> episodeIds,
+    StoryboardOptions options
 ) {
+    CreateStoryboardBatchRequest(java.util.List<Long> episodeIds) { this(episodeIds,null); }
 }
 
 record SaveStoryboardRequest(

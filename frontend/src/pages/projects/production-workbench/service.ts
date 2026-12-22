@@ -283,6 +283,7 @@ export type StoryboardBatchItem = {
 };
 
 export type StoryboardBatch = {
+  skipped?: Record<number, string>;
   id: number;
   projectId: number;
   name: string;
@@ -1028,12 +1029,13 @@ export const deleteScriptElement = async (
 
 export const breakdownStoryboards = async (
   projectId: number,
-  values: { episodeId: number; overwriteMaterials?: boolean; overwritePrompts?: boolean },
+  values: { episodeId: number; overwriteMaterials?: boolean; overwritePrompts?: boolean; options?: StoryboardOptions },
 ) =>
   request<ApiResponse<API.AiExecutionResponse>>(
     `/api/projects/${projectId}/storyboards/ai-breakdown`,
     {
       method: 'POST',
+      pointEstimateConfirmed: Boolean(values.options?.revision),
       headers: { 'Content-Type': 'application/json' },
       data: values,
     },
@@ -1061,14 +1063,23 @@ export const replaceStoryboardAssetReferences = async (
   return { ...response.data, editVersion: typeof version === 'string' ? version : undefined };
 };
 
+export type StoryboardOptions = {
+  skill: string;
+  textModelId: number;
+  videoModelId: number;
+  scriptVersionId: number;
+  maxSeconds: number;
+  revision: string;
+};
 export const createStoryboardBatch = async (
   projectId: number,
-  values: { episodeIds: number[] },
+  values: { episodeIds: number[]; options?: StoryboardOptions },
 ) =>
   request<ApiResponse<StoryboardBatch>>(
     `/api/projects/${projectId}/storyboard-batches`,
     {
       method: 'POST',
+      pointEstimateConfirmed: Boolean(values.options?.revision),
       headers: { 'Content-Type': 'application/json' },
       data: values,
     },

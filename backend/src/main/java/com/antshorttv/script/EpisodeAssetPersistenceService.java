@@ -41,21 +41,9 @@ public class EpisodeAssetPersistenceService {
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
-    private final AutoStoryboardEventRepository autoStoryboardEvents;
-
-    @Autowired
-    public EpisodeAssetPersistenceService(
-        JdbcTemplate jdbc,
-        ObjectMapper json,
-        AutoStoryboardEventRepository autoStoryboardEvents
-    ) {
+    public EpisodeAssetPersistenceService(JdbcTemplate jdbc, ObjectMapper json) {
         this.jdbc = jdbc;
         this.json = json;
-        this.autoStoryboardEvents = autoStoryboardEvents;
-    }
-
-    public EpisodeAssetPersistenceService(JdbcTemplate jdbc, ObjectMapper json) {
-        this(jdbc, json, new AutoStoryboardEventRepository(jdbc));
     }
 
     @Transactional
@@ -120,7 +108,6 @@ public class EpisodeAssetPersistenceService {
         diagnostic.put("bindingCount", bindings.size());
         long analysisId = upsertCoverage(context, payload.path("schemaVersion").asInt(),
             read.fingerprint(), diagnostic);
-        recordAutoStoryboard(context, read, analysisId);
         EpisodeFanoutCommitEvidence.record(jdbc, context, read.fingerprint());
         recordScopedCommit(context,read.fingerprint());
 
@@ -165,33 +152,6 @@ public class EpisodeAssetPersistenceService {
             """,c.agentRunId(),snapshots.get(0),c.episodeId(),fingerprint);
         if(changed!=1)throw new BusinessException(ErrorCode.ANALYSIS_EPISODE_SNAPSHOT_CHANGED,
             "资产重提取单元或源内容已变化，正式保存已回滚。");
-    }
-
-    private void recordAutoStoryboard(
-        ToolExecutionContext context,
-        ReadEpisode read,
-        long analysisId
-    ) {
-        if (context.taskId() == null) return;
-        Integer eligible = jdbc.queryForObject("""
-            select count(*) from script_analysis_task task
-              join ai_execution_task execution on execution.id = task.execution_id
-             where task.id=? and task.tenant_id=? and task.project_id=? and task.script_id=?
-               and execution.id=? and execution.business_type='SCRIPT_ANALYSIS_TASK'
-               and execution.business_id=task.id
-            """, Integer.class, context.taskId(), context.tenantId(), context.projectId(), context.scriptId(),
-            context.executionId());
-        if (eligible == null || eligible != 1) return;
-        List<Long> snapshots = jdbc.queryForList("""
-            select id from episode_prompt_context_snapshot
-             where tenant_id=? and project_id=? and script_id=? and episode_id=?
-               and source_fingerprint=? order by id desc limit 1
-            """, Long.class, context.tenantId(), context.projectId(), context.scriptId(),
-            context.episodeId(), read.fingerprint());
-        autoStoryboardEvents.recordPending(new AutoStoryboardEventRepository.Draft(
-            context.tenantId(), context.projectId(), context.scriptId(), context.episodeId(),
-            read.episodeKey(), read.fingerprint(), analysisId,
-            snapshots.isEmpty() ? null : snapshots.get(0), context.userId()));
     }
 
     public boolean hasCoverage(Long tenantId, Long scriptId, Long episodeId, Long runId) {

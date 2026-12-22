@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class ScriptAiOperationService {
+    @org.springframework.beans.factory.annotation.Autowired private ManualStoryboardService manual;
     @org.springframework.beans.factory.annotation.Autowired private PropProductionService propProduction;
     @org.springframework.beans.factory.annotation.Autowired private AssetNormalizationGuard normalizationGuard;
     @org.springframework.beans.factory.annotation.Autowired
@@ -47,7 +48,7 @@ class ScriptAiOperationService {
         this.storyboardAdmission = storyboardAdmission;
     }
 
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     AiExecutionResponse submit(
         TenantContext context,
         Long projectId,
@@ -59,6 +60,13 @@ class ScriptAiOperationService {
         String idempotencyKey,
         String traceId
     ) {
+        return submitPrepared(context,projectId,scene,operationType,scriptId,scriptVersionId,resumableInput,idempotencyKey,traceId,null);
+    }
+
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
+    AiExecutionResponse submitPrepared(TenantContext context, Long projectId, AiBusinessScene scene, String operationType,
+        Long scriptId, Long scriptVersionId, Object resumableInput, String idempotencyKey, String traceId,
+        ManualStoryboardService.Frozen frozen) {
         if (normalizationGuard!=null && (scene==AiBusinessScene.STORYBOARD_BREAKDOWN || scene==AiBusinessScene.PROMPT_GENERATE))
             normalizationGuard.requireReady(context.tenantId(),projectId);
         if(propProduction!=null) propProduction.lockProject(context.tenantId(),projectId);
@@ -71,7 +79,7 @@ class ScriptAiOperationService {
             context.tenantId(), operationType, idempotencyKey
         );
         if (existing != null && existing.executionId != null) {
-            if (java.util.Set.of("SCOPED_ASSET_REEXTRACTION","ASSET_NORMALIZATION","PROP_SIMPLIFICATION",CharacterPromptSimilarityService.OPERATION,StoryboardPromptOptimizeService.OPERATION).contains(operationType)
+            if (java.util.Set.of("STORYBOARD_BREAKDOWN","SCOPED_ASSET_REEXTRACTION","ASSET_NORMALIZATION","PROP_SIMPLIFICATION",CharacterPromptSimilarityService.OPERATION,StoryboardPromptOptimizeService.OPERATION).contains(operationType)
                 && (!java.util.Objects.equals(existing.createdBy,context.userId())
                     || !java.util.Objects.equals(existing.projectId,projectId)
                     || !java.util.Objects.equals(existing.scriptId,scriptId)
@@ -82,11 +90,22 @@ class ScriptAiOperationService {
             return responseMapper.toResponse(executionService.requireTask(existing.executionId));
         }
 
+        if (resumableInput instanceof StoryboardBreakdownRequest request && frozen == null) {
+            var episode = manual.scope(context.tenantId(),projectId,scriptId,scriptVersionId).episode(request.episodeId());
+            if (episode.busy()!=null) throw new com.antshorttv.common.BusinessException(
+                com.antshorttv.common.ErrorCode.VALIDATION_ERROR,episode.busy());
+            if ((episode.existing() || episode.video()) && !Boolean.TRUE.equals(request.overwritePrompts()))
+                throw new com.antshorttv.common.BusinessException(com.antshorttv.common.ErrorCode.VALIDATION_ERROR,
+                    "本集已有分镜或视频，请单独确认覆盖。");
+            frozen=manual.freeze(context,projectId,scriptVersionId,request.options());
+        }
         String frozenArtStyle = artStyles != null && ("SCOPED_ASSET_REEXTRACTION".equals(operationType)
             || "PROMPT_GENERATE".equals(operationType)) ? artStyles.snapshot(context.tenantId(), projectId) : null;
-        Long frozenModel = resumableInput instanceof StoryboardPromptOptimizeInput optimization
+        Long frozenModel = frozen!=null ? frozen.options().textModelId() : resumableInput instanceof StoryboardPromptOptimizeInput optimization
             ? optimization.modelId() : projectAiConfigService.resolveModelId(context.tenantId(), projectId, "TEXT");
         String assetFingerprint = null;
+        if (java.util.Set.of("SCOPED_ASSET_REEXTRACTION","ASSET_NORMALIZATION","SCRIPT_EPISODE_ASSETS").contains(operationType))
+            manual.requireIdle(context.tenantId(),projectId,true);
         if (java.util.Set.of("SCOPED_ASSET_REEXTRACTION","ASSET_NORMALIZATION").contains(operationType)) {
             if (frozenModel == null) throw new IllegalStateException("资产重提取缺少冻结文本模型。");
             String fingerprintInput = writeJson(resumableInput);
@@ -100,8 +119,7 @@ class ScriptAiOperationService {
         }
 
         StoryboardGenerationAdmissionRepository.Admission admission = null;
-        String admissionOrigin = traceId != null && traceId.startsWith("auto-storyboard-")
-            ? "AUTO" : "MANUAL";
+        String admissionOrigin = "MANUAL";
         if (AiBusinessScene.STORYBOARD_BREAKDOWN == scene
             && resumableInput instanceof StoryboardBreakdownRequest storyboardRequest) {
             admission = storyboardAdmission.admit(
@@ -109,7 +127,7 @@ class ScriptAiOperationService {
             if (admission.executionId() != null) {
                 AiExecutionTaskEntity admitted = executionService.requireTask(admission.executionId());
                 if ("PENDING".equals(admitted.status) || "RUNNING".equals(admitted.status)) {
-                    return responseMapper.toResponse(admitted);
+                    throw new com.antshorttv.common.BusinessException(com.antshorttv.common.ErrorCode.VALIDATION_ERROR,"本集已有分镜任务。");
                 }
                 storyboardAdmission.reopen(context.tenantId(), projectId,
                     storyboardRequest.episodeId(), admission.sourceFingerprint(), admitted.id,
@@ -132,6 +150,7 @@ class ScriptAiOperationService {
         operation.updatedAt = now;
         operation.artStyleSnapshot = frozenArtStyle;
         operationMapper.insert(operation);
+        if (frozen!=null) manual.save(operation.id,frozen);
 
         Long modelId = frozenModel;
         AiExecutionTaskEntity execution = executionService.createWithReservation(

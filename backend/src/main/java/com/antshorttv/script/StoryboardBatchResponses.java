@@ -34,6 +34,7 @@ record StoryboardBatchResponse(
     Integer technicalRetryCount,
     BigDecimal settledPoints,
     List<StoryboardBatchItemResponse> items,
-    LocalDateTime createdAt
+    LocalDateTime createdAt,
+    java.util.Map<Long,String> skipped
 ) {
 }

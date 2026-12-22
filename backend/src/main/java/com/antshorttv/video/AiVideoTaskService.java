@@ -1550,7 +1550,7 @@ public class AiVideoTaskService {
 
     private AiModelRoute resolveVideoModel(Long tenantId, Long projectId, Long requestedModelId) {
         Long modelId = requestedModelId == null
-            ? projectAiConfigService.resolveModelId(tenantId, projectId, "VIDEO")
+            ? projectAiConfigService.productionModel(tenantId, projectId, "VIDEO")
             : requestedModelId;
         return aiModelRouter.route(modelId, AiCapability.VIDEO);
     }

@@ -77,6 +77,9 @@ public class AiPointEstimateService {
         this.components=components; this.agents=agents; this.calculator=calculator; this.json=json;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy
+    private com.antshorttv.script.ManualStoryboardService manual;
+
     @Transactional(readOnly = true)
     public Estimate estimate(Long tenantId, List<Operation> operations) {
         tenants.requireActiveMember(tenantId);
@@ -112,7 +115,7 @@ public class AiPointEstimateService {
         BigDecimal trial = accounts.isEmpty() ? BigDecimal.ZERO : decimal(accounts.get(0).get("trial_balance"));
         return new Estimate(total, available, available.subtract(trial),
             total.compareTo(available) <= 0 && paid.compareTo(available.subtract(trial)) <= 0,
-            lines, "文本按当前上下文及输出预算估算，视频按计费预算估算；实际按模型用量结算，未使用的预占积分会释放。自动分析包含后续自动分镜的预估；技术重试产生的新调用另按实际用量计费。"
+            lines, "文本按当前上下文及输出预算估算，视频按计费预算估算；实际按模型用量结算，未使用的预占积分会释放。手动分镜单独预估；技术重试产生的新调用另按实际用量计费。"
                 + (plans.stream().anyMatch(AiPointEstimatePlan::workbench)
                     ? "工作台剧本分析与分镜按套餐折扣后积分的20%计费，同一项目本阶段累计最多1000积分（含已扣费与重试）；达到上限后不再追加扣费。" : ""));
     }
@@ -128,7 +131,6 @@ public class AiPointEstimateService {
         private final Map<String,String> projectScripts = new HashMap<>();
         private Long planningProject;
         private String planningAssetSkill;
-        private final Map<String,Set<Long>> storyboardEpisodes = new HashMap<>();
 
         private Long resolveModel(Long tenant,Long project,String capability) {
             return configuredModels.computeIfAbsent(tenant+":"+project+":"+capability,
@@ -232,6 +234,14 @@ public class AiPointEstimateService {
         if (path.matches("ai-video-tasks/\\d+/regenerate")) return List.of(videos.pointEstimateExisting(tenant, project, pathId(path, 1)));
         if ("asset-image-batches".equals(path)) return imageBatches.pointEstimateRequest(tenant, project, data);
         if (path.matches("asset-image-batches/\\d+/retry-failed")) return imageBatches.pointEstimatesRetry(tenant, project, pathId(path, 1));
+        if (frozenModel == null && ("storyboards/ai-breakdown".equals(path) || "storyboard-batches".equals(path))) {
+            var context = permissions.require(tenant, project, "STORYBOARD:AI_BREAKDOWN");
+            var selection = manual.estimate(context, project, data, "storyboard-batches".equals(path));
+            planningAssetSkill = selection.skill();
+            agentPlans.put(tenant+":"+project+":"+planningAssetSkill+":short-drama-storyboard", selection.plan());
+            return selection.episodes().stream().map(id -> storyboard(tenant, selection.textModelId(),
+                episodeContent(tenant,project,id))).toList();
+        }
         Long model = frozenModel == null ? resolveModel(tenant, project, "TEXT") : frozenModel;
         String content = scriptContent(tenant, project);
         if (path.startsWith("script-analysis/current/retry/")) {
@@ -267,7 +277,6 @@ public class AiPointEstimateService {
             List<AiPointEstimatePlan> plans = new ArrayList<>();
             plans.add(textPlan(tenant, "重新识别本集资产", model, body, "short-drama-asset-recognition", 3, reservation));
             plans.add(assetNormalization(tenant,project,model,content,reservation));
-            if (!hasStoryboard(tenant, project, pathId(path, 1))) plans.add(storyboard(tenant, model, body));
             return plans;
         }
         if ("storyboards/ai-breakdown".equals(path)) return List.of(textPlan(tenant, "生成分镜", model, episodeContent(tenant, project, requiredLong(data, "episodeId")), "short-drama-storyboard", 2, reservation));
@@ -303,13 +312,11 @@ public class AiPointEstimateService {
             for (var episode : com.antshorttv.script.ScriptEpisodeParser.parse(content)) {
                 plans.add(textPlan(tenant, "第" + episode.episodeNo() + "集概要（按集标题估算）", model, episode.content(), "short-drama-episode-summary", 2, reservation));
                 plans.add(textPlan(tenant, "第" + episode.episodeNo() + "集资产识别", model, episode.content(), "short-drama-asset-recognition", 3, reservation));
-                plans.add(storyboard(tenant, model, episode.content()));
             }
         } else for (var episode : episodes) {
             String body = text(episode, "content");
             plans.add(textPlan(tenant, "分集概要", model, body, "short-drama-episode-summary", 2, reservation));
             plans.add(textPlan(tenant, "分集资产识别", model, body, "short-drama-asset-recognition", 3, reservation));
-            if (!hasStoryboard(tenant, project, number(episode, "id"))) plans.add(storyboard(tenant, model, body));
         }
         plans.add(assetNormalization(tenant,project,model,content,reservation));
         return plans.stream().map(plan -> plan.inProject(project)).toList();
@@ -364,13 +371,6 @@ public class AiPointEstimateService {
                 if (!summary) plans.add(assetNormalization(tenant,project,model,content,reservation));
             }
         }
-        // Successful asset units may still have automatic storyboards waiting for this analysis to finish.
-        Long storyboardModel = resolveModel(tenant,project,"TEXT");
-        for (var episode : episodes) {
-            Long episodeId = number(episode,"id");
-            if (episodeId == null || !hasStoryboard(tenant,project,episodeId))
-                plans.add(storyboard(tenant,storyboardModel,text(episode,"content")));
-        }
         return plans.stream().map(plan -> plan.inProject(project)).toList();
     }
 
@@ -402,7 +402,6 @@ public class AiPointEstimateService {
         List<AiPointEstimatePlan> plans = new ArrayList<>();
         for (var episode : episodes) {
             plans.add(textPlan(tenant, "分集资产提取及提示词生成", model, text(episode,"content"), "short-drama-asset-recognition", 3));
-            if (!hasStoryboard(tenant, project, number(episode,"id"))) plans.add(storyboard(tenant, model,text(episode,"content")));
         }
         plans.add(assetNormalization(tenant,project,model,scriptContent(tenant,project),null));
         return plans;
@@ -440,7 +439,7 @@ public class AiPointEstimateService {
     }
 
     private AiPointEstimatePlan storyboard(Long tenant, Long model, String content) {
-        return textPlan(tenant, "生成分镜（含自动分镜）", model, content, "short-drama-storyboard", 2);
+        return textPlan(tenant, "生成分镜", model, content, "short-drama-storyboard", 2);
     }
 
     private AiPointEstimatePlan textPlan(Long tenant, String label, Long model, String content, String agentCode, int calls) {
@@ -612,11 +611,6 @@ public class AiPointEstimateService {
     }
     private String episodeContent(Long tenant, Long project, Long episode) {
         return text(row("select content from script_episode where tenant_id=? and project_id=? and id=? and status='ACTIVE' and retired_at is null", tenant, project, episode), "content");
-    }
-    private boolean hasStoryboard(Long tenant, Long project, Long episode) {
-        return storyboardEpisodes.computeIfAbsent(tenant+":"+project, ignored -> new HashSet<>(jdbc.queryForList(
-            "select distinct episode_id from storyboard where tenant_id=? and project_id=? and deleted_at is null and episode_id is not null",
-            Long.class,tenant,project))).contains(episode);
     }
     private Map<String,Object> row(String sql, Object... args) {
         var rows = jdbc.queryForList(sql, args);

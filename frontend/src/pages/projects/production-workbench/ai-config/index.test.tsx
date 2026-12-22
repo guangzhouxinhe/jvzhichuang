@@ -17,8 +17,8 @@ vi.mock('@/services/account-team/project', () => ({
   canUseProjectFeatures: () => mocks.canEdit,
 }));
 vi.mock('./service', () => ({
-  queryProjectAiModels: mocks.queryModels,
-  queryProjectAiConfig: mocks.queryConfig,
+  querySharedModels: mocks.queryModels,
+  querySharedConfig: mocks.queryConfig,
   saveProjectAiConfig: mocks.saveConfig,
 }));
 vi.mock('antd', async (original) => {

@@ -163,6 +163,15 @@ public class WorkflowAgentRunner {
         return new WorkflowAgentExecutionPlan(agent, loadSkills(codes, agentCode, tenantId), tenantId);
     }
 
+    public WorkflowAgentExecutionPlan freezeStoryboard(Long tenant, String ref) {
+        var project = new com.antshorttv.project.ProjectEntity();
+        project.tenantId = tenant;
+        assetSkills.configureStoryboard(project,ref);
+        var agent = agents.loadForRun(com.antshorttv.workflowagent.agent.StoryboardAgentBootstrap.AGENT_CODE);
+        var codes = storyboardSkills.select(project,agent.skillCodes());
+        return new WorkflowAgentExecutionPlan(agent,loadSkills(codes,agent.code(),tenant),tenant);
+    }
+
     public WorkflowAgentExecutionPlan freezeAssetSkill(Long tenant, String code) {
         var agent = agents.loadForRun(com.antshorttv.workflowagent.skill.AssetExtractionSkillService.AGENT);
         return new WorkflowAgentExecutionPlan(agent,
@@ -243,7 +252,13 @@ public class WorkflowAgentRunner {
                 com.antshorttv.project.StoryboardSkillVersion.V2.skillCode().equals(s.templateCode()))
                 ? com.antshorttv.project.StoryboardSkillVersion.V2 : com.antshorttv.project.StoryboardSkillVersion.V1;
             prompt += "每条至少 " + version.minimumShots() + " 镜，每镜 1.5 至 " + version.maximumShotDuration()
-                + " 秒，合计 " + version.minimumBoardDuration() + " 至 15 秒。\n";
+                + " 秒，合计 " + version.minimumBoardDuration() + " 至 " + input.trustedToolState().getOrDefault("boardMaxSeconds",15) + " 秒。\n";
+        }
+        if (storyboardLayout != null && input.trustedToolState().containsKey("boardMaxSeconds")) {
+            prompt += "\n本次服务端时长规则优先于所有模板的固定总时长和镜头数量上限：每个分镜内全部镜头的时长精确合计不得超过 "
+                + input.trustedToolState().get("boardMaxSeconds")
+                + " 秒。单镜头时长、分镜最低时长、最少镜头数及原文和素材绑定规则不变。按动作对白自然边界合并连续内容，不必凑满。"
+                + "每个分镜合计必须是整数秒，单个镜头可用小数。\n";
         }
         if (singlePassNormalization) prompt += "\n当前执行方式覆盖上述读取流程：完整资产清单和全剧原文已由服务端一次预置，"
             + "仅允许一次模型调用。不要再读取工具，不要输出文字计划或分批保存。"
@@ -594,6 +609,7 @@ public class WorkflowAgentRunner {
                     if ("short-drama-storyboard".equals(agent.code())
                         && "save_episode_storyboards".equals(call.code())
                         && storyboardSaveCorrections >= STORYBOARD_SAVE_CORRECTIONS
+                        && !input.trustedToolState().containsKey("boardMaxSeconds")
                         && (storyboardLayout == null || !storyboardLayout.freeform())
                         && !Boolean.TRUE.equals(context.runState().get("storyboardSkillV2", Boolean.class))
                         && isCorrectableStoryboardSaveFailure(exception, toolReturned)

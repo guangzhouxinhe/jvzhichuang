@@ -44,6 +44,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class ShotProductionService {
+    @org.springframework.beans.factory.annotation.Autowired private com.antshorttv.ai.ProjectAiConfigService productionModels;
+    @org.springframework.beans.factory.annotation.Autowired private com.antshorttv.ai.AiModelRouter modelRouter;
     @org.springframework.beans.factory.annotation.Autowired
     private com.antshorttv.project.ProjectMediaReferenceGuard projectMediaReferences;
     private static final BigDecimal DEFAULT_NUMBER = BigDecimal.ONE;
@@ -384,6 +386,8 @@ public class ShotProductionService {
         task.storyboardId = storyboard.id;
         task.providerCode = "LOCAL";
         task.model = "PLACEHOLDER";
+        task.requestedModelId=productionModels.productionModel(tenantId,projectId,context.userId(),"AUDIO");
+        if (task.requestedModelId!=null) modelRouter.route(task.requestedModelId,"AUDIO");
         task.voiceType = request.voiceType().trim();
         task.speakerName = blankToNull(request.speakerName());
         task.voiceId = request.voiceId().trim();

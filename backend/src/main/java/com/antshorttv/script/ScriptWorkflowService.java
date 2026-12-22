@@ -995,6 +995,7 @@ public class ScriptWorkflowService {
               from episode_auto_storyboard_event event
               left join ai_execution_task execution on execution.id = event.execution_id
              where event.tenant_id = ? and event.project_id = ? and event.script_id = ?
+               and execution.id is not null
              order by event.id desc
             """, task.getTenantId(), task.getProjectId(), task.getScriptId()).forEach(row ->
                 events.putIfAbsent(longNumber(row.get("episode_id")), row));

@@ -31,11 +31,34 @@ export type ProjectAiConfig = {
 
 export type ProjectAiConfigFormValues = Omit<ProjectAiConfig, 'projectId'>;
 
-export const queryProjectAiModels = async (projectId: number) =>
+export const querySharedModels = async (projectId: number) =>
   request<ApiResponse<ProjectAiModels>>(`/api/projects/${projectId}/ai/models`);
 
-export const queryProjectAiConfig = async (projectId: number) =>
+export const querySharedConfig = async (projectId: number) =>
   request<ApiResponse<ProjectAiConfig>>(`/api/projects/${projectId}/ai/config`);
+
+export type Choice = ProjectAiConfigFormValues & { skill?: string | null };
+export type Personal = {
+  overrides: Choice;
+  effective: Choice;
+  models: ProjectAiModels;
+  skills: { code: string; name: string; description?: string }[];
+};
+export const personalAi = (projectId: number, values?: Choice) =>
+  request<ApiResponse<Personal>>(`/api/projects/${projectId}/ai/me`,
+    values ? { method: 'PUT', data: values } : {});
+
+// Coalesce the workbench's simultaneous model and default reads, never cache across visits.
+const inflight = new Map<number, ReturnType<typeof personalAi>>();
+function readPersonal(id: number) {
+  const pending = inflight.get(id);
+  if (pending) return pending;
+  const result = personalAi(id).finally(() => inflight.delete(id));
+  inflight.set(id, result);
+  return result;
+}
+export const queryProjectAiModels = async (id: number) => ({data:(await readPersonal(id)).data.models});
+export const queryProjectAiConfig = async (id: number) => ({data:(await readPersonal(id)).data.effective});
 
 export const saveProjectAiConfig = async (
   projectId: number,

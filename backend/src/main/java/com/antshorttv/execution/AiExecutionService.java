@@ -181,6 +181,8 @@ public class AiExecutionService {
     @Transactional
     public AiExecutionTaskEntity regenerate(Long sourceId, String clientIdempotencyKey, String traceId) {
         AiExecutionTaskEntity source = requireTask(sourceId);
+        if ("SCRIPT_AI_OPERATION".equals(source.businessType) && "storyboard_breakdown".equals(source.scene))
+            throw invalidStatus("请在分镜页选择本次配置并确认覆盖。");
         return createRegeneration(source, source.businessId, clientIdempotencyKey, traceId);
     }
 
@@ -389,13 +391,17 @@ public class AiExecutionService {
 
     public record AiExecutionCancellation(AiExecutionTaskEntity task, boolean beforeProviderCall) {}
 
-    @Transactional
+    @org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy
+    private com.antshorttv.script.ManualStoryboardService manualStoryboards;
+
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public AiExecutionTaskEntity retry(Long id) {
         AiExecutionTaskEntity task = requireTask(id);
         if (!AiExecutionStatus.FAILED.name().equals(task.status)
             && !AiExecutionStatus.TIMED_OUT.name().equals(task.status)) {
             throw invalidStatus("Execution cannot be retried from status " + task.status);
         }
+        if ("SCRIPT_AI_OPERATION".equals(task.businessType)) manualStoryboards.checkRetry(task);
         LocalDateTime now = LocalDateTime.now();
         taskMapper.update(null, new UpdateWrapper<AiExecutionTaskEntity>()
             .set("status", AiExecutionStatus.PENDING.name())

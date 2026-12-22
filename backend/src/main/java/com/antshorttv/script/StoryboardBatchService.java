@@ -21,6 +21,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class StoryboardBatchService {
+    @org.springframework.beans.factory.annotation.Autowired private ManualStoryboardService manual;
+    @org.springframework.beans.factory.annotation.Autowired private PropProductionService projects;
+    @org.springframework.beans.factory.annotation.Autowired private AssetNormalizationGuard normalization;
     private final ProjectPermissionGuard permissionGuard;
     private final ScriptMapper scriptMapper;
     private final ScriptAiOperationService operationService;
@@ -48,7 +51,20 @@ class StoryboardBatchService {
         this.jdbc = jdbc;
     }
 
-    @Transactional
+    ManualStoryboardService.Scope scope(Long tenant,Long project) {
+        permissionGuard.require(tenant,project,"STORYBOARD:AI_BREAKDOWN");
+        normalization.requireReady(tenant,project);
+        var script=scriptMapper.selectCurrentByProject(tenant,project);
+        if (script==null) throw invalid("请先完成全剧解析。");
+        return manual.scope(tenant,project,script.getId(),script.getCurrentVersionId());
+    }
+
+    StoryboardOptions preview(Long tenant,Long project,StoryboardOptions options) {
+        var context=permissionGuard.require(tenant,project,"STORYBOARD:AI_BREAKDOWN");
+        return manual.freeze(context,project,scope(tenant,project).scriptVersionId(),options).options();
+    }
+
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     StoryboardBatchResponse create(
         Long tenantId,
         Long projectId,
@@ -59,9 +75,11 @@ class StoryboardBatchService {
         TenantContext context = permissionGuard.require(
             tenantId, projectId, "STORYBOARD:AI_BREAKDOWN");
         String idempotencyKey = valueOrUuid(requestedIdempotencyKey);
+        projects.lockProject(tenantId,projectId);
         StoryboardBatchEntity existing = batchMapper.selectByIdempotency(
             tenantId, projectId, idempotencyKey);
         if (existing != null) {
+            if (!context.userId().equals(existing.createdBy)) throw invalid("请使用新的请求标识。");
             return response(existing);
         }
         ScriptEntity script = scriptMapper.selectCurrentByProject(tenantId, projectId);
@@ -86,6 +104,14 @@ class StoryboardBatchService {
             throw invalid("批次只能包含当前项目的有效剧集。");
         }
 
+        var scope=manual.scope(tenantId,projectId,script.getId(),script.getCurrentVersionId());
+        var skipped=new java.util.LinkedHashMap<Long,String>();
+        for (var episode:episodes) {
+            String reason=scope.episode(episode.id()).skip();
+            if (reason!=null) skipped.put(episode.id(),reason);
+        }
+        if (skipped.size()==episodes.size()) throw invalid("所选剧集均已有成果或正在解析。");
+        var frozen=manual.freeze(context,projectId,scope.scriptVersionId(),request.options());
         LocalDateTime now = LocalDateTime.now();
         StoryboardBatchEntity batch = new StoryboardBatchEntity();
         batch.tenantId = tenantId;
@@ -99,16 +125,17 @@ class StoryboardBatchService {
 
         String traceId = valueOrUuid(requestedTraceId);
         for (EpisodeRef episode : episodes) {
-            AiExecutionResponse execution = operationService.submit(
+            if (skipped.containsKey(episode.id())) continue;
+            AiExecutionResponse execution = operationService.submitPrepared(
                 context,
                 projectId,
                 AiBusinessScene.STORYBOARD_BREAKDOWN,
                 "STORYBOARD_BREAKDOWN",
                 script.getId(),
                 script.getCurrentVersionId(),
-                new StoryboardBreakdownRequest(episode.id()),
+                new StoryboardBreakdownRequest(episode.id(),false,false,frozen.options()),
                 idempotencyKey + ":episode:" + episode.id(),
-                traceId
+                traceId,frozen
             );
             StoryboardBatchItemEntity item = new StoryboardBatchItemEntity();
             item.batchId = batch.id;
@@ -120,7 +147,7 @@ class StoryboardBatchService {
             item.createdAt = now;
             itemMapper.insert(item);
         }
-        return response(batch);
+        return response(batch,skipped);
     }
 
     StoryboardBatchResponse latest(Long tenantId, Long projectId) {
@@ -139,6 +166,10 @@ class StoryboardBatchService {
     }
 
     private StoryboardBatchResponse response(StoryboardBatchEntity batch) {
+        return response(batch,java.util.Map.of());
+    }
+
+    private StoryboardBatchResponse response(StoryboardBatchEntity batch,java.util.Map<Long,String> skipped) {
         List<StoryboardBatchItemResponse> items = batchQuery.selectItems(batch);
         int pending = count(items, "PENDING");
         int running = count(items, "RUNNING");
@@ -162,7 +193,7 @@ class StoryboardBatchService {
             items.stream().map(StoryboardBatchItemResponse::settledPoints)
                 .reduce(BigDecimal.ZERO, BigDecimal::add),
             items,
-            batch.createdAt
+            batch.createdAt,skipped
         );
     }
 
