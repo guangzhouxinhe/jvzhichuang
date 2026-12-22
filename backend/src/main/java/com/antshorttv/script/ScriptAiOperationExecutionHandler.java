@@ -147,7 +147,7 @@ public class ScriptAiOperationExecutionHandler extends AiExecutionHandler {
             var optimizationFailure = exception instanceof StoryboardPromptOptimizeService.InvalidResult invalid ? invalid : null;
             if (optimizationFailure != null && optimizationFailure.invocation != null) markAttempt(context, optimizationFailure.invocation);
             List<WorkflowAgentModelCall> executionAgentCalls = allCalls(context,
-                optimizationFailure != null && optimizationFailure.invocation != null ? List.of(optimizationFailure.invocation) : List.of(), attemptAgentCalls);
+                optimizationFailure != null ? optimizationFailure.calls : List.of(), attemptAgentCalls);
             WorkflowAgentModelCall lastAttemptAgentCall = attemptAgentCalls.isEmpty()
                 ? null : attemptAgentCalls.get(attemptAgentCalls.size() - 1);
             WorkflowAgentModelCall settlementAgentCall = lastAttemptAgentCall != null
@@ -164,8 +164,10 @@ public class ScriptAiOperationExecutionHandler extends AiExecutionHandler {
                 ? (callLogId == null ? 0 : 1)
                 : executionAgentCalls.size();
             markExecutionDiagnostics(context, executionCallCount);
+            var charged=optimizationFailure==null?executionAgentCalls:StoryboardPromptOptimizeService.billable(executionAgentCalls);
+            if (optimizationFailure!=null && !charged.isEmpty()) settlementAgentCall=charged.get(0);
             settleTerminalFailure(context, settlementAgentCall, callLogId,
-                executionCallCount, retryPolicy(exception).maxAttempts(), executionAgentCalls,
+                executionCallCount, retryPolicy(exception).maxAttempts(), charged,
                 exception instanceof CharacterSimilarityTimeoutException || (optimizationFailure != null && optimizationFailure.transportUnknown));
             return null;
             });
@@ -183,8 +185,11 @@ public class ScriptAiOperationExecutionHandler extends AiExecutionHandler {
         WorkflowAgentModelCall settlementAgentCall = result.lastAgentModelCall() != null
             ? result.lastAgentModelCall()
             : executionAgentCalls.isEmpty() ? null : executionAgentCalls.get(executionAgentCalls.size() - 1);
-        settle(context, result.lastInvocation(), settlementAgentCall, AiSettlementOutcome.SUCCESS,
-            executionCallCount, executionAgentCalls);
+        // Account for provider costs above, but never charge the team for a corrective pass.
+        boolean optimization=StoryboardPromptOptimizeService.OPERATION.equals(operation.operationType);
+        settle(context, optimization ? result.invocations().get(0) : result.lastInvocation(), settlementAgentCall,
+            AiSettlementOutcome.SUCCESS,executionCallCount,
+            optimization ? StoryboardPromptOptimizeService.billable(executionAgentCalls) : executionAgentCalls);
         return new AiExecutionHandlerResult(result.resultType(), result.resultId());
         });
     }

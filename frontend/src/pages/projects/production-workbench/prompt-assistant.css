@@ -10,10 +10,15 @@
 .prompt-assistant-content h3 { font-size: 16px; margin: 0 0 12px; }
 .prompt-assistant-suggestions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .prompt-assistant-suggestions button { font-size: 13px; padding: 4px 8px; }
-.prompt-assistant-user,
-fieldset.prompt-assistant-references { min-width: 0; margin: 0; border: 0; padding: 0; }
+.prompt-assistant-user { min-width: 0; margin: 0; border: 0; padding: 0; }
 .prompt-assistant-user { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; margin-bottom: 18px; }
-.prompt-assistant-user .prompt-assistant-references { justify-content: flex-end; }
+.prompt-assistant button.prompt-assistant-toggle { padding: 0; margin-bottom: 12px; border: 0; color: var(--app-color-primary, #5147eb); }
+.prompt-assistant-toggle .anticon { margin-left: 6px; font-size: 11px; }
+.prompt-assistant-toggle[aria-expanded=true] .anticon { transform: rotate(180deg); }
+.prompt-assistant summary { cursor: pointer; margin-bottom: 12px; }
+.prompt-assistant-content p { overflow-wrap: anywhere; white-space: pre-wrap; }
+.prompt-assistant-history article { padding: 14px 0; border-top: 1px solid var(--app-color-border, #d9dce5); }
+.prompt-assistant-suggestions button[aria-pressed=true] { border-color: var(--app-color-primary, #5147eb); background: var(--app-color-primary-bg, #eeefff); }
 .prompt-assistant-request { max-width: min(86%, 36rem); margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--app-color-primary-bg, #eeefff); white-space: pre-wrap; overflow-wrap: anywhere; }
 .prompt-assistant-agent-label { margin-bottom: 6px; font-size: 12px; color: var(--app-color-text-secondary, #606579); }
 .prompt-assistant-waiting { display: inline-flex; align-items: center; min-height: 36px; padding: 0 12px; border-radius: 8px; background: var(--app-color-fill-secondary, #f3f4f7); }
@@ -27,16 +32,17 @@ fieldset.prompt-assistant-references { min-width: 0; margin: 0; border: 0; paddi
 }
 .prompt-assistant-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .prompt-assistant-result { border: 1px solid var(--app-color-border, #d9dce5); border-radius: 8px; padding: 12px; }
-.prompt-assistant-content .storyboard-prompt-editor { padding: 0; margin: 0; overflow-wrap: anywhere; }
+.prompt-assistant-content .storyboard-prompt-editor { padding: 0 0 22px; margin: 0; overflow-wrap: anywhere; }
+.prompt-assistant-result { margin: 6px 0 12px; }
+.prompt-assistant-result:focus-within { border-color: var(--app-color-primary, #5147eb); }
+.prompt-assistant button + button { margin-left: 4px; }
 .prompt-assistant-content [aria-readonly=true] [data-prompt-tool] { cursor: default; }
 .prompt-assistant-meta { margin: 0 0 8px; font-size: 12px; color: var(--app-color-text-secondary, #606579); }
 .prompt-assistant button.prompt-assistant-apply { margin-top: 8px; background: var(--app-color-primary, #5147eb); color: var(--app-color-text-light-solid, #fff); border-color: transparent; }
 .prompt-assistant [role=alert] { color: var(--app-color-error, #b42318); }
 .prompt-assistant-composer { flex: none; margin: 8px 16px 16px; padding: 12px; border: 1px solid var(--app-color-border, #d9dce5); border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
 .prompt-assistant-composer:focus-within { border-color: var(--app-color-primary, #5147eb); }
-.prompt-assistant-references { display: flex; flex-wrap: wrap; gap: 6px; }
-.prompt-assistant-reference, .prompt-assistant button.prompt-assistant-reference { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 2px 8px; border: 1px solid transparent; border-radius: 6px; background: var(--app-color-fill-secondary, #f3f4f7); color: var(--app-color-text-secondary, #606579); font-size: 12px; }
-.prompt-assistant button.prompt-assistant-reference.is-excluded { border-color: var(--app-color-border, #d9dce5); border-style: dashed; background: transparent; }
+.prompt-assistant button.prompt-assistant-scope { align-self: flex-start; padding: 3px 8px; font-size: 12px; color: var(--app-color-primary, #5147eb); background: var(--app-color-primary-bg, #eeefff); border: 0; }
 .prompt-assistant-label { font-size: 12px; color: var(--app-color-text-secondary, #606579); }
 .prompt-assistant textarea { width: 100%; min-height: 72px; max-height: 180px; resize: vertical; border: 0; font: inherit; background: transparent; color: inherit; }
 .prompt-assistant button:focus-visible, .prompt-assistant textarea:focus-visible { outline: 2px solid var(--app-color-primary, #5147eb); outline-offset: 2px; }

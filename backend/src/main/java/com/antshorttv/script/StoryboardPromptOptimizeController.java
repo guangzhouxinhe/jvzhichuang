@@ -13,9 +13,20 @@ public class StoryboardPromptOptimizeController {
     private final StoryboardPromptOptimizeService service;
     public StoryboardPromptOptimizeController(StoryboardPromptOptimizeService service) { this.service = service; }
 
-    public record Input(@NotNull @Positive Long modelId, @NotBlank @Size(max=20000) String prompt,
-        @NotBlank @Size(max=2000) String instruction, boolean includeSource, boolean includePrompt,
-        @Size(max=128) String skillCode) {}
+    public record Input(@NotNull @Positive Long modelId, @Positive Long videoModelId,
+        @NotNull com.fasterxml.jackson.databind.JsonNode document,@NotBlank @Size(max=2000) String instruction,
+        @Positive Long parentId, PromptRevision.Range selection) {}
+
+    @GetMapping("/history")
+    public ApiResponse<?> history(@PathVariable Long projectId,@PathVariable Long storyboardId,HttpServletRequest request) {
+        return ApiResponse.success(service.history(TenantRequestSupport.tenantId(request),projectId,storyboardId));
+    }
+
+    @PostMapping("/history")
+    public ApiResponse<?> record(@PathVariable Long projectId,@PathVariable Long storyboardId,
+        @Valid @RequestBody PromptHistory.Action action,HttpServletRequest request) {
+        return ApiResponse.success(service.record(TenantRequestSupport.tenantId(request),projectId,storyboardId,action));
+    }
 
     @GetMapping("/options")
     public ApiResponse<?> options(@PathVariable Long projectId, @PathVariable Long storyboardId, HttpServletRequest request) {

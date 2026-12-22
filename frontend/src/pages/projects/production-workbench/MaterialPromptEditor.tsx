@@ -19,9 +19,11 @@ import {
 } from 'react';
 import type { CharacterAsset, StoryboardAssetReference, StoryboardInternalShot, StoryboardPromptDocument, StoryboardPromptNode } from './service';
 import { parsePastedPrompt, promptNodeText } from './storyboard-references';
+import { promptLength, type PromptRange } from './prompt-assistant-document';
 
 type PromptReferenceOption = Extract<StoryboardPromptNode, { type: 'mention' }>;
 export type MaterialPromptEditorHandle = {
+  getSelection: () => PromptRange | undefined;
   openReferences: () => void;
   appendReference: (reference: PromptReferenceOption) => void;
 };
@@ -503,7 +505,29 @@ const MaterialPromptEditor = ({
     const next = readDocument();
     onCommit(plainTextFromDocument(next), next);
   };
-  useImperativeHandle(ref, () => ({ openReferences, appendReference }));
+  const getSelection = () => {
+    const editor = editorRef.current;
+    const selection = window.getSelection();
+    if (!editor || !selection?.rangeCount || selection.isCollapsed) return;
+    const range = selection.getRangeAt(0);
+    if (!editor.contains(range.commonAncestorContainer)) return;
+    const length = promptLength(readNodes(editor));
+    // Measure the suffix so a partial block keeps its trailing newline exactly once.
+    const offset = (container: Node, index: number, after: boolean) => {
+      const suffix = window.document.createRange();
+      suffix.selectNodeContents(editor);
+      const tag = (container instanceof Element ? container : container.parentElement)?.closest('.storyboard-prompt-reference');
+      if (tag && editor.contains(tag)) {
+        if (after) suffix.setStartAfter(tag);
+        else suffix.setStartBefore(tag);
+      } else suffix.setStart(container, index);
+      return length - promptLength(readNodes(suffix.cloneContents()));
+    };
+    const start = offset(range.startContainer, range.startOffset, false);
+    const end = offset(range.endContainer, range.endOffset, true);
+    return start < end ? { start, end } : undefined;
+  };
+  useImperativeHandle(ref, () => ({ openReferences, appendReference, getSelection }));
 
   const detectMentionTrigger = () => {
     const selection = window.getSelection();

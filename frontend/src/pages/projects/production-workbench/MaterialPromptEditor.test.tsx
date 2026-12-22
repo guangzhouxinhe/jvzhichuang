@@ -16,6 +16,20 @@ const uploadedFrame = {
   type: 'mention', mediaType: 'IMAGE', sourceType: 'VIDEO_FRAME', sourceId: 51, displayName: '新参考帧',
 } as const;
 
+it('counts UTF-16 text and atomic prompt tags in the selected range before focus moves', () => {
+  const ref = createRef<MaterialPromptEditorHandle>();
+  render(<MaterialPromptEditor ref={ref} label="提示词" value="" document={{ version: 3, nodes: [
+    { type: 'text', text: '𠮷雨' }, uploadedFrame, { type: 'duration', shotId: 's1', seconds: 2 },
+    { type: 'dialogue', shotId: 's1', kind: 'DIALOGUE', text: '请等一下。' }, { type: 'text', text: '\n动作' },
+  ] }} referenceThumbnails={new Map()} renderReferencePicker={() => null}
+    onChange={vi.fn()} onCommit={vi.fn()} onFocus={vi.fn()} onBlur={vi.fn()} />);
+  const editor = screen.getByRole('textbox');
+  window.getSelection()?.setBaseAndExtent(editor.lastChild!, 2, editor.firstChild!, 2);
+  expect(ref.current?.getSelection()).toEqual({ start: 2, end: 8 });
+  window.getSelection()?.collapse(editor.firstChild!, 1);
+  expect(ref.current?.getSelection()).toBeUndefined();
+});
+
 it('appends a late upload to the current text without replacing the selected DOM or moving the caret', () => {
   const ref = createRef<MaterialPromptEditorHandle>();
   const commit = vi.fn();

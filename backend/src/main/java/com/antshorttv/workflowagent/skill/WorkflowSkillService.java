@@ -71,6 +71,9 @@ public class WorkflowSkillService {
     }
 
     public void delete(String code) {
+        if ("short-drama-storyboard-prompt-optimization".equals(code)) {
+            throw new BusinessException(ErrorCode.WORKFLOW_SKILL_IN_USE, "分镜提示词优化使用的系统 Skill 不能删除。");
+        }
         if (code.equals("short-drama-storyboard-save-contract") || code.equals("short-drama-asset-save-contract")) {
             throw new BusinessException(ErrorCode.WORKFLOW_SKILL_IN_USE, "平台自动追加的保存协议不能删除。");
         }

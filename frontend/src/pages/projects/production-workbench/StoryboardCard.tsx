@@ -35,6 +35,7 @@ import ClickToPlayVideo, {
 } from '@/components/ClickToPlayVideo';
 import LazyMediaImage from '@/components/LazyMediaImage';
 import MaterialPromptEditor, { type MaterialPromptEditorHandle } from './MaterialPromptEditor';
+import { changedDuration } from './prompt-assistant-document';
 import { promptClipboardText, promptNodeText, withPromptToolReferences } from './storyboard-references';
 import StoryboardAssetReferenceEditor from './StoryboardAssetReferenceEditor';
 import StoryboardHistoryPicker from './StoryboardHistoryPicker';
@@ -339,6 +340,7 @@ const StoryboardCardView = ({
   const {
     draftStore,
     updateDraft,
+    editVersion,
     saveFields,
     saveScript,
     replaceReferences,
@@ -461,6 +463,7 @@ const StoryboardCardView = ({
   const viewingSource = hasSource && !editingDescription;
   const scriptLabel = hasSource && editingDescription ? '分镜描述' : '剧本原文';
   const promptEditorRef = useRef<MaterialPromptEditorHandle>(null);
+  const promptSelection = useRef<ReturnType<MaterialPromptEditorHandle['getSelection']>>(undefined);
   useEffect(() => {
     setPreviewVersion(undefined);
     setPreviewKey('VIDEO');
@@ -1071,21 +1074,31 @@ const StoryboardCardView = ({
             <VideoContinuationControl key={`${projectId}:${item.id}`} projectId={projectId} storyboardId={item.id}
               open={continuationOpen} onOpenChange={setContinuationOpen}
               disabled={!canCaptureVideo} modelSupported={(modelConstraints?.video?.maxCount ?? 0) > 0} />
-            <Button size="small" icon={<CommentOutlined />} onClick={() => openPromptAssistant({
-              id: item.id, shotNo: item.storyboardNo || item.shotNo, source: hasSource ? sourceText : draft.scriptText,
-                read: () => {
-                  const current = assistantTarget.current;
-                  return current.promptFor(current.item);
-                },
-              prepare: document => withPromptToolReferences(document, assistantTarget.current.item),
-              editor: { characters, assetReferences: item.assetReferences, referenceThumbnails, renderReferencePicker },
-              apply: async document => {
-                  const current = assistantTarget.current;
-                  if (!current.mounted) throw new Error('请重新打开当前分镜后应用候选。');
-                  current.promptSave.cancel();
-                  return current.saveFields({ videoPrompt: plainTextFromDocument(document), promptDocument: document });
-              },
-            })}>AI 优化提示词</Button>
+            <Button size="small" icon={<CommentOutlined />}
+              onMouseDown={() => { promptSelection.current = promptEditorRef.current?.getSelection(); }}
+              onClick={() => {
+                const selection = promptSelection.current ?? promptEditorRef.current?.getSelection();
+                promptSelection.current = undefined;
+                if (canCaptureVideo) promptSave.flush();
+                openPromptAssistant({
+                  id: item.id, shotNo: item.storyboardNo || item.shotNo, videoModelId: modelId,
+                  selection, editVersion, canEdit: canCaptureVideo,
+                  read: () => {
+                    const current = assistantTarget.current;
+                    return current.promptFor(current.item);
+                  },
+                  bindings: () => assistantTarget.current.item.assetReferences,
+                  prepare: document => withPromptToolReferences(document, assistantTarget.current.item),
+                  editor: { characters, assetReferences: item.assetReferences, referenceThumbnails, renderReferencePicker },
+                  apply: async document => {
+                    const current = assistantTarget.current;
+                    if (!current.mounted) throw new Error('请重新打开当前分镜后应用候选。');
+                    current.promptSave.cancel();
+                    return current.saveFields({ videoPrompt: plainTextFromDocument(document), promptDocument: document,
+                      ...changedDuration(current.promptFor(current.item), document) });
+                  },
+                });
+              }}>AI 优化提示词</Button>
             <button type="button" className="storyboard-director-label" disabled={!canCaptureVideo} onClick={openDirector}>
               <ThunderboltOutlined />
               <span>3D导演台</span>

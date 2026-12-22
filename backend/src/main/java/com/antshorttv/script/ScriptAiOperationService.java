@@ -167,7 +167,11 @@ class ScriptAiOperationService {
                 idempotencyKey,
                 traceId,
                 true,
-                operation.redactedInputJson
+                // The full editor snapshot lives in script_ai_operation (LONGTEXT), not the task's TEXT field.
+                resumableInput instanceof StoryboardPromptOptimizeInput prompt && prompt.revision()!=null
+                    ? writeJson(Map.of("storyboardId",prompt.storyboardId(),"skillCode",prompt.skillCode(),
+                        "skillRevision",prompt.skillRevision()))
+                    : operation.redactedInputJson
             ),
             Map.of(AiUsageMetric.CALL, BigDecimal.ONE),
             Map.of("operationType", operationType)

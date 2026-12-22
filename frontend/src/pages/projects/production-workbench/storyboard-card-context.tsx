@@ -167,6 +167,7 @@ export function useStoryboardEditor(id: number) {
   const saveStatus = useSyncExternalStore(subscribe, snapshot, snapshot);
   const actions = useMemo(() => ({
     updateDraft: (values: Parameters<typeof editor.updateDraft>[1]) => editor.updateDraft(id, values),
+    editVersion: () => editor.editVersionFor(id),
     saveFields: (values: Parameters<typeof editor.saveFields>[1]) => editor.saveFields(scope.current.storyboards.find(shot => shot.id === id) || lastShot.current, values),
     saveScript: () => editor.saveScript(scope.current.storyboards.find(shot => shot.id === id) || lastShot.current),
     replaceReferences: (references: StoryboardAssetReference[]) => editor.replaceReferences(shotFor(scope, id), references),

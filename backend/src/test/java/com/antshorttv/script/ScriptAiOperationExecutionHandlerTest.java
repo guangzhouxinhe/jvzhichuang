@@ -36,6 +36,56 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 class ScriptAiOperationExecutionHandlerTest {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
+    @SuppressWarnings("unchecked")
+    void correctionRecordsBothProviderCostsButSettlesOnlyInitialRequest(boolean failed) {
+        var operations=mock(ScriptAiOperationMapper.class);
+        var prompts=mock(StoryboardPromptOptimizeService.class);
+        var reservations=mock(AiPointReservationMapper.class);
+        var settlements=mock(AiPointSettlementService.class);
+        var accounting=mock(AiUsageAccountingService.class);
+        var attempts=mock(AiExecutionAttemptMapper.class);
+        var handler=new ScriptAiOperationExecutionHandler(operations,mock(ScriptWorkflowService.class),attempts,
+            reservations,settlements,mock(AiExecutionService.class),accounting,mock(AiExecutionTaskMapper.class),
+            new ObjectMapper(),mock(WorkflowAgentRunRepository.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(handler,"promptOptimization",prompts);
+        var operation=new ScriptAiOperationEntity();
+        operation.id=1L;operation.operationType=StoryboardPromptOptimizeService.OPERATION;
+        when(operations.selectById(1L)).thenReturn(operation);
+        var task=new AiExecutionTaskEntity();
+        task.id=2L;task.businessId=1L;task.tenantId=3L;task.executionVersion=1;
+        var reservation=new AiPointReservationEntity();
+        reservation.id=10L;reservation.status="RESERVED";
+        when(reservations.selectByExecutionId(2L)).thenReturn(reservation);
+        when(settlements.usesTokenPricing(10L)).thenReturn(true);
+        when(attempts.selectById(4L)).thenReturn(new AiExecutionAttemptEntity());
+        when(accounting.priceExecution(eq(2L),any())).thenReturn(
+            new AiExecutionCostSummary(2L,AiUsageCostStatus.PRICED,Map.of("CNY",BigDecimal.ONE)));
+        var calls=new java.util.ArrayList<com.antshorttv.ai.AiInvocationResult<com.antshorttv.ai.AiTextResponse>>();
+        for(long id : List.of(51L,52L)) {
+            com.antshorttv.ai.AiInvocationResult<com.antshorttv.ai.AiTextResponse> call=mock(com.antshorttv.ai.AiInvocationResult.class);
+            when(call.aiCallLogId()).thenReturn(id);
+            when(call.resolvedModelId()).thenReturn(7L);
+            when(call.promptTokens()).thenReturn(100);
+            when(call.completionTokens()).thenReturn(20);
+            calls.add(call);
+        }
+        var context=new AiExecutionContext(task,new AiExecutionClaim(2L,4L,"claim",1,"RUN"));
+        if(failed) {
+            when(prompts.execute(eq(operation),any())).thenThrow(new StoryboardPromptOptimizeService.InvalidResult("超限",52L,calls,false));
+            assertThatThrownBy(()->handler.execute(context)).isInstanceOf(StoryboardPromptOptimizeService.InvalidResult.class);
+        } else {
+            when(prompts.execute(eq(operation),any())).thenReturn(new ScriptAiOperationExecutionResult(operation.operationType,2L,calls));
+            handler.execute(context);
+        }
+        verify(accounting,times(6)).recordIfAbsent(any(AiUsageCommand.class));
+        verify(settlements).finalizeCumulativeOutcome(eq(10L),eq(failed?AiSettlementOutcome.PROVIDER_BILLED_FAILURE:AiSettlementOutcome.SUCCESS),
+            org.mockito.ArgumentMatchers.argThat(usage -> BigDecimal.ONE.equals(usage.get(com.antshorttv.accounting.AiUsageMetric.CALL))
+                && BigDecimal.valueOf(100).equals(usage.get(com.antshorttv.accounting.AiUsageMetric.INPUT_TOKEN))
+                && BigDecimal.valueOf(20).equals(usage.get(com.antshorttv.accounting.AiUsageMetric.OUTPUT_TOKEN))),
+            eq(4L),eq(51L),any());
+    }
     @Test
     void scopedCompletionCannotPublishOrSettleAfterClaimReplacement() {
         var operations=mock(ScriptAiOperationMapper.class);
