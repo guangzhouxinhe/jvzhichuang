@@ -6,6 +6,7 @@ import com.antshorttv.project.ProjectMapper;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class AssetExtractionSkillService {
@@ -61,7 +62,8 @@ public class AssetExtractionSkillService {
     public void configureStoryboard(com.antshorttv.project.ProjectEntity project, String ref) {
         var version = com.antshorttv.project.StoryboardSkillVersion.V1;
         if (team(ref)) {
-            String base = base(project.tenantId, ref, true);
+            // MySQL rejects SELECT FOR UPDATE during a read-only points estimate.
+            String base = base(project.tenantId, ref, !TransactionSynchronizationManager.isCurrentTransactionReadOnly());
             if (!TenantStoryboardSkillPolicy.EDITABLE_CODES.contains(base))
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请选择分镜方案。");
             if (!base.equals(version.skillCode())) version = com.antshorttv.project.StoryboardSkillVersion.V2;

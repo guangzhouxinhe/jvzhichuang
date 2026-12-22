@@ -10,10 +10,30 @@ import com.antshorttv.project.ProjectMapper;
 import com.antshorttv.project.StoryboardSkillVersion;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 class ProjectStoryboardSkillSelectorTest {
     private final ProjectMapper projects = mock(ProjectMapper.class);
     private final ProjectStoryboardSkillSelector selector = new ProjectStoryboardSkillSelector(projects);
+
+    @Test
+    void teamSkillQuoteReadsWithoutLockButSubmissionStillLocks() {
+        var repo = mock(TenantWorkflowSkillRepository.class);
+        var service = new AssetExtractionSkillService(null, projects, repo);
+        var project = new ProjectEntity();
+        project.tenantId = 7L;
+        when(repo.base(eq(7L), eq("qa"), anyBoolean())).thenReturn(StoryboardSkillVersion.V2.skillCode());
+        try {
+            TransactionSynchronizationManager.setCurrentTransactionReadOnly(true);
+            service.configureStoryboard(project, "team:qa");
+            verify(repo).base(7L, "qa", false);
+            assertThat(project.storyboardSkillVersion).isEqualTo("V2");
+        } finally {
+            TransactionSynchronizationManager.setCurrentTransactionReadOnly(false);
+        }
+        service.configureStoryboard(project, "team:qa");
+        verify(repo).base(7L, "qa", true);
+    }
 
     @Test
     void selectsExactlyOneVersionAndDefaultsLegacyProjectsToV1() {
