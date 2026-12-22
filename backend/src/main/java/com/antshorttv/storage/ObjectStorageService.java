@@ -64,13 +64,17 @@ public class ObjectStorageService {
     @Autowired private VideoOrigin videoOrigin;
 
     public StoredObject pullGeneratedVideo(String url, String target) throws InterruptedException {
+        return pullGeneratedVideo(url, target, Duration.ofMinutes(3));
+    }
+
+    public StoredObject pullGeneratedVideo(String url, String target, Duration pollTimeout) throws InterruptedException {
         try {
             StoredObject existing = metadata(target);
             if (existing.size() > 0 && "video/mp4".equals(existing.contentType())) return existing;
         } catch (BusinessException missing) {
             // First transfer for this immutable original.
         }
-        return videoOrigin.pull(url, target, this);
+        return videoOrigin.pull(url, target, this, pollTimeout);
     }
 
     StoredObject promoteOriginVideo(StoredObject source, String target) {

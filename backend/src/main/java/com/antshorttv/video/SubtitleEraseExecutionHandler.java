@@ -10,12 +10,16 @@ import java.nio.file.*;
 import java.time.*;
 import java.util.*;
 import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Component
 public class SubtitleEraseExecutionHandler extends AiExecutionHandler {
+    private static final Logger LOG = LoggerFactory.getLogger(SubtitleEraseExecutionHandler.class);
+    private static final Duration COS_POLL_TIMEOUT = Duration.ofSeconds(20);
     private final SubtitleEraseTaskMapper tasks;
     private final AiVideoResultMapper results;
     private final AiVideoTaskMapper videos;
@@ -104,17 +108,8 @@ public class SubtitleEraseExecutionHandler extends AiExecutionHandler {
             task.resultId=video.id;task.updatedAt=LocalDateTime.now();tasks.updateById(task);return video;
         });
         if(result.fileSize==null || result.fileSize<=0) {
-            if(task.outputExpiresAt==null || !task.outputExpiresAt.toInstant(ZoneOffset.UTC).isAfter(Instant.now())) {
-                owned(context,()->{tasks.update(null,new UpdateWrapper<SubtitleEraseTaskEntity>().set("provider_failed",true).eq("id",task.id));return null;});
-                throw new ProviderFailure("擦除结果已过期，请重试生成新的擦除结果。");
-            }
-            Path file=null;
-            try {
-                file=Files.createTempFile("ant-short-tv-subtitle-", ".mp4");
-                long size=client.downloadTo(task.outputUrl,file);storage.uploadFile(result.storagePath,file,"video/mp4");
-                owned(context,()->{result.fileSize=size;result.updatedAt=LocalDateTime.now();results.updateById(result);return null;});
-            } catch(java.io.IOException exception) {throw new IllegalStateException("擦除结果转存失败，可在任务中心重试。");}
-            finally {if(file!=null)try{Files.deleteIfExists(file);}catch(java.io.IOException ignored){}}
+            long size=storeVideo(context,task,result.storagePath);
+            owned(context,()->{result.fileSize=size;result.updatedAt=LocalDateTime.now();results.updateById(result);return null;});
         }
         var cover=covers.prepareProcessed(videos.selectById(source.taskId),result);
         owned(context,()->{
@@ -124,6 +119,48 @@ public class SubtitleEraseExecutionHandler extends AiExecutionHandler {
         });
         return new AiExecutionHandlerResult("AI_VIDEO_RESULT",result.id);
     }
+
+    private long storeVideo(AiExecutionContext context, SubtitleEraseTaskEntity task, String target) {
+        Instant expiry = task.outputExpiresAt == null ? Instant.EPOCH : task.outputExpiresAt.toInstant(ZoneOffset.UTC);
+        if (expiry.isAfter(Instant.now())) {
+            try {
+                var pulled = storage.pullGeneratedVideo(task.outputUrl, target, COS_POLL_TIMEOUT);
+                if (pulled != null) {
+                    LOG.info("Subtitle transfer task={} route=cos bytes={}", task.id, pulled.size());
+                    return pulled.size();
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("擦除结果转存已中断，可稍后重试。");
+            }
+        }
+        // A copy can finish before the worker records its size, even if the source has since expired.
+        if (!storage.isObjectMissing(target)) {
+            var stored = storage.metadata(target);
+            if (stored.size() <= 0 || !"video/mp4".equals(stored.contentType())) {
+                throw new IllegalStateException("已保存的擦除视频无效，无法继续发布。");
+            }
+            LOG.info("Subtitle transfer task={} route=recovered bytes={}", task.id, stored.size());
+            return stored.size();
+        }
+        if (!expiry.isAfter(Instant.now())) {
+            owned(context,()->{tasks.update(null,new UpdateWrapper<SubtitleEraseTaskEntity>().set("provider_failed",true).eq("id",task.id));return null;});
+            throw new ProviderFailure("擦除结果已过期，请重试生成新的擦除结果。");
+        }
+        LOG.warn("Subtitle transfer task={} route=fallback", task.id);
+        Path file = null;
+        try {
+            file = Files.createTempFile("ant-short-tv-subtitle-", ".mp4");
+            long size = client.downloadTo(task.outputUrl, file);
+            storage.uploadFile(target, file, "video/mp4");
+            return size;
+        } catch (java.io.IOException exception) {
+            throw new IllegalStateException("擦除结果转存失败，可在任务中心重试。");
+        } finally {
+            if (file != null) try { Files.deleteIfExists(file); } catch (java.io.IOException ignored) {}
+        }
+    }
+
     private void phase(AiExecutionContext context,String phase,int progress) {
         owned(context,()->{executions.update(null,new UpdateWrapper<AiExecutionTaskEntity>().set("phase",phase).set("progress",progress)
             .set("updated_at",LocalDateTime.now()).eq("id",context.task().id));return null;});

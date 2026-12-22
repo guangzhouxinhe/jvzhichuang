@@ -1,15 +1,26 @@
 package com.antshorttv.video;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 import static com.antshorttv.support.SessionTestSupport.authenticated;
 import com.antshorttv.execution.*;
+import com.antshorttv.storage.VideoOrigin;
 import com.antshorttv.support.SessionTestSupport;
+import com.qcloud.cos.COS;
+import com.qcloud.cos.model.GeneratePresignedUrlRequest;
+import com.qcloud.cos.model.GetObjectRequest;
 import com.fasterxml.jackson.databind.*;
 import com.jayway.jsonpath.JsonPath;
 import com.sun.net.httpserver.HttpServer;
+import java.io.InputStream;
 import java.net.InetSocketAddress;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.*;
 import java.util.*;
@@ -19,8 +30,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.*;
@@ -35,6 +48,9 @@ class SubtitleEraseWorkflowTest extends com.antshorttv.support.RegistrationTestS
     @MockBean AiExecutionPools pools;
     @MockBean MpsEnhanceClient enhancement;
     @Autowired com.antshorttv.storage.ObjectStorageService storage;
+    @Autowired VideoOrigin origin;
+    @Autowired COS cos;
+    @SpyBean MediaKitSubtitleClient mediaKit;
     private static final AtomicInteger submissions=new AtomicInteger(), downloads=new AtomicInteger(), users=new AtomicInteger();
     private static final AtomicBoolean failDownload=new AtomicBoolean(), failProvider=new AtomicBoolean();
     private static final AtomicReference<JsonNode> lastBody=new AtomicReference<>();
@@ -156,6 +172,103 @@ class SubtitleEraseWorkflowTest extends com.antshorttv.support.RegistrationTestS
             .with(authenticated(f.token)).header("X-Tenant-Id",f.tenant).header("Idempotency-Key",key))
             .andExpect(status().isOk()).andReturn();
     }
+    @Test void publishesCosPullWithoutDownloadingThroughTheWorker() throws Exception {
+        var f=fixture();
+        long execution=number(create(f,"{\"method\":\"AUTO\",\"quality\":\"PRO\"}","pull"),"$.data.executionId");
+        run(execution);
+        String source="https://video.example/clean?signature=a%252Fb%2Bz&expires=123";
+        jdbc.update("update subtitle_erase_task set output_url=?,output_expires_at=? where execution_id=?",
+            source,LocalDateTime.now(ZoneOffset.UTC).plusHours(1),execution);
+        doThrow(new AssertionError("Unexpected server download")).when(mediaKit).downloadTo(any(),any());
+        byte[] video="0000ftypisom-from-cos".getBytes(StandardCharsets.US_ASCII);
+        var staging=new AtomicReference<String>();
+        when(cos.generatePresignedUrl(any(GeneratePresignedUrlRequest.class),eq(true))).thenAnswer(call ->
+            new java.net.URL("https://offline-cos.example/"+call.<GeneratePresignedUrlRequest>getArgument(0).getKey()+"?auth=test"));
+        when(cos.getObject(any(GetObjectRequest.class))).thenAnswer(call -> {
+            GetObjectRequest range=call.getArgument(0);
+            assertThat(range.getKey()).isEqualTo(staging.get());
+            assertThat(range.getRange()).containsExactly(0,11);
+            return cos.getObject(range.getBucketName(),range.getKey());
+        });
+        var trigger=mock(HttpClient.class);
+        when(trigger.<InputStream>send(any(),any())).thenAnswer(call -> {
+            String key=call.<HttpRequest>getArgument(0).uri().getPath().substring(1);
+            staging.set(key);
+            mvc.perform(get("/api/public/"+key)).andExpect(status().isFound())
+                .andExpect(header().string("Location",source));
+            putStoredObject(key,video,"video/mp4");
+            var response=mock(HttpResponse.class);
+            when(response.statusCode()).thenReturn(302);
+            return response;
+        });
+        Object previous=ReflectionTestUtils.getField(origin,"http");
+        ReflectionTestUtils.setField(origin,"http",trigger);
+        try {run(execution);}
+        finally {ReflectionTestUtils.setField(origin,"http",previous);}
+        verify(mediaKit,never()).downloadTo(any(),any());
+        assertThat(storage.isObjectMissing(staging.get())).isTrue();
+        mvc.perform(get("/api/public/"+staging.get())).andExpect(status().isNotFound());
+        var result=jdbc.queryForMap("select * from ai_video_result where execution_id=?",execution);
+        assertThat(result.get("status")).isEqualTo("ACTIVE");
+        assertThat(result.get("file_size")).isEqualTo((long)video.length);
+        assertThat(result.get("cover_url")).isNotNull();
+        assertThat(storedObjectBytes((String)result.get("storage_path"))).isEqualTo(video);
+        assertThat(submissions.get()).isOne();
+    }
+
+    @Test void recoversStoredVideoEvenWhenTheProviderLinkHasExpired() throws Exception {
+        var f=fixture();
+        long execution=number(create(f,"{\"method\":\"AUTO\",\"quality\":\"PRO\"}","resume"),"$.data.executionId");
+        run(execution);
+        failDownload.set(true);
+        run(execution);
+        String path=jdbc.queryForObject("select storage_path from ai_video_result where execution_id=?",String.class,execution);
+        byte[] video="0000ftypisom-already-stored".getBytes(StandardCharsets.US_ASCII);
+        putStoredObject(path,video,"video/mp4");
+        jdbc.update("update subtitle_erase_task set output_expires_at=? where execution_id=?",LocalDateTime.now(ZoneOffset.UTC).minusMinutes(1),execution);
+        run(execution);
+        assertThat(jdbc.queryForObject("select status from ai_execution_task where id=?",String.class,execution)).isEqualTo("SUCCEEDED");
+        assertThat(jdbc.queryForObject("select file_size from ai_video_result where execution_id=?",Long.class,execution)).isEqualTo(video.length);
+        assertThat(submissions.get()).isOne();
+        assertThat(downloads.get()).isOne();
+    }
+
+    @Test void usesWorkerOnlyAfterCosPullFails() throws Exception {
+        var f=fixture();
+        long execution=number(create(f,"{\"method\":\"AUTO\",\"quality\":\"PRO\"}","fallback"),"$.data.executionId");
+        run(execution);
+        jdbc.update("update subtitle_erase_task set client_key='a' where execution_id=?",execution);
+        String source="https://video.example/clean?signature=offline";
+        jdbc.update("update subtitle_erase_task set output_url=?,output_expires_at=? where execution_id=?",
+            source,LocalDateTime.now(ZoneOffset.UTC).plusHours(1),execution);
+        doAnswer(call -> {
+            java.nio.file.Files.writeString(call.getArgument(1,java.nio.file.Path.class),"0000ftypisom");
+            return 12L;
+        }).when(mediaKit).downloadTo(eq(source),any());
+        when(cos.generatePresignedUrl(any(GeneratePresignedUrlRequest.class),eq(true)))
+            .thenThrow(new IllegalStateException("Origin unavailable"));
+        run(execution);
+        var calls=inOrder(cos,mediaKit);
+        calls.verify(cos).generatePresignedUrl(any(GeneratePresignedUrlRequest.class),eq(true));
+        calls.verify(mediaKit).downloadTo(eq(source),any());
+        assertThat(jdbc.queryForObject("select status from ai_execution_task where id=?",String.class,execution)).isEqualTo("SUCCEEDED");
+        assertThat(submissions.get()).isOne();
+    }
+
+    @Test void expiresMissingOutputWithoutDownloadingOrAutomaticallyResubmitting() throws Exception {
+        var f=fixture();
+        long execution=number(create(f,"{\"method\":\"AUTO\",\"quality\":\"PRO\"}","expired"),"$.data.executionId");
+        run(execution);
+        jdbc.update("update subtitle_erase_task set output_url=?,output_expires_at=? where execution_id=?",
+            "https://video.example/expired",LocalDateTime.now(ZoneOffset.UTC).minusMinutes(1),execution);
+        run(execution);
+        run(execution);
+        verify(mediaKit,never()).downloadTo(any(),any());
+        assertThat(jdbc.queryForObject("select status from ai_execution_task where id=?",String.class,execution)).isEqualTo("FAILED");
+        assertThat(jdbc.queryForObject("select count(*) from ai_video_result where execution_id=? and status='ACTIVE'",Long.class,execution)).isZero();
+        assertThat(submissions.get()).isOne();
+    }
+
     @Test void keepsOriginalAndPublishesOneNewVersionEvenAfterTransferFailureAndShowsItInTaskCenter() throws Exception {
         var f=fixture();String body="{\"method\":\"AUTO\",\"quality\":\"PRO\"}";
         var created=create(f,body,"request-1");long id=number(created,"$.data.id"), execution=number(created,"$.data.executionId");

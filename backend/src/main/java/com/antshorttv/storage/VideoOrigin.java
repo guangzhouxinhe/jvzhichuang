@@ -42,7 +42,7 @@ public class VideoOrigin {
     }
 
     // The browser never sees the staging key. Only the COS origin worker follows the redirect.
-    StoredObject pull(String url, String target, ObjectStorageService storage) throws InterruptedException {
+    StoredObject pull(String url, String target, ObjectStorageService storage, Duration pollTimeout) throws InterruptedException {
         String ticket = UUID.randomUUID().toString();
         String key = PREFIX + ticket + ".mp4";
         String bucket = properties.getBucket();
@@ -64,7 +64,7 @@ public class VideoOrigin {
             try (var ignored = response.body()) {
                 if (response.statusCode() != 302) throw new IllegalStateException("Origin unavailable");
             }
-            long deadline = System.nanoTime() + Duration.ofMinutes(3).toNanos();
+            long deadline = System.nanoTime() + pollTimeout.toNanos();
             while (System.nanoTime() < deadline) {
                 Thread.sleep(2000);
                 try {
