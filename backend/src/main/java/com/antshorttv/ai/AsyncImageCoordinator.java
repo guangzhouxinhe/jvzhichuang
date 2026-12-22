@@ -48,6 +48,7 @@ public class AsyncImageCoordinator {
         if (!enabled && agcloudStorage == null) return false;
         var route = router.route(modelId, AiCapability.IMAGE);
         return AgCloudAsyncImageProtocol.matches(route.provider().getCode(), route.model().getModelCode())
+            || GptProtoImageAdapter.matches(route.provider().getCode(), route.model().getModelCode())
             || enabled && providerId.equals(route.provider().getId());
     }
 
@@ -76,11 +77,14 @@ public class AsyncImageCoordinator {
         if(state==null) {
             var route=router.route(request.modelId(),AiCapability.IMAGE);
             boolean agcloud = AgCloudAsyncImageProtocol.matches(route.provider().getCode(), route.model().getModelCode());
-            if (!agcloud && (!enabled || !providerId.equals(route.provider().getId())))
+            boolean proto = GptProtoImageAdapter.matches(route.provider().getCode(), route.model().getModelCode());
+            if (!agcloud && !proto && (!enabled || !providerId.equals(route.provider().getId())))
                 throw failure("此服务商未启用异步生图。",null);
-            var source = agcloud ? agcloudStorage.source(context.task().id) : new AsyncImageSource(bucket,region,prefix);
-            if (agcloud) {
-                new AgCloudAsyncImageProtocol(json).body(route.model().getModelCode(),request.imageRequest());
+            var source = proto ? agcloudStorage.source(context.task().id, AsyncImageSource.GPTPROTO_PREFIX)
+                : agcloud ? agcloudStorage.source(context.task().id) : new AsyncImageSource(bucket,region,prefix);
+            if (agcloud || proto) {
+                if (proto) GptProtoImageAdapter.body(new AsyncImageProtocol(json), request.imageRequest());
+                else new AgCloudAsyncImageProtocol(json).body(route.model().getModelCode(),request.imageRequest());
                 agcloudStorage.validateReferences(request.imageRequest().referenceImages());
             }
             else new AsyncImageProtocol(json).body(route.model().getModelCode(),request.imageRequest());
@@ -98,7 +102,7 @@ public class AsyncImageCoordinator {
             store.correlate(context.task().id);
             claims.requireActive(context.claim());
             try {
-                var accepted = agcloud ? http.submit(snapshot.origin(), key, snapshot.modelCode(), request.imageRequest(),
+                var accepted = agcloud || proto ? http.submit(snapshot.origin(), key, snapshot.modelCode(), request.imageRequest(),
                     snapshot.providerCode(), "antv-image-" + context.task().id)
                     : http.submit(snapshot.origin(),key,snapshot.modelCode(),request.imageRequest());
                 // Save receipt even if the lease expired during HTTP; a new worker must not resubmit.
@@ -127,10 +131,11 @@ public class AsyncImageCoordinator {
             throw new AiExecutionDeferredException("等待下一次异步图片查询。");
         try {
             var snapshot = state.snapshot();
-            boolean agcloud = AgCloudAsyncImageProtocol.matches(snapshot.providerCode(), snapshot.modelCode());
+            boolean staged = AgCloudAsyncImageProtocol.matches(snapshot.providerCode(), snapshot.modelCode())
+                || GptProtoImageAdapter.matches(snapshot.providerCode(), snapshot.modelCode());
             String secret = secrets.requireDecrypted(snapshot.keyCipher());
             int remaining = store.remainingGenerationSeconds(state.executionId());
-            var poll = agcloud ? http.poll(snapshot.origin(), secret, state.taskId(), snapshot.providerCode(), remaining)
+            var poll = staged ? http.poll(snapshot.origin(), secret, state.taskId(), snapshot.providerCode(), remaining)
                 : http.poll(snapshot.origin(), secret, state.taskId(), remaining);
             if (store.generationTimedOut(state.executionId())) throw ImageGenerationTimeout.failure(state.callLogId());
             if(poll.result()==null || "processing".equals(poll.result().status())) {
@@ -138,14 +143,14 @@ public class AsyncImageCoordinator {
                 throw new AiExecutionDeferredException("图片仍在生成，稍后继续查询同一任务。");
             }
             if("failed".equals(poll.result().status())) {
-                if (agcloud && ImageGenerationTimeout.MESSAGE.equals(poll.result().error()))
+                if (staged && ImageGenerationTimeout.MESSAGE.equals(poll.result().error()))
                     throw ImageGenerationTimeout.failure(state.callLogId());
                 throw failure(com.antshorttv.storage.SensitiveValueRedactor.redact(poll.result().error()),state.callLogId());
             }
             var canonicalUrls=new java.util.ArrayList<String>();
             for(int i=0;i<poll.result().urls().size();i++) {
                 var source=state.snapshot().source();
-                if (agcloud) {
+                if (staged) {
                     canonicalUrls.add(agcloudStorage.stage(source, state.taskId(), i, poll.result().urls().get(i)));
                     continue;
                 }

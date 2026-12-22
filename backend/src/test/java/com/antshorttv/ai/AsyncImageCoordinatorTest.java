@@ -15,7 +15,8 @@ class AsyncImageCoordinatorTest {
         when(store.find(10L)).thenReturn(new AsyncImageTaskStore.State(10L,20L,"PROCESSING",snapshot(),id,
             Instant.now().plusSeconds(300),Instant.now().minusSeconds(1),null,30L,null));
         when(secrets.requireDecrypted("encrypted")).thenReturn("original-key");
-        when(http.poll("http://old-gateway","original-key",id)).thenReturn(new AsyncImageHttpClient.Poll(null,45,429));
+        when(store.remainingGenerationSeconds(10L)).thenReturn(90);
+        when(http.poll("http://old-gateway","original-key",id,90)).thenReturn(new AsyncImageHttpClient.Poll(null,45,429));
         var coordinator=new AsyncImageCoordinator(store,router,http,secrets,mock(AiCallLogWriter.class),
             mock(AiExecutionClaimService.class),new ObjectMapper(),true,"changed-123","ap-guangzhou","other/",3L);
         Instant before=Instant.now();

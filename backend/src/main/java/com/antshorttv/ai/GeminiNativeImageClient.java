@@ -70,7 +70,7 @@ final class GeminiNativeImageClient {
     void testConnection(AiProviderConfigEntity config, AiModelEntity model) {
         try {
             String code = modelCode(model);
-            if (AgCloudImageAdapter.CODE.equals(provider)) {
+            if (bearerCatalog()) {
                 JsonNode root = send(authorized(config, "/v1", "/models").timeout(Duration.ofSeconds(30)).GET().build());
                 for (JsonNode item : root.path("data")) if (code.equals(item.path("id").asText())) return;
                 throw new AiGatewayException(ErrorCode.AI_MODEL_NOT_FOUND, provider + " 模型列表中未找到配置的真实模型编码：" + code);
@@ -90,6 +90,10 @@ final class GeminiNativeImageClient {
         } catch (Exception e) { throw new AiGatewayException(ErrorCode.AI_PROVIDER_ERROR, "Gemini 模型查询失败：" + e.getClass().getSimpleName()); }
     }
 
+    private boolean bearerCatalog() {
+        return AgCloudImageAdapter.CODE.equalsIgnoreCase(provider) || GptProtoImageAdapter.CODE.equalsIgnoreCase(provider);
+    }
+
     private String modelCode(AiModelEntity model) {
         String code = model.getModelCode();
         if (code == null || !code.matches("[a-zA-Z0-9._-]+")) throw invalid("Gemini 真实模型编码不合法。");
@@ -103,7 +107,7 @@ final class GeminiNativeImageClient {
         base = base.replaceFirst("/v1(?:beta)?$", "");
         var request = HttpRequest.newBuilder(URI.create(base + version + suffix));
         String key = secrets.requireDecrypted(config.getApiKeyCipher());
-        return AgCloudImageAdapter.CODE.equals(provider) ? request.header("Authorization", "Bearer " + key)
+        return bearerCatalog() ? request.header("Authorization", "Bearer " + key)
             : request.header("x-goog-api-key", key);
     }
 

@@ -6,6 +6,7 @@ import java.util.Set;
 /** Validate against trusted route configuration, never infer trust from a returned image URL. */
 public record AsyncImageSource(String bucket, String region, String prefix) {
     static final String AGCLOUD_PREFIX = "materials/agcloud-generated/";
+    static final String GPTPROTO_PREFIX = "materials/gptproto-generated/";
     public AsyncImageSource {
         if (bucket == null || !bucket.matches("[a-z0-9][a-z0-9-]*-[0-9]+")
             || region == null || !region.matches("[a-z]+-[a-z]+(?:-[a-z]+)?")
@@ -16,12 +17,14 @@ public record AsyncImageSource(String bucket, String region, String prefix) {
 
     public String key(String url, String taskId, int index) {
         boolean agcloud = prefix.matches(AGCLOUD_PREFIX + "[1-9][0-9]*/");
-        if (taskId == null || !(agcloud ? AgCloudAsyncImageProtocol.validId(taskId) : taskId.matches("imgtask_[0-9a-f]{32}"))
+        boolean proto = prefix.matches(GPTPROTO_PREFIX + "[1-9][0-9]*/");
+        if (taskId == null || !(proto ? GptProtoImageAdapter.validId(taskId)
+            : agcloud ? AgCloudAsyncImageProtocol.validId(taskId) : taskId.matches("imgtask_[0-9a-f]{32}"))
             || index < 0 || index > 3)
             throw new IllegalArgumentException("异步图片任务或序号无效。");
         URI uri = URI.create(url);
         String host = bucket + ".cos." + region + ".myqcloud.com";
-        String expected = "/" + prefix + taskId + "-" + index + (agcloud ? "/original." : ".");
+        String expected = "/" + prefix + taskId + "-" + index + (agcloud || proto ? "/original." : ".");
         if (!"https".equals(uri.getScheme()) || !host.equals(uri.getHost()) || uri.getPort() != -1
             || uri.getRawUserInfo() != null || !signatureQuery(uri.getRawQuery()) || uri.getRawFragment() != null
             || uri.getRawPath() == null || !uri.getRawPath().startsWith(expected)

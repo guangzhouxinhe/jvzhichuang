@@ -28,16 +28,19 @@ public class AsyncImageHttpClient {
     public AsyncImageProtocol.Accepted submit(String origin, String key, String model, AiImageRequest image,
         String provider, String idempotencyKey) {
         boolean sp = AgCloudAsyncImageProtocol.matches(provider, model);
-        var body = sp ? agcloud.body(model, image) : protocol.body(model, image);
-        String path = sp ? AgCloudAsyncImageProtocol.PATH
+        boolean proto = GptProtoImageAdapter.matches(provider, model);
+        var body = proto ? GptProtoImageAdapter.body(protocol, image) : sp ? agcloud.body(model, image) : protocol.body(model, image);
+        String path = proto ? GptProtoImageAdapter.submitPath(body) : sp ? AgCloudAsyncImageProtocol.PATH
             : body.containsKey("images") ? "/v1/images/edits/async" : "/v1/images/generations/async";
         try {
-            var request = builder(origin, key, path).timeout(Duration.ofSeconds(sp ? 30 : ImageGenerationTimeout.SECONDS));
+            var request = builder(origin, key, path).timeout(Duration.ofSeconds(sp || proto ? 30 : ImageGenerationTimeout.SECONDS));
             if (sp) request.header("Idempotency-Key", idempotencyKey);
             var response = http.send(request.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build(),
-                sp ? limitedJson(64 * 1024) : HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() != 202) throw failure("异步提交返回 HTTP " + response.statusCode() + "，需核查受理结果后再决定是否重提。");
+                sp || proto ? limitedJson(64 * 1024) : HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 202 && !(proto && response.statusCode() == 200))
+                throw failure("异步提交返回 HTTP " + response.statusCode() + "，需核查受理结果后再决定是否重提。");
             var root = protocol.parse(response.body());
+            if (proto) return GptProtoImageAdapter.accepted(root);
             return sp ? agcloud.accepted(root, Instant.now()) : protocol.accepted(root, Instant.now());
         } catch (AiGatewayException failure) { throw failure; }
         catch (java.net.http.HttpTimeoutException failure) { throw ImageGenerationTimeout.failure(null); }
@@ -55,10 +58,12 @@ public class AsyncImageHttpClient {
 
     public Poll poll(String origin, String key, String taskId, String provider, int remainingSeconds) {
         boolean sp = AgCloudImageAdapter.CODE.equalsIgnoreCase(provider);
+        boolean proto = GptProtoImageAdapter.CODE.equalsIgnoreCase(provider);
         try {
-            var response = http.send(builder(origin, key, sp ? agcloud.path(taskId) : protocol.path(taskId))
+            String path = proto ? GptProtoImageAdapter.pollPath(taskId) : sp ? agcloud.path(taskId) : protocol.path(taskId);
+            var response = http.send(builder(origin, key, path)
                 .timeout(Duration.ofSeconds(Math.max(1, Math.min(30, remainingSeconds)))).GET().build(),
-                sp ? limitedJson(32 * 1024 * 1024) : HttpResponse.BodyHandlers.ofString());
+                proto ? limitedJson(256 * 1024) : sp ? limitedJson(32 * 1024 * 1024) : HttpResponse.BodyHandlers.ofString());
             int status = response.statusCode();
             int delay = 3;
             try { delay = Math.max(3, Math.min(300, Integer.parseInt(response.headers().firstValue("Retry-After").orElse("3")))); }
@@ -66,6 +71,10 @@ public class AsyncImageHttpClient {
             if (status == 408 || status == 429 || status >= 500) return new Poll(null, Math.max(delay, 10), status);
             if (status != 200) throw failure("异步查询返回 HTTP " + status + "，请核查任务和提交凭据。");
             var root = protocol.parse(response.body());
+            if (proto) {
+                if (root.path("code").asInt() == 429) return new Poll(null, Math.max(delay, 10), 429);
+                return new Poll(GptProtoImageAdapter.result(taskId, root), delay, status);
+            }
             return new Poll(sp ? agcloud.result(taskId, root) : protocol.result(taskId, root), delay, status);
         } catch (AiGatewayException failure) { throw failure; }
         catch (InterruptedException failure) { Thread.currentThread().interrupt(); throw failure("异步查询被中断。"); }
@@ -88,7 +97,7 @@ public class AsyncImageHttpClient {
                     if (size <= maxBytes) body.onNext(buffers);
                     else {
                         subscription.cancel();
-                        body.onError(failure("AGCloud 异步查询响应超过大小限制。"));
+                        body.onError(failure("异步生图响应超过大小限制。"));
                     }
                 }
                 public void onError(Throwable error) { body.onError(error); }

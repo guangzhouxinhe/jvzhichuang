@@ -15,6 +15,28 @@ class AsyncImageAdmissionTest {
     @Autowired AiConcurrencyConfigService config;
     @Autowired AsyncImageTaskStore images;
 
+    @Test void tenSunburstPredictionsBlockAnEleventhButCanStillPoll() {
+        var previous=config.current();
+        try {
+            config.save(new AiConcurrencySettings(previous.teamTextLimit(),10,previous.teamVideoLimit(),10,
+                previous.providerLimit(),previous.textWorkers(),previous.imageWorkers(),previous.videoSubmitWorkers(),previous.videoQueryWorkers()));
+            AiExecutionTaskEntity last = null;
+            for (int i=0;i<10;i++) {
+                last=create(982101L,982102L);
+                var claimed=claim(last);
+                assertThat(claimed).isNotNull();
+                images.begin(last.id,claimed.attemptId(),new AsyncImageTaskStore.Snapshot("https://gptproto.com","cipher",
+                    982102L,982103L,"GPTPROTO_IMAGE","gpt-image-2.5-sunburst","source-123","ap-guangzhou",
+                    "materials/gptproto-generated/"+last.id+"/"));
+                images.accept(last.id,"prediction-"+i,Instant.now().plusSeconds(120),Instant.now());
+                claims.defer(last.id,claimed.attemptId(),claimed.claimToken(),"PENDING","poll",LocalDateTime.now().minusSeconds(1),LocalDateTime.now());
+            }
+            assertThat(claim(create(982101L,982104L))).isNull();
+            assertThat(claim(create(982105L,982102L))).isNull();
+            assertThat(claim(last)).isNotNull();
+        } finally { config.save(previous); }
+    }
+
     @Test void pendingUpstreamImageKeepsQuotaButCanContinuePolling() {
         var previous=config.current();
         try {

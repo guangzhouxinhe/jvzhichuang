@@ -37,7 +37,11 @@ class AgCloudAsyncImageStorage {
     }
 
     AsyncImageSource source(Long executionId) {
-        return new AsyncImageSource(properties.getBucket(), properties.getRegion(), AsyncImageSource.AGCLOUD_PREFIX + executionId + "/");
+        return source(executionId, AsyncImageSource.AGCLOUD_PREFIX);
+    }
+
+    AsyncImageSource source(Long executionId, String prefix) {
+        return new AsyncImageSource(properties.getBucket(), properties.getRegion(), prefix + executionId + "/");
     }
 
     void validateReferences(java.util.List<String> references) {
@@ -53,7 +57,7 @@ class AgCloudAsyncImageStorage {
                 || uri.getRawFragment() != null || uri.getPort() != -1
                 || !(cosHost.equalsIgnoreCase(uri.getHost()) || cdnHost != null && cdnHost.equalsIgnoreCase(uri.getHost()))) {
                 throw new AiGatewayException(com.antshorttv.common.ErrorCode.VALIDATION_ERROR,
-                    "AGCloud 参考图必须来自项目对象存储或为内嵌图片。");
+                    "参考图必须来自项目对象存储或为内嵌图片。");
             }
         }
     }
@@ -133,5 +137,5 @@ class AgCloudAsyncImageStorage {
         throw new UnknownHostException("No supported public address for AGCloud output");
     }
 
-    private static IOException invalid() { return new IOException("AGCloud 图片无效或超过下载限制。"); }
+    private static IOException invalid() { return new IOException("图片无效或超过下载限制。"); }
 }

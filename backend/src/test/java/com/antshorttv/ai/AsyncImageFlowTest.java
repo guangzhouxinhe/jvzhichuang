@@ -35,7 +35,7 @@ class AsyncImageFlowTest {
         String id="imgtask_0123456789abcdef0123456789abcdef";
         String url="https://source-123.cos.ap-guangzhou.myqcloud.com/images/"+id+"-0.png";
         when(http.submit(anyString(),anyString(),anyString(),any())).thenReturn(new AsyncImageProtocol.Accepted(id,Instant.now().plusSeconds(600).getEpochSecond()));
-        when(http.poll("http://gateway","original-key",id)).thenReturn(new AsyncImageHttpClient.Poll(new AsyncImageProtocol.Result("completed",List.of(url),null),3,200));
+        when(http.poll(eq("http://gateway"),eq("original-key"),eq(id),anyInt())).thenReturn(new AsyncImageHttpClient.Poll(new AsyncImageProtocol.Result("completed",List.of(url),null),3,200));
         var request=AiInvocationRequest.image().tenantId(978001L).userId(978001L).modelId(978002L)
             .executionId(task.id).attemptId(claim.attemptId()).executionVersion(1).phase("SUBMIT")
             .businessSceneCode("CHARACTER").imageRequest(new AiImageRequest("sphere",null,null,"1:1",1,List.of())).build();
@@ -53,6 +53,6 @@ class AsyncImageFlowTest {
         assertThat(jdbc.queryForObject("select status from ai_call_log where id=?",String.class,result.callLogId())).isEqualTo("SUCCESS");
         assertThat(jdbc.queryForObject("select external_task_id from ai_execution_attempt where id=?",String.class,claim.attemptId())).isEqualTo(id);
         verify(http,times(1)).submit(anyString(),anyString(),anyString(),any());
-        verify(http,times(1)).poll(anyString(),anyString(),anyString());
+        verify(http,times(1)).poll(anyString(),anyString(),anyString(),anyInt());
     }
 }

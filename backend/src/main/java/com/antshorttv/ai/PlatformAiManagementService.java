@@ -191,7 +191,8 @@ public class PlatformAiManagementService {
         String message;
         if (config == null || !"ENABLED".equals(config.getStatus())) {
             message = "服务配置不可用。";
-        } else if (AgCloudImageAdapter.CODE.equalsIgnoreCase(provider.getCode())) {
+        } else if (AgCloudImageAdapter.CODE.equalsIgnoreCase(provider.getCode())
+            || GptProtoImageAdapter.CODE.equalsIgnoreCase(provider.getCode())) {
             try {
                 AiModelEntity model = aiModelMapper.selectOne(new LambdaQueryWrapper<AiModelEntity>()
                     .eq(AiModelEntity::getProviderId, provider.getId())
@@ -199,11 +200,11 @@ public class PlatformAiManagementService {
                     .orderByDesc(AiModelEntity::getSort)
                     .orderByDesc(AiModelEntity::getId)
                     .last("limit 1"));
-                if (model == null) throw new AiGatewayException(ErrorCode.AI_MODEL_NOT_FOUND, "AGCloud 尚未配置生图模型。");
-                new GeminiNativeImageClient(aiSecretCodec, new com.fasterxml.jackson.databind.ObjectMapper(), AgCloudImageAdapter.CODE)
+                if (model == null) throw new AiGatewayException(ErrorCode.AI_MODEL_NOT_FOUND, "尚未配置生图模型。");
+                new GeminiNativeImageClient(aiSecretCodec, new com.fasterxml.jackson.databind.ObjectMapper(), provider.getCode())
                     .testConnection(config, model);
                 status = "SUCCESS";
-                message = "AGCloud 连接、鉴权及模型可见性通过；未发起生图，生成能力仍需实际验证。";
+                message = provider.getName() + " 连接、鉴权及模型可见性通过；未发起生图，生成能力仍需实际验证。";
             } catch (Exception exception) {
                 message = exception.getMessage() == null ? "连接测试失败。" : exception.getMessage();
             }
