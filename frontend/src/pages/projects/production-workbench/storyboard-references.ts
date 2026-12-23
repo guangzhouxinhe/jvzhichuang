@@ -432,3 +432,8 @@ export const withPromptToolReferences = (
       ? block.slice(0, block.lastIndexOf('\n')).trimEnd() : block),
   } : node) };
 };
+export const originalReferenceImageUrl = (url: string) =>
+  url.replace(
+    /^(\/api\/projects\/\d+\/ai-image-results\/\d+)\/(?:thumbnail|display|image|file)(?:\?.*)?$/,
+    '$1/download',
+  );

@@ -68,7 +68,7 @@ type Props = {
   aspectRatio?: string;
   editor: StoryboardEditorController;
   promptFor: (shot: StoryboardShot) => StoryboardPromptDocument;
-  promptOptions: (shot: StoryboardShot) => Pick<PromptEditorProps, 'characters' | 'referenceThumbnails' | 'renderReferencePicker'>;
+  promptOptions: (shot: StoryboardShot) => Pick<PromptEditorProps, 'characters' | 'referenceThumbnails' | 'referenceOriginals' | 'renderReferencePicker'>;
   uploaded: (node: Extract<StoryboardPromptDocument['nodes'][number], { type: 'mention' }>) => void;
   onShotPatch: (id: number, patch: Partial<StoryboardShot>) => void;
   onBack: (id?: number, position?: number) => void;

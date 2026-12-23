@@ -1,4 +1,4 @@
-import { Popover, Tabs } from 'antd';
+import { Image, Popover, Tabs } from 'antd';
 import ClockIcon from '@ant-design/icons/ClockCircleOutlined';
 import FontSizeOutlined from '@ant-design/icons/FontSizeOutlined';
 import VideoCameraAddOutlined from '@ant-design/icons/VideoCameraAddOutlined';
@@ -18,7 +18,7 @@ import {
   useState,
 } from 'react';
 import type { CharacterAsset, StoryboardAssetReference, StoryboardInternalShot, StoryboardPromptDocument, StoryboardPromptNode } from './service';
-import { parsePastedPrompt, promptNodeText } from './storyboard-references';
+import { originalReferenceImageUrl, parsePastedPrompt, promptNodeText } from './storyboard-references';
 import { promptLength, type PromptRange } from './prompt-assistant-document';
 
 type PromptReferenceOption = Extract<StoryboardPromptNode, { type: 'mention' }>;
@@ -187,6 +187,11 @@ const createPromptMention = (node: PromptReferenceOption) => {
   return mention;
 };
 
+const imageMentionAt = (target: EventTarget | null) =>
+  target instanceof Element
+    ? target.closest<HTMLElement>('[data-image-preview]')
+    : null;
+
 const MaterialPromptEditor = ({
   ref,
   onContinue,
@@ -203,6 +208,7 @@ const MaterialPromptEditor = ({
   document,
   readOnly = false,
   referenceThumbnails,
+  referenceOriginals,
   renderReferencePicker,
   onChange,
   onCommit,
@@ -224,6 +230,7 @@ const MaterialPromptEditor = ({
   document?: StoryboardPromptDocument | null;
   readOnly?: boolean;
   referenceThumbnails: ReadonlyMap<string, string>;
+  referenceOriginals?: ReadonlyMap<string, string>;
   renderReferencePicker: (
     onSelect: (reference: PromptReferenceOption) => void,
     onVoice: (character: { id: number; name: string }) => void,
@@ -234,6 +241,8 @@ const MaterialPromptEditor = ({
   onBlur: () => void;
 }) => {
   const editorRef = useRef<HTMLDivElement>(null);
+  const [imagePreview, setImagePreview] = useState<{ src: string; alt: string; identity: string; open: boolean }>();
+  const previewCaret = useRef<Range | null>(null);
   const initializedKey = useRef('');
   const identity = `${projectId ?? ''}:${storyboardId ?? ''}`;
   const initializedIdentity = useRef(identity);
@@ -402,11 +411,31 @@ const MaterialPromptEditor = ({
     editorRef.current
       ?.querySelectorAll<HTMLElement>('[data-media-type="IMAGE"]')
       .forEach((mention) => {
-        const thumbnail = referenceThumbnails.get(
-          `${mention.dataset.sourceType}:${mention.dataset.sourceId}`,
-        ) || (projectId && mention.dataset.sourceType === 'VIDEO_FRAME'
+        const key = `${mention.dataset.sourceType}:${mention.dataset.sourceId}`;
+        const thumbnail = referenceThumbnails.get(key) || (projectId && mention.dataset.sourceType === 'VIDEO_FRAME'
           ? `/api/projects/${projectId}/ai-image-results/${mention.dataset.sourceId}/thumbnail` : undefined);
+        const setPreviewSource = (src?: string) => {
+          if (src) {
+            mention.dataset.imagePreview = originalReferenceImageUrl(referenceOriginals?.get(key) || src);
+            mention.tabIndex = 0;
+            mention.setAttribute('role', 'button');
+            mention.setAttribute('aria-haspopup', 'dialog');
+            mention.setAttribute('aria-label', `${mention.title} · 查看大图`);
+          } else {
+            delete mention.dataset.imagePreview;
+            mention.removeAttribute('tabindex');
+            mention.removeAttribute('aria-haspopup');
+            if (mention.dataset.bindingSource === 'FORMAL') {
+              mention.setAttribute('role', 'note');
+              mention.setAttribute('aria-label', mention.title);
+            } else {
+              mention.removeAttribute('role');
+              mention.removeAttribute('aria-label');
+            }
+          }
+        };
         let image = mention.querySelector('img');
+        setPreviewSource(thumbnail);
         if (!thumbnail) {
           image?.remove();
           return;
@@ -421,12 +450,25 @@ const MaterialPromptEditor = ({
           image.draggable = false;
           image.loading = 'lazy';
           image.decoding = 'async';
-          image.onerror = () => image?.remove();
           mention.prepend(image);
         }
+        image.onerror = () => {
+          image?.remove();
+          setPreviewSource(undefined);
+        };
         image.src = thumbnail;
       });
-  }, [renderedKey, referenceThumbnails, projectId, identity]);
+  }, [renderedKey, referenceThumbnails, referenceOriginals, projectId, identity]);
+
+  const openImagePreview = (mention: HTMLElement) => {
+    const src = mention.dataset.imagePreview;
+    if (!src || composing.current) return;
+    const selection = window.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    previewCaret.current = range && editorRef.current?.contains(range.commonAncestorContainer)
+      ? range.cloneRange() : null;
+    setImagePreview({ src, alt: mention.dataset.displayName || '', identity, open: true });
+  };
 
   const readNodes = (root: Node | null) => {
     const nodes: StoryboardPromptNode[] = [];
@@ -701,7 +743,16 @@ const MaterialPromptEditor = ({
         }}
         onKeyUp={rememberCaret}
         onMouseUp={rememberCaret}
+        onMouseDown={(event) => {
+          if (event.button === 0 && imageMentionAt(event.target)) event.preventDefault();
+        }}
         onKeyDown={(event) => {
+          const mention = imageMentionAt(event.target);
+          if (mention && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault();
+            openImagePreview(mention);
+            return;
+          }
           if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof HTMLElement && event.target.dataset.promptTool) {
             event.preventDefault();
             event.target.click();
@@ -720,6 +771,11 @@ const MaterialPromptEditor = ({
           }
         }}
         onClick={event => {
+          const mention = imageMentionAt(event.target);
+          if (mention) {
+            openImagePreview(mention);
+            return;
+          }
           if (readOnly || composing.current) return;
           const editor = editorRef.current;
           const element = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-prompt-tool]') : null;
@@ -738,7 +794,8 @@ const MaterialPromptEditor = ({
         }}
         onWheel={() => { if (session && !toolEdit) finishSession('dismiss'); }}
         onFocus={onFocus}
-        onBlur={() => {
+        onBlur={(event) => {
+          if (imagePreview?.open || event.currentTarget.contains(event.relatedTarget)) return;
           if (!activeSession.current) onBlur();
         }}
         className="storyboard-prompt-editor"
@@ -750,6 +807,26 @@ const MaterialPromptEditor = ({
           lineHeight: 1.7,
         }}
       />
+      {imagePreview?.identity === identity && (
+        <Image.PreviewGroup
+          items={[{ src: imagePreview.src, alt: imagePreview.alt }]}
+          preview={{
+            open: imagePreview.open,
+            mask: { enabled: true, closable: true },
+            onOpenChange: (open) => {
+              if (!open) setImagePreview(previous => previous && { ...previous, open: false });
+            },
+            afterOpenChange: (open) => {
+              if (open) return;
+              setImagePreview(previous => previous?.open ? previous : undefined);
+              const range = previewCaret.current;
+              previewCaret.current = null;
+              if (range && window.document.activeElement === editorRef.current &&
+                  editorRef.current?.contains(range.commonAncestorContainer)) selectRange(range);
+            },
+          }}
+        />
+      )}
       <span
         style={{
           position: 'absolute',

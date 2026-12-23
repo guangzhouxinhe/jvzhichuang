@@ -950,8 +950,16 @@ const ProductionWorkbenchStoryboard = () => {
     uploadedImageReferences,
   ]);
 
-  const referenceThumbnails = useMemo(() => {
+  const { referenceThumbnails, referenceOriginals } = useMemo(() => {
     const thumbnails = new Map<string, string>();
+    const originals = new Map<string, string>();
+    const addImage = (key: string, thumbnail?: string | null, original?: string | null) => {
+      const source = thumbnail || original;
+      if (!source) return;
+      thumbnails.set(key, source);
+      if (original) originals.set(key, original);
+      else originals.delete(key);
+    };
     for (const reference of referenceOptions.IMAGE) {
       if (reference.sourceType === 'IMAGE_MATERIAL') {
         thumbnails.set(
@@ -961,16 +969,18 @@ const ProductionWorkbenchStoryboard = () => {
       }
     }
     for (const storyboard of workspace.storyboards) {
-      const thumbnail =
-        storyboard.firstFrameThumbnailUrl ||
-        selectedFirstFrame(storyboard.id)?.thumbnailUrl;
-      if (thumbnail)
-        thumbnails.set(`STORYBOARD_FIRST_FRAME:${storyboard.id}`, thumbnail);
+      const selectedFrame = selectedFirstFrame(storyboard.id);
+      addImage(
+        `STORYBOARD_FIRST_FRAME:${storyboard.id}`,
+        storyboard.firstFrameThumbnailUrl || selectedFrame?.thumbnailUrl,
+        storyboard.firstFrameUrl || selectedFrame?.imageUrl,
+      );
       for (const reference of storyboard.assetReferences || []) {
-        if (reference.variantId && reference.imageThumbnailUrl) {
-          thumbnails.set(
+        if (reference.variantId) {
+          addImage(
             `ASSET_VISUAL_VARIANT:${reference.variantId}`,
             reference.imageThumbnailUrl,
+            reference.imageUrl,
           );
         }
       }
@@ -981,15 +991,16 @@ const ProductionWorkbenchStoryboard = () => {
         asset.visual?.selectedVariant,
         ...(asset.visual?.variants || []),
       ]) {
-        if (variant?.currentImageThumbnailUrl) {
-          thumbnails.set(
+        if (variant) {
+          addImage(
             `ASSET_VISUAL_VARIANT:${variant.id}`,
             variant.currentImageThumbnailUrl,
+            variant.currentImageUrl,
           );
         }
       }
     }
-    return thumbnails;
+    return { referenceThumbnails: thumbnails, referenceOriginals: originals };
   }, [
     characters,
     scenes,
@@ -2518,6 +2529,7 @@ const ProductionWorkbenchStoryboard = () => {
         episodes: workspace.episodes || [],
         referenceOptions,
         referenceThumbnails,
+        referenceOriginals,
         model: selectedVideoModel?.name || '未配置视频模型',
         modelId: selectedModelId,
         videoModels,
@@ -3206,7 +3218,7 @@ const ProductionWorkbenchStoryboard = () => {
           videoControls={{ models: videoModels, modelId: selectedModelId, changeModel: changeSelectedModel,
             canEdit: project?.capabilities?.canEdit === true, save: videoSettings.save, statuses: videoSettings.status,
             preview: previewVideoOperations, generate: generateVideo, audio: referenceOptions.AUDIO }}
-          promptOptions={(shot) => ({ characters, referenceThumbnails,
+          promptOptions={(shot) => ({ characters, referenceThumbnails, referenceOriginals,
             renderReferencePicker: (onSelect, onVoice) => <StoryboardPromptReferencePicker
               projectId={projectId} storyboardId={shot.id} storyboardNo={shot.storyboardNo || shot.shotNo}
               promptNodes={draftStore.get(shot.id)?.promptDocument?.nodes} assetReferences={shot.assetReferences}

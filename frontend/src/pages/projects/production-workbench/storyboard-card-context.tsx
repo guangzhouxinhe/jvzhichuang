@@ -18,6 +18,7 @@ type Resources = {
   characters: CharacterAsset[]; scenes: SceneAsset[]; props: PropAsset[]; episodes: ScriptEpisode[];
   referenceOptions: Record<'IMAGE' | 'VIDEO' | 'AUDIO', Reference[]>;
   referenceThumbnails: ReadonlyMap<string, string>;
+  referenceOriginals?: ReadonlyMap<string, string>;
   model: string; modelId?: number; videoModels?: ProjectModelOption[]; onModelChange?: (id: number) => void; aspectRatio?: string; modelConstraints?: ProjectModelOption['constraints'];
 };
 type ProviderProps = {
@@ -127,7 +128,7 @@ export function StoryboardCardProvider(input: ProviderProps) {
   const referenceThumbnails = stableThumbnails.current;
   const shared = useMemo(() => ({ ...resources, referenceOptions, referenceThumbnails, generatingReferenceKeys: assets.generating }), [
     resources.projectId, resources.canCaptureVideo, resources.canExtractAudio, resources.characters, resources.scenes, resources.props,
-    resources.episodes, referenceOptions, referenceThumbnails, resources.model, resources.modelId, resources.videoModels, resources.onModelChange, resources.aspectRatio, resources.modelConstraints, assets.generating,
+    resources.episodes, referenceOptions, referenceThumbnails, resources.referenceOriginals, resources.model, resources.modelId, resources.videoModels, resources.onModelChange, resources.aspectRatio, resources.modelConstraints, assets.generating,
   ]);
   return <ScopeContext.Provider value={scope}><ResourceContext.Provider value={shared}>
     <PromptAssistantProvider key={input.projectId} projectId={input.projectId}>{input.children}</PromptAssistantProvider>
