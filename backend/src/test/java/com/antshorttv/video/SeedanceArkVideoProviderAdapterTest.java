@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class SeedanceArkVideoProviderAdapterTest {
@@ -97,6 +98,39 @@ class SeedanceArkVideoProviderAdapterTest {
             assertThat(requestBody.get().path("content")).hasSize(1);
             assertThat(requestBody.get().at("/content/0/type").asText()).isEqualTo("text");
             assertThat(requestBody.get().at("/content/0/text").asText()).isEqualTo("王大山在卧室醒来");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "VOLCENGINE_ARK, SEEDANCE_2_6_FLASH, 1080p, true",
+        "VOLCENGINE_ARK, SEEDANCE_2_6_FLASH, 720p, false",
+        "VOLCENGINE_ARK, SEEDANCE_2_6, 1080p, false",
+        "VOLCENGINE_ARK_XINJI, SEEDANCE_2_6_FLASH, 1080p, false"
+    })
+    void enablesHighBitrateOnlyForOfficialFlashAt1080p(
+        String providerCode, String modelCode, String resolution, boolean high
+    ) throws Exception {
+        AtomicReference<JsonNode> requestBody = new AtomicReference<>();
+        HttpServer server = server(exchange -> {
+            requestBody.set(objectMapper.readTree(exchange.getRequestBody().readAllBytes()));
+            writeJson(exchange, 200, "{\"id\":\"ark-task\",\"status\":\"queued\"}");
+        });
+        try {
+            var adapter = new SeedanceArkVideoProviderAdapter(secretCodec, objectMapper) {
+                @Override
+                public String providerCode() {
+                    return providerCode;
+                }
+            };
+            var videoModel = model("ep-test");
+            videoModel.setCode(modelCode);
+            var task = multimodalTask();
+            task.resolution = resolution;
+            adapter.submit(config(server), videoModel, task, "bitrate-check");
+            assertThat(requestBody.get().path("bitrate_mode").asText(null)).isEqualTo(high ? "high" : null);
         } finally {
             server.stop(0);
         }
