@@ -437,7 +437,10 @@ const StoryboardCardView = ({
     assistantTarget.current.mounted = true;
     return () => { assistantTarget.current.mounted = false; };
   }, []);
-  const warnings = item.shotPlan?.warnings ?? [];
+  const warnings =
+    item.shotPlan?.warnings?.filter(
+      (warning) => warning.code !== 'PLAIN_CHARACTER_NAME',
+    ) ?? [];
   const characterNames = splitNames(item.characters);
   const suggestedCharacter = characterNames.length
     ? undefined
