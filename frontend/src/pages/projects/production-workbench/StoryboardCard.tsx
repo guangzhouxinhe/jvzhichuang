@@ -525,6 +525,7 @@ const StoryboardCardView = ({
   ) => (
     <StoryboardPromptReferencePicker
       projectId={projectId}
+      episodeNo={item.episodeNo}
       storyboardId={item.id}
       promptNodes={draft.promptDocument?.nodes}
       assetReferences={item.assetReferences}

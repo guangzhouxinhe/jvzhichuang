@@ -19,7 +19,7 @@ const variantsFor = (asset: CharacterAsset | SceneAsset | PropAsset) => [...new 
   .map((variant) => [variant.id, variant])).values()];
 
 export default function StoryboardPromptReferencePicker({
-  projectId, storyboardId, storyboardNo, promptNodes = [], assetReferences,
+  projectId, storyboardId, storyboardNo, episodeNo, promptNodes = [], assetReferences,
   characters, scenes, props, references, thumbnails, onSelect, onVoice, onLoadVariants,
 }: {
   projectId: number;
@@ -27,6 +27,7 @@ export default function StoryboardPromptReferencePicker({
   promptNodes?: StoryboardPromptNode[];
   assetReferences?: PromptVoiceBinding[];
   storyboardNo: number;
+  episodeNo?: number;
   characters: CharacterAsset[];
   scenes: SceneAsset[];
   props: PropAsset[];
@@ -40,6 +41,7 @@ export default function StoryboardPromptReferencePicker({
   ) => Promise<void>;
 }) {
   const [assetKey, setAssetKey] = useState<string>();
+  const [category, setCategory] = useState<AssetType | 'ALL'>('ALL');
   const [loadingKey, setLoadingKey] = useState<string>();
   const [activeTab, setActiveTab] = useState('IMAGE');
   const [voiceCharacterId, setVoiceCharacterId] = useState<number>();
@@ -52,7 +54,12 @@ export default function StoryboardPromptReferencePicker({
     ...characters.map((asset) => ({ asset, type: 'CHARACTER' as const, label: '角色' })),
     ...scenes.map((asset) => ({ asset, type: 'SCENE' as const, label: '场景' })),
     ...props.map((asset) => ({ asset, type: 'PROP' as const, label: '道具' })),
-  ].map((entry) => ({ ...entry, key: `${entry.type}:${entry.asset.id}` }));
+  ].filter(entry => category === 'ALL' || entry.type === category)
+    .map(entry => ({
+      ...entry, key: `${entry.type}:${entry.asset.id}`,
+      current: episodeNo !== undefined && entry.asset.visualSummary?.episodeNos?.includes(episodeNo),
+    }))
+    .sort((a, b) => Number(!!b.current) - Number(!!a.current));
   const selected = assets.find((entry) => entry.key === assetKey);
   const load = async (key: string, current = 1) => {
     const entry = assets.find((candidate) => candidate.key === key);
@@ -77,17 +84,28 @@ export default function StoryboardPromptReferencePicker({
       status: variant.generationStatus === 'GENERATING' ? '生成中'
         : variant.generationStatus === 'FAILED' ? '生成失败' : '暂无可用图片',
     }))
-    : references.IMAGE.map((reference) => {
-      const entry = assets.find(({ type, asset }) =>
-        type === reference.assetType && asset.id === reference.assetId);
-      const variant = entry && variantsFor(entry.asset).find((candidate) => candidate.id === reference.variantId);
-      return {
-        reference: entry && variant ? {
-          ...reference, displayName: labelFor(entry.asset.name, variant.name),
-        } : reference,
-        thumbnail: variant?.currentImageThumbnailUrl || thumbnails?.get(`${reference.sourceType}:${reference.sourceId}`),
-      };
+    : assets.flatMap<ReferenceChoice>(({ asset, type }) => {
+      const loaded = asset.visual?.primaryVariant ?? asset.visual?.variants.find(v => v.primary);
+      if (loaded && (!loaded.usable || !loaded.currentImageResultId || !loaded.currentImageUrl)) return [];
+      const primary = loaded ?? asset.visualSummary?.primaryImage;
+      if (!primary) return [];
+      return [{
+        reference: {
+          type: 'mention', mediaType: 'IMAGE', sourceType: 'ASSET_VISUAL_VARIANT',
+          sourceId: primary.id, assetType: type, assetId: asset.id, variantId: primary.id,
+          displayName: labelFor(asset.name, primary.name),
+        },
+        thumbnail: loaded?.currentImageThumbnailUrl || asset.visualSummary?.primaryImage?.thumbnail
+          || thumbnails?.get(`ASSET_VISUAL_VARIANT:${primary.id}`),
+      }];
     });
+  if (!selected && category === 'ALL') {
+    for (const reference of references.IMAGE) {
+      if (reference.sourceType !== 'ASSET_VISUAL_VARIANT') {
+        imageChoices.push({ reference, thumbnail: thumbnails?.get(`${reference.sourceType}:${reference.sourceId}`) });
+      }
+    }
+  }
   const visual = selected?.asset.visual;
   const hasMore = visual && (visual.current || 1) * (visual.pageSize || 20)
     < (visual.total ?? visual.variantCount);
@@ -125,19 +143,31 @@ export default function StoryboardPromptReferencePicker({
           label: { IMAGE: '图片', VIDEO: '视频', AUDIO: '音频' }[mediaType],
           children: mediaType === 'IMAGE' ? (
             <Flex vertical gap={8}>
+              <Flex gap={6}>
+              <Select<AssetType | 'ALL'> aria-label="资产分类" value={category}
+                style={{ width: 84, flexShrink: 0 }}
+                options={[
+                  { value: 'ALL', label: '全部' }, { value: 'CHARACTER', label: '角色' },
+                  { value: 'SCENE', label: '场景' }, { value: 'PROP', label: '道具' },
+                ]}
+                onChange={value => { setCategory(value); setAssetKey(undefined); }} />
               <Select
                 aria-label={`分镜${storyboardNo}参考图项目资产`}
-                placeholder="选择角色、场景或道具，查看参考图"
+                placeholder="搜索资产或选择造型"
                 value={assetKey}
                 allowClear
-                showSearch={{ optionFilterProp: 'label' }}
-                options={assets.map(({ key, asset, label }) => ({ value: key, label: `${label} · ${asset.name}` }))}
+                showSearch={{ optionFilterProp: 'search' }}
+                options={assets.map(({ key, asset, label }) => ({
+                  value: key, label: `${label} · ${asset.name}`,
+                  search: [label, asset.name, ...('aliases' in asset ? asset.aliases ?? [] : [])].join(' '),
+                }))}
                 onChange={(key?: string) => {
                   setAssetKey(key);
                   if (key) void load(key);
                 }}
-                style={{ width: '100%' }}
+                style={{ flex: 1, minWidth: 0 }}
               />
+              </Flex>
               {loadingKey === assetKey && loadingKey ? <Spin size="small" /> : choices(imageChoices)}
               {selected && (hasMore || !imageChoices.length) ? (
                 <Button

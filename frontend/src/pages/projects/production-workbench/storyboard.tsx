@@ -987,6 +987,8 @@ const ProductionWorkbenchStoryboard = () => {
       }
     }
     for (const asset of [...characters, ...scenes, ...props]) {
+      const primary = asset.visualSummary?.primaryImage;
+      if (primary) thumbnails.set(`ASSET_VISUAL_VARIANT:${primary.id}`, primary.thumbnail);
       for (const variant of [
         asset.visual?.primaryVariant,
         asset.visual?.selectedVariant,
@@ -1606,6 +1608,10 @@ const ProductionWorkbenchStoryboard = () => {
     const imageKey = (reference: PromptReferenceOption) =>
       `${reference.sourceType}:${reference.sourceId}`;
     const availableImages = new Set(referenceOptions.IMAGE.map(imageKey));
+    for (const asset of [...characters, ...scenes, ...props]) {
+      const primary = asset.visualSummary?.primaryImage;
+      if (primary && !asset.visual?.primaryVariant) availableImages.add(`ASSET_VISUAL_VARIANT:${primary.id}`);
+    }
     for (const { storyboard } of submissions) {
       if (storyboard.firstFrameUrl || selectedFirstFrame(storyboard.id)) {
         availableImages.add(`STORYBOARD_FIRST_FRAME:${storyboard.id}`);
@@ -3222,6 +3228,7 @@ const ProductionWorkbenchStoryboard = () => {
             preview: previewVideoOperations, generate: generateVideo, audio: referenceOptions.AUDIO }}
           promptOptions={(shot) => ({ characters, referenceThumbnails, referenceOriginals,
             renderReferencePicker: (onSelect, onVoice) => <StoryboardPromptReferencePicker
+              episodeNo={shot.episodeNo}
               projectId={projectId} storyboardId={shot.id} storyboardNo={shot.storyboardNo || shot.shotNo}
               promptNodes={draftStore.get(shot.id)?.promptDocument?.nodes} assetReferences={shot.assetReferences}
               characters={characters} scenes={scenes} props={props} references={referenceOptions}

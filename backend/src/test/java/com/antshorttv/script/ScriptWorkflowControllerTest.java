@@ -632,6 +632,12 @@ class ScriptWorkflowControllerTest extends com.antshorttv.support.OfflineMediaTe
             token, tenantId, ownerId, "按需详情项目", "FOCUSED_DETAIL",
             "第1集：开端\n主角进入房间。"
         );
+        mockMvc.perform(put("/api/projects/%d/scripts/current".formatted(projectId))
+                .with(com.antshorttv.support.SessionTestSupport.authenticated(token))
+                .header("X-Tenant-Id", tenantId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"按需详情项目\",\"content\":\"第1集：开端\\n主角进入房间。\",\"status\":\"CONFIRMED\"}"))
+            .andExpect(status().isOk());
         Long scriptId = jdbcTemplate.queryForObject(
             "select id from script where tenant_id = ? and project_id = ?", Long.class, tenantId, projectId);
         Long versionId = jdbcTemplate.queryForObject(
@@ -697,7 +703,21 @@ class ScriptWorkflowControllerTest extends com.antshorttv.support.OfflineMediaTe
             .andExpect(jsonPath("$.data.characters[0].name", is("林晚")))
             .andExpect(jsonPath("$.data.characters[0].mainImageThumbnailUrl",
                 is("/api/projects/%d/ai-image-results/%d/thumbnail".formatted(projectId, imageResultId))))
+            .andExpect(jsonPath("$.data.episodeNos[0]", is(1)))
+            .andExpect(jsonPath("$.data.characters[0].visualSummary.episodeNos", hasSize(0)))
+            .andExpect(jsonPath("$.data.characters[0].visualSummary.primaryImage.id", is(characterVariantId.intValue())))
             .andExpect(jsonPath("$.data.characters[0].visual").doesNotExist());
+        jdbcTemplate.update("""
+            insert into asset_visual_variant_episode
+              (tenant_id,project_id,script_id,episode_id,asset_type,asset_id,variant_id,binding_status,is_preferred,created_by,created_at,updated_at)
+            select tenant_id,project_id,script_id,id,'CHARACTER',?,?,'ACTIVE',false,?,now(),now()
+              from script_episode where script_id=? and status='ACTIVE'
+            """, characterId, characterVariantId, ownerId, scriptId);
+        mockMvc.perform(get("/api/projects/%d/asset-settings-summary".formatted(projectId))
+                .with(com.antshorttv.support.SessionTestSupport.authenticated(token))
+                .header("X-Tenant-Id", tenantId))
+            .andExpect(jsonPath("$.data.characters[0].visualSummary.episodeNos[0]", is(1)))
+            .andExpect(jsonPath("$.data.characters[0].visualSummary.episodeCount", is(1)));
         mockMvc.perform(get("/api/projects/%d/script-elements/CHARACTER/%d/visual-workspace".formatted(projectId, characterId))
                 .with(com.antshorttv.support.SessionTestSupport.authenticated(token))
                 .header("X-Tenant-Id", tenantId))

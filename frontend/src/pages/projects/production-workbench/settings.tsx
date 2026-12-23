@@ -4,6 +4,7 @@ import {
   AudioOutlined,
   CloseOutlined,
   DeleteOutlined,
+  DownOutlined,
   EditOutlined,
   PlusOutlined,
   RobotOutlined,
@@ -18,9 +19,11 @@ import {
   Empty,
   Flex,
   Input,
+  InputNumber,
   type InputRef,
   Modal,
   Pagination,
+  Popover,
   Radio,
   Skeleton,
   Spin,
@@ -130,6 +133,42 @@ const generationStatusLabel = (status: string) =>
 const hasGeneratingVisualImages = (visual?: AssetVisualWorkspace) =>
   (visual?.generationSummary.GENERATING ?? 0) > 0 ||
   Boolean(visual?.variants.some((variant) => variant.generationStatus === 'GENERATING'));
+
+function AssetEpisodeFilter({ episodes, value, onChange }: {
+  episodes: number[];
+  value: number[];
+  onChange: (numbers: number[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<number[]>([]);
+  const [start, setStart] = useState<number | null>(null);
+  const [end, setEnd] = useState<number | null>(null);
+  const range = episodes.filter(no => start !== null && end !== null && no >= start && no <= end);
+  return <Popover trigger="click" placement="bottomRight" open={open} onOpenChange={next => {
+    if (next) { setDraft(value); setStart(null); setEnd(null); }
+    setOpen(next);
+  }} content={<Flex vertical gap={12} style={{ width: 312 }}>
+    <Flex align="center" gap={8}>
+      <InputNumber aria-label="起始集" placeholder="起始集" min={1} precision={0} value={start} onChange={setStart} />
+      至
+      <InputNumber aria-label="结束集" placeholder="结束集" min={1} precision={0} value={end} onChange={setEnd} />
+      <Button disabled={!range.length} onClick={() => setDraft([...new Set([...draft, ...range])])}>选中区间</Button>
+    </Flex>
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, maxHeight: 260, overflowY: 'auto' }}>
+      {episodes.map(no => <Checkbox key={no} checked={draft.includes(no)}
+        onChange={e => setDraft(e.target.checked ? [...draft, no] : draft.filter(n => n !== no))}>第{no}集</Checkbox>)}
+    </div>
+    <Flex justify="space-between" align="center">
+      <Button type="link" onClick={() => { onChange([]); setOpen(false); }}>清空</Button>
+      已选 {draft.length} 集
+      <Button aria-label="确定分集" type="primary" onClick={() => { onChange(draft); setOpen(false); }}>确定</Button>
+    </Flex>
+  </Flex>}>
+    <Button disabled={!episodes.length} type={value.length ? 'primary' : 'default'}>
+      {!value.length ? '全部分集' : value.length === 1 ? `第${value[0]}集` : `已选 ${value.length} 集`}<DownOutlined />
+    </Button>
+  </Popover>;
+}
 
 const hasGeneratingAssetImages = (workspace: AssetSettingsWorkspace) =>
   [...workspace.characters, ...workspace.scenes, ...workspace.props].some(
@@ -472,6 +511,8 @@ const ProductionWorkbenchSettings = () => {
   const [activeType, setActiveType] = useState<ElementType>('CHARACTER');
   const [assetKeyword, setAssetKeyword] = useState('');
   const [selectedAssetIds, setSelectedAssetIds] = useState<number[]>([]);
+  const [episodeFilter, setEpisodeFilter] = useState<number[]>([]);
+  useEffect(() => { setEpisodeFilter([]); }, [projectId]);
   const [batchMode, setBatchMode] = useState<'PRIMARY' | 'ALL'>('PRIMARY');
   const [batchPreflight, setBatchPreflight] =
     useState<AssetImageBatchPreflight>();
@@ -744,14 +785,18 @@ const ProductionWorkbenchSettings = () => {
   }, [activeImageBatch?.id, activeImageBatch?.status, projectId]);
 
   const productionProps = useMemo(() => propProductionView(workspace.props, propSimplification?.production.policies ?? []), [workspace.props, propSimplification?.production.policies]);
-  const assetsByType = useMemo(
-    () => ({
-      CHARACTER: workspace.characters,
-      SCENE: workspace.scenes,
-      PROP: productionProps.items,
-    }),
-    [workspace.characters, productionProps.items, workspace.scenes],
-  );
+  const assetsByType = useMemo(() => {
+    const selected = new Set(episodeFilter);
+    const filter = <T extends CharacterAsset | SceneAsset | PropAsset>(assets: T[]) =>
+      assets.filter(item => !selected.size || item.visualSummary?.episodeNos?.some(no => selected.has(no)))
+        .sort((a, b) => (b.visualSummary?.episodeCount ?? 0) - (a.visualSummary?.episodeCount ?? 0));
+    return {
+      CHARACTER: filter(workspace.characters),
+      SCENE: filter(workspace.scenes),
+      PROP: filter(productionProps.items),
+      scenePropIds: new Set(filter(workspace.props).map(item => item.id)),
+    };
+  }, [workspace, productionProps.items, episodeFilter]);
 
   const activeAssets = assetsByType[activeType];
   const assetSearch = assetKeyword.trim().toLocaleLowerCase();
@@ -761,7 +806,8 @@ const ProductionWorkbenchSettings = () => {
       ...('aliases' in item ? item.aliases ?? [] : []),
       ...('production' in item ? item.production?.sourceNames ?? [] : [])]
       .some(matchesAssetName) && assetMatchesGeneration(item, generationFilter));
-  const visibleSceneProps = productionProps.sceneItems.filter((item) => matchesAssetName(item.sourceName));
+  const visibleSceneProps = productionProps.sceneItems.filter((item) =>
+    assetsByType.scenePropIds.has(item.sourceId) && matchesAssetName(item.sourceName));
   const generationFilters: { value: AssetGenerationFilter; label: string }[] = [
     { value: 'ALL', label: '全部' },
     { value: 'NOT_STARTED', label: '待生成' },
@@ -1702,6 +1748,8 @@ const ProductionWorkbenchSettings = () => {
             })}
           </div>
           <div className={styles.libraryTools}>
+          <AssetEpisodeFilter key={projectId} episodes={workspace.episodeNos ?? []} value={episodeFilter}
+            onChange={numbers => { setEpisodeFilter(numbers); setSelectedAssetIds([]); closeVisualGallery(); }} />
           <Input
             ref={searchRef}
             className={styles.assetSearch}

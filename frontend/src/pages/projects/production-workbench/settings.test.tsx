@@ -127,6 +127,7 @@ vi.mock('@/components/AiExecutionStatus', () => ({
 }));
 
 vi.mock('@ant-design/icons', () => ({
+  DownOutlined: () => null,
   CompressOutlined: () => <span>compress</span>,
   AudioOutlined: () => <span>audio</span>,
   CheckOutlined: () => <span>check</span>,
@@ -142,6 +143,8 @@ vi.mock('@ant-design/icons', () => ({
 }));
 
 vi.mock('antd', async (importOriginal) => ({
+  Popover: (await importOriginal<typeof import('antd')>()).Popover,
+  InputNumber: (await importOriginal<typeof import('antd')>()).InputNumber,
   Image: (await importOriginal<typeof import('antd')>()).Image,
   Tooltip: ({ children }: any) => <>{children}</>,
   App: {
@@ -808,6 +811,34 @@ describe('ProductionWorkbenchSettings', () => {
     await act(async () => { finishCreate({ data: {} }); });
     expect(screen.getByRole('heading', { name: /^林夏/ })).toBeInTheDocument();
     expect(screen.getByLabelText('新视觉形象名称')).toHaveValue('林夏礼服');
+  });
+
+  it('orders by episode count and limits selection to the adjusted range across tabs', async () => {
+    const asset = (id: number, name: string, episodeNos: number[]) => ({
+      ...workspace.characters[0], id, name, visual: undefined,
+      visualSummary: { variantCount: 1, episodeCount: episodeNos.length, episodeNos },
+    });
+    mocks.queryAssetSettingsSummary.mockResolvedValue({ data: {
+      projectId: 1, episodeNos: [1, 2, 3], props: [],
+      characters: [asset(1, '甲方', [2]), asset(2, '乙方', [1, 3])],
+      scenes: [asset(3, '客厅外', [2]), asset(4, '客厅内', [3])],
+    } });
+    render(<ProductionWorkbenchSettings />);
+    await screen.findByText('甲方');
+    expect(screen.getAllByText(/^[甲乙]方$/).map(el => el.textContent)).toEqual(['乙方', '甲方']);
+    fireEvent.click(screen.getByText('全部分集'));
+    fireEvent.change(await screen.findByLabelText('起始集'), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('结束集'), { target: { value: '3' } });
+    fireEvent.click(screen.getByText('选中区间'));
+    expect(screen.getByLabelText('第2集')).toBeChecked();
+    fireEvent.click(screen.getByLabelText('第2集'));
+    fireEvent.click(screen.getByLabelText('确定分集'));
+    expect(screen.queryByText('甲方')).toBeNull();
+    fireEvent.click(screen.getByText('全选当前展示'));
+    expect(screen.getByText('已选择 1 项')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: /场景/ }));
+    expect(screen.getByText('客厅内')).toBeInTheDocument();
+    expect(screen.queryByText('客厅外')).toBeNull();
   });
 
   it.each([

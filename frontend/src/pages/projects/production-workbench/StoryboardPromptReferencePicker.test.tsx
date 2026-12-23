@@ -8,6 +8,24 @@ vi.mock('@/pages/asset-library/audio-service', () => ({
   queryCharacterVoice: voices.current, queryStoryboardCharacterVoice: voices.storyboard,
 }));
 const character = { id: 7, name: 'Actor' } as CharacterAsset;
+it('lists current episode defaults before other defaults and filters by category', async () => {
+  const asset = (name: string, id: number, episodeNos: number[]) => ({
+    id: 7, name, visualSummary: { episodeNos, primaryImage: { id, name: '默认' } },
+  });
+  render(<StoryboardPromptReferencePicker projectId={12} episodeNo={2} storyboardNo={1}
+    characters={[asset('人物', 71, [1]) as CharacterAsset]}
+    scenes={[asset('街道', 72, [2]) as unknown as import('./service').SceneAsset]}
+    props={[]} references={{ IMAGE: [{ type: 'mention', mediaType: 'IMAGE',
+      sourceType: 'ASSET_VISUAL_VARIANT', sourceId: 73, assetType: 'CHARACTER',
+      assetId: 7, variantId: 73, displayName: '换装' }], VIDEO: [], AUDIO: [] }}
+    onSelect={vi.fn()} onLoadVariants={vi.fn()} />);
+  expect(screen.getAllByRole('button', { name: /引用素材/ }).map(el => el.textContent))
+    .toEqual(['街道 / 默认', '人物 / 默认']);
+  fireEvent.mouseDown(screen.getByLabelText('资产分类'));
+  fireEvent.click(await screen.findByText('场景', { selector: '.ant-select-item-option-content' }));
+  expect(screen.queryByText('人物 / 默认')).toBeNull();
+  expect(screen.getByText('街道 / 默认')).toBeInTheDocument();
+});
 beforeEach(() => {
   vi.clearAllMocks();
   voices.current.mockResolvedValue({ success: true, data: { name: 'Global default' } });

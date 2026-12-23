@@ -269,7 +269,8 @@ record ScriptEpisodeSummaryResponse(
 
 record AssetImagePreview(String generationStatus, String pendingImageThumbnailUrl) {}
 
-record AssetVisualSummary(int variantCount, int episodeCount) {}
+record AssetPrimaryImage(long id, String name, String thumbnail) {}
+record AssetVisualSummary(int variantCount, int episodeCount, List<Integer> episodeNos, AssetPrimaryImage primaryImage) {}
 
 record CharacterAssetSummaryResponse(
     Long id, String name, String roleType, String gender, String ageRange, String identity,
@@ -290,6 +291,7 @@ record PropAssetSummaryResponse(
 
 record AssetSettingsSummaryResponse(
     Long projectId,
+    List<Integer> episodeNos,
     List<CharacterAssetSummaryResponse> characters,
     List<SceneAssetSummaryResponse> scenes,
     List<PropAssetSummaryResponse> props

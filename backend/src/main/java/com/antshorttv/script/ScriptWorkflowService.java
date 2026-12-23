@@ -631,9 +631,47 @@ public class ScriptWorkflowService {
             select id from script where tenant_id = ? and project_id = ? and deleted_at is null
              order by updated_at desc limit 1
             """, Long.class, tenantId, projectId).stream().findFirst().orElse(null);
-        return new AssetSettingsSummaryResponse(projectId,
-            characterSummaries(tenantId, projectId, scriptId), sceneSummaries(tenantId, projectId, scriptId),
-            propSummaries(tenantId, projectId, scriptId));
+        var episodeNos = jdbcTemplate.queryForList("""
+            select distinct episode_no from script_episode where tenant_id=? and project_id=? and script_id=?
+              and status='ACTIVE' and retired_at is null order by episode_no
+            """, Integer.class, tenantId, projectId, scriptId);
+        var visuals = new SummaryVisuals();
+        jdbcTemplate.query("""
+            select distinct v.asset_type, v.asset_id, e.episode_no
+              from asset_visual_variant_episode b
+              join asset_visual_variant v on v.id=b.variant_id and v.tenant_id=b.tenant_id
+                and v.project_id=b.project_id and v.asset_type=b.asset_type and v.asset_id=b.asset_id
+                and v.deleted_at is null
+              join script_episode e on e.id=b.episode_id and e.tenant_id=b.tenant_id and e.project_id=b.project_id
+             where b.tenant_id=? and b.project_id=? and e.script_id=? and e.status='ACTIVE' and e.retired_at is null
+               and b.binding_status='ACTIVE' and b.retired_at is null order by e.episode_no
+            """, rs -> {
+                var key = rs.getString("asset_type") + ":" + rs.getLong("asset_id");
+                visuals.episodes.computeIfAbsent(key, k -> new java.util.ArrayList<>()).add(rs.getInt("episode_no"));
+            }, tenantId, projectId, scriptId);
+        jdbcTemplate.query("""
+            select asset_type, asset_id, id, name, current_image_result_id from asset_visual_variant
+             where tenant_id=? and project_id=? and deleted_at is null and is_primary=true
+               and generation_status='COMPLETED' and current_image_result_id is not null and current_image_url <> ''
+            """, rs -> {
+                var key = rs.getString("asset_type") + ":" + rs.getLong("asset_id");
+                visuals.images.put(key, new AssetPrimaryImage(rs.getLong("id"), rs.getString("name"),
+                    mainImageThumbnailUrl(projectId, rs.getLong("current_image_result_id"))));
+            }, tenantId, projectId);
+        return new AssetSettingsSummaryResponse(projectId, episodeNos,
+            characterSummaries(tenantId, projectId, scriptId, visuals), sceneSummaries(tenantId, projectId, scriptId, visuals),
+            propSummaries(tenantId, projectId, scriptId, visuals));
+    }
+
+    private static class SummaryVisuals {
+        final Map<String, List<Integer>> episodes = new LinkedHashMap<>();
+        final Map<String, AssetPrimaryImage> images = new LinkedHashMap<>();
+
+        AssetVisualSummary summary(String type, java.sql.ResultSet rs) throws java.sql.SQLException {
+            String key = type + ":" + rs.getLong("id");
+            var numbers = episodes.getOrDefault(key, List.of());
+            return new AssetVisualSummary(rs.getInt("variant_count"), numbers.size(), numbers, images.get(key));
+        }
     }
 
     public AssetVisualWorkspace assetVisualWorkspace(Long tenantId, Long projectId, String assetType, Long assetId) {
@@ -1914,15 +1952,6 @@ public class ScriptWorkflowService {
             (select count(*) from asset_visual_variant v
               where v.tenant_id = asset.tenant_id and v.project_id = asset.project_id
                 and v.asset_type = '%1$s' and v.asset_id = asset.id and v.deleted_at is null) as variant_count,
-            (select count(distinct b.episode_id) from asset_visual_variant_episode b
-              join asset_visual_variant v on v.id = b.variant_id and v.tenant_id = b.tenant_id
-                and v.project_id = b.project_id and v.asset_type = b.asset_type and v.asset_id = b.asset_id
-                and v.deleted_at is null
-              join script_episode e on e.id = b.episode_id and e.tenant_id = b.tenant_id
-                and e.project_id = b.project_id and e.status = 'ACTIVE' and e.retired_at is null
-              where b.tenant_id = asset.tenant_id and b.project_id = asset.project_id
-                and b.asset_type = '%1$s' and b.asset_id = asset.id
-                and b.binding_status = 'ACTIVE' and b.retired_at is null) as episode_count,
             (select v.generation_status from asset_visual_variant v
               where v.tenant_id = asset.tenant_id and v.project_id = asset.project_id
                 and v.asset_type = '%1$s' and v.asset_id = asset.id and v.deleted_at is null
@@ -1946,7 +1975,7 @@ public class ScriptWorkflowService {
             """.formatted(assetType);
     }
 
-    private List<CharacterAssetSummaryResponse> characterSummaries(Long tenantId, Long projectId, Long scriptId) {
+    private List<CharacterAssetSummaryResponse> characterSummaries(Long tenantId, Long projectId, Long scriptId, SummaryVisuals visuals) {
         return jdbcTemplate.query("""
             select asset.id, asset.name, asset.role_type, asset.gender, asset.age_range, asset.identity,
                    asset.personality, asset.appearance, asset.prompt, asset.status, asset.merge_target_id,
@@ -1963,7 +1992,7 @@ public class ScriptWorkflowService {
                 mainImageThumbnailUrl(projectId, rs.getObject("main_image_result_id", Long.class)),
                 new AssetImagePreview(rs.getString("image_generation_status"),
                     mainImageThumbnailUrl(projectId, rs.getObject("pending_image_result_id", Long.class))),
-                new AssetVisualSummary(rs.getInt("variant_count"), rs.getInt("episode_count")),
+                visuals.summary("CHARACTER", rs),
                 characterAliasNames(rs.getString("content_json"))),
             tenantId, projectId, scriptId);
     }
@@ -1984,7 +2013,7 @@ public class ScriptWorkflowService {
         }
     }
 
-    private List<SceneAssetSummaryResponse> sceneSummaries(Long tenantId, Long projectId, Long scriptId) {
+    private List<SceneAssetSummaryResponse> sceneSummaries(Long tenantId, Long projectId, Long scriptId, SummaryVisuals visuals) {
         return jdbcTemplate.query("""
             select asset.id, asset.name, asset.scene_type, asset.time_atmosphere, asset.description,
                    asset.visual_style, asset.prompt, asset.status, asset.merge_target_id, asset.main_image_url,
@@ -2000,11 +2029,11 @@ public class ScriptWorkflowService {
                 mainImageThumbnailUrl(projectId, rs.getObject("main_image_result_id", Long.class)),
                 new AssetImagePreview(rs.getString("image_generation_status"),
                     mainImageThumbnailUrl(projectId, rs.getObject("pending_image_result_id", Long.class))),
-                new AssetVisualSummary(rs.getInt("variant_count"), rs.getInt("episode_count"))),
+                visuals.summary("SCENE", rs)),
             tenantId, projectId, scriptId);
     }
 
-    private List<PropAssetSummaryResponse> propSummaries(Long tenantId, Long projectId, Long scriptId) {
+    private List<PropAssetSummaryResponse> propSummaries(Long tenantId, Long projectId, Long scriptId, SummaryVisuals visuals) {
         return jdbcTemplate.query("""
             select asset.id, asset.name, asset.prop_type, asset.appearance, asset.plot_function, asset.prompt,
                    asset.status, asset.merge_target_id, asset.main_image_url, asset.main_image_result_id, %s
@@ -2019,7 +2048,7 @@ public class ScriptWorkflowService {
                 mainImageThumbnailUrl(projectId, rs.getObject("main_image_result_id", Long.class)),
                 new AssetImagePreview(rs.getString("image_generation_status"),
                     mainImageThumbnailUrl(projectId, rs.getObject("pending_image_result_id", Long.class))),
-                new AssetVisualSummary(rs.getInt("variant_count"), rs.getInt("episode_count"))),
+                visuals.summary("PROP", rs)),
             tenantId, projectId, scriptId);
     }
 

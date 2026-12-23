@@ -116,6 +116,8 @@ export type AssetImagePreview = {
 export type AssetVisualSummary = {
   variantCount: number;
   episodeCount: number;
+  episodeNos?: number[];
+  primaryImage?: { id: number; name: string; thumbnail: string } | null;
 };
 
 export type CharacterAsset = {
@@ -351,7 +353,7 @@ export type ProductionWorkspaceState = {
 export type AssetSettingsSummary = Pick<
   ProductionWorkspaceState,
   'projectId' | 'characters' | 'scenes' | 'props'
->;
+> & { episodeNos?: number[] };
 export type AssetSettingsWorkspace = AssetSettingsSummary;
 
 export type ScriptPageWorkspace = Pick<
