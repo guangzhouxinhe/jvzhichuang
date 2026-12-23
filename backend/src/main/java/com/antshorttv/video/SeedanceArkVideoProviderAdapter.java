@@ -74,7 +74,9 @@ public class SeedanceArkVideoProviderAdapter extends AiProviderAdapter {
         if (task.resolution != null && !task.resolution.isBlank()) {
             payload.put("resolution", task.resolution);
         }
-        if ("VOLCENGINE_ARK".equals(providerCode()) && "SEEDANCE_2_0_FAST".equals(model.getCode())) {
+        if ("VOLCENGINE_ARK".equals(providerCode())
+            && ("SEEDANCE_2_0_FAST".equals(model.getCode())
+                || ("SEEDANCE_2_6_FLASH".equals(model.getCode()) && "1080p".equals(task.resolution)))) {
             payload.put("bitrate_mode", "high");
         }
         JsonNode body = post(providerConfig, TASKS_PATH, payload, idempotencyKey);
