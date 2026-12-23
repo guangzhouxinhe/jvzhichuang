@@ -329,6 +329,7 @@ const StoryboardCardView = ({
     episodes,
     referenceOptions,
     referenceThumbnails,
+    referenceOriginals,
     model,
     modelId,
     videoModels,
@@ -1092,7 +1093,7 @@ const StoryboardCardView = ({
                   },
                   bindings: () => assistantTarget.current.item.assetReferences,
                   prepare: document => withPromptToolReferences(document, assistantTarget.current.item),
-                  editor: { characters, assetReferences: item.assetReferences, referenceThumbnails, renderReferencePicker },
+                  editor: { characters, assetReferences: item.assetReferences, referenceThumbnails, referenceOriginals, renderReferencePicker },
                   apply: async document => {
                     const current = assistantTarget.current;
                     if (!current.mounted) throw new Error('请重新打开当前分镜后应用候选。');
@@ -1209,6 +1210,7 @@ const StoryboardCardView = ({
               value={draft.videoPrompt}
               document={draft.promptDocument}
               referenceThumbnails={referenceThumbnails}
+              referenceOriginals={referenceOriginals}
               renderReferencePicker={renderReferencePicker}
               onCommit={(videoPrompt, promptDocument) => {
                 promptSave.cancel();

@@ -267,3 +267,10 @@
   font-size: 12px;
   white-space: nowrap;
 }
+.storyboard-prompt-reference[data-image-preview] {
+  cursor: zoom-in;
+}
+
+.storyboard-prompt-reference[data-image-preview]:focus-visible {
+  outline: 1px solid currentColor;
+}

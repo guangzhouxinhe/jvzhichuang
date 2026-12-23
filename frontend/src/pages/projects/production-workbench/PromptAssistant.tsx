@@ -15,7 +15,7 @@ type Target = {
   read: () => StoryboardPromptDocument;
   prepare?: (document: StoryboardPromptDocument) => StoryboardPromptDocument;
   apply: (document: StoryboardPromptDocument) => Promise<unknown>;
-  editor?: Pick<ComponentProps<typeof MaterialPromptEditor>, 'characters' | 'assetReferences' | 'referenceThumbnails' | 'renderReferencePicker'>;
+  editor?: Pick<ComponentProps<typeof MaterialPromptEditor>, 'characters' | 'assetReferences' | 'referenceThumbnails' | 'referenceOriginals' | 'renderReferencePicker'>;
 };
 type Options = { models: { id: number; name: string }[]; defaultModelId?: number };
 type Payload = { modelId: number; videoModelId?: number; document: StoryboardPromptDocument;

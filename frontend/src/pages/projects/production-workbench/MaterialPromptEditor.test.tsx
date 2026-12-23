@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import MaterialPromptEditor from './MaterialPromptEditor';
 import type { StoryboardPromptDocument } from './service';
 import { createRef } from 'react';
-import { Image } from 'antd';
+import { ConfigProvider, Image } from 'antd';
 import type { MaterialPromptEditorHandle } from './MaterialPromptEditor';
 
 const voices = vi.hoisted(() => ({ current: vi.fn(), storyboard: vi.fn() }));
@@ -15,6 +15,38 @@ vi.mock('@/pages/asset-library/audio-service', () => ({
 const uploadedFrame = {
   type: 'mention', mediaType: 'IMAGE', sourceType: 'VIDEO_FRAME', sourceId: 51, displayName: '新参考帧',
 } as const;
+
+it('opens the exact image from the label or thumbnail and closes only on the backdrop', async () => {
+  const onChange = vi.fn();
+  const onCommit = vi.fn();
+  const onBlur = vi.fn();
+  render(<ConfigProvider theme={{ token: { motion: false } }}><MaterialPromptEditor projectId={12} label="提示词" value=""
+    document={{ version: 3, nodes: [
+      { type: 'mention', mediaType: 'IMAGE', sourceType: 'ASSET_VISUAL_VARIANT', sourceId: 7, displayName: '角色 / 日常' },
+      { type: 'mention', mediaType: 'IMAGE', sourceType: 'ASSET_VISUAL_VARIANT', sourceId: 8, displayName: '角色 / 制服' },
+      uploadedFrame,
+    ] }}
+    referenceThumbnails={new Map([['ASSET_VISUAL_VARIANT:7', '/daily-thumb.png'], ['ASSET_VISUAL_VARIANT:8', '/uniform-thumb.png']])}
+    referenceOriginals={new Map([['ASSET_VISUAL_VARIANT:8', '/uniform-full.png']])}
+    renderReferencePicker={() => null} onChange={onChange} onCommit={onCommit} onFocus={vi.fn()} onBlur={onBlur} /></ConfigProvider>);
+  const editor = screen.getByRole('textbox');
+  act(() => editor.focus());
+  fireEvent.click(screen.getByText('角色 / 制服'));
+  const dialog = await screen.findByRole('dialog');
+  const image = dialog.querySelector('img');
+  expect(image).toHaveAttribute('src', '/uniform-full.png');
+  fireEvent.click(image!);
+  expect(screen.getByRole('dialog')).toBe(dialog);
+  fireEvent.click(dialog.querySelector('.ant-image-preview-mask')!);
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  fireEvent.click(screen.getByAltText('新参考帧参考图'));
+  expect((await screen.findByRole('dialog')).querySelector('img')).toHaveAttribute(
+    'src', '/api/projects/12/ai-image-results/51/download',
+  );
+  expect(onChange).not.toHaveBeenCalled();
+  expect(onCommit).not.toHaveBeenCalled();
+  expect(onBlur).not.toHaveBeenCalled();
+});
 
 it('counts UTF-16 text and atomic prompt tags in the selected range before focus moves', () => {
   const ref = createRef<MaterialPromptEditorHandle>();

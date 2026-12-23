@@ -43,6 +43,7 @@ import {
   queryStoryboardCharacterVoice,
 } from '@/pages/asset-library/audio-service';
 import StoryboardVariantGallery from './StoryboardVariantGallery';
+import { originalReferenceImageUrl } from './storyboard-references';
 import type {
   CharacterAsset,
   PropAsset,
@@ -130,12 +131,7 @@ export const originalImageFor = (
 ) => {
   const thumbnail = imageFor(reference, assets);
   if (!thumbnail) return undefined;
-  const originalEndpoint = (url: string) =>
-    url.replace(
-      /^(\/api\/projects\/\d+\/ai-image-results\/\d+)\/(?:thumbnail|display|image|file)(?:\?.*)?$/,
-      '$1/download',
-    );
-  const original = originalEndpoint(thumbnail);
+  const original = originalReferenceImageUrl(thumbnail);
   if (original !== thumbnail) return original;
   const asset = assets.find((candidate) => candidate.id === reference.assetId);
   const variant =
@@ -150,7 +146,7 @@ export const originalImageFor = (
       : reference.imageThumbnailUrl === thumbnail
         ? reference.imageUrl
         : undefined;
-  return originalEndpoint(source || thumbnail);
+  return originalReferenceImageUrl(source || thumbnail);
 };
 
 export const referenceReady = (
