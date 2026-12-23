@@ -7,7 +7,7 @@ import jakarta.validation.constraints.Size;
 record CreateAiVideoTaskRequest(
     @NotNull Long storyboardId,
     Long modelId,
-    @NotBlank @Size(max = 3000) String prompt,
+    @NotBlank @Size(max = 5000) String prompt,
     @Size(max = 1000) String negativePrompt,
     Long firstFrameImageId,
     @Size(max = 1000) String firstFrameUrl,

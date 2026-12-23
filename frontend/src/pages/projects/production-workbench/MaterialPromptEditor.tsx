@@ -18,7 +18,7 @@ import {
   useState,
 } from 'react';
 import type { CharacterAsset, StoryboardAssetReference, StoryboardInternalShot, StoryboardPromptDocument, StoryboardPromptNode } from './service';
-import { parsePastedPrompt, promptNodeText } from './storyboard-references';
+import { parsePastedPrompt, promptNodeText, promptText, VIDEO_PROMPT_MAX_LENGTH } from './storyboard-references';
 import { promptLength, type PromptRange } from './prompt-assistant-document';
 
 type PromptReferenceOption = Extract<StoryboardPromptNode, { type: 'mention' }>;
@@ -250,7 +250,7 @@ const MaterialPromptEditor = ({
     setSession(next);
   };
   const [charCount, setCharCount] = useState(() =>
-    document ? plainTextFromDocument(document).length : value.length,
+    document ? promptText(document).length : value.length,
   );
   const rememberCaret = () => {
     const selection = window.getSelection();
@@ -362,10 +362,10 @@ const MaterialPromptEditor = ({
     }
     if (sameShot) restoreViewport(viewport);
     else editor.scrollTop = 0;
-    setCharCount(fullText.length);
+    setCharCount(document ? promptText(document).length : fullText.length);
     initializedKey.current = renderedKey;
     initializedIdentity.current = identity;
-  }, [renderedKey, renderedNodes, identity]);
+  }, [renderedKey, renderedNodes, identity, document]);
 
   useLayoutEffect(() => {
     if (readOnly) {
@@ -489,7 +489,7 @@ const MaterialPromptEditor = ({
     };
     const plain = plainTextFromDocument(nextDocument);
     initializedKey.current = JSON.stringify(nextDocument.nodes);
-    setCharCount(plain.length);
+    setCharCount(promptText(nextDocument).length);
     onChange(plain, nextDocument);
     return nextDocument;
   };
@@ -762,7 +762,8 @@ const MaterialPromptEditor = ({
           userSelect: 'none',
         }}
       >
-        {charCount} 字
+        {charCount} / {VIDEO_PROMPT_MAX_LENGTH} 字
+        {charCount > VIDEO_PROMPT_MAX_LENGTH && `（超出 ${charCount - VIDEO_PROMPT_MAX_LENGTH} 字）`}
       </span>
       </div>
       {!readOnly && session && !toolEdit ? (

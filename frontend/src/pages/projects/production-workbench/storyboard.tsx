@@ -119,6 +119,7 @@ import {
   hydratePromptDocument,
   type NamedImageReference,
   promptText,
+  VIDEO_PROMPT_MAX_LENGTH,
   withFirstFrameReference,
 } from './storyboard-references';
 import {
@@ -1559,8 +1560,9 @@ const ProductionWorkbenchStoryboard = () => {
   ): CreateAiVideoTaskValues => {
     if (!selectedModelId) throw new Error('请先选择视频生成模型');
     const prompt = promptText(promptDocument);
-    if (!prompt.trim() || prompt.length > 3000) {
-      throw new Error('视频提示词不能为空且不能超过 3000 字');
+    if (!prompt.trim()) throw new Error('视频提示词不能为空');
+    if (prompt.length > VIDEO_PROMPT_MAX_LENGTH) {
+      throw new Error(`视频提示词超出 ${VIDEO_PROMPT_MAX_LENGTH} 字上限（多 ${prompt.length - VIDEO_PROMPT_MAX_LENGTH} 字）`);
     }
     const settings = settingsFor(storyboard);
     if (!selectedVideoModel) throw new Error('视频模型已不可用，请重新选择');

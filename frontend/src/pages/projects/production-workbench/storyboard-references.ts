@@ -271,6 +271,8 @@ const documentText = (document: StoryboardPromptDocument, node: StoryboardPrompt
 
 export const promptText = (document: StoryboardPromptDocument) => document.nodes.map(node => documentText(document, node)).join('');
 
+export const VIDEO_PROMPT_MAX_LENGTH = 5000;
+
 export const promptClipboardText = (document: StoryboardPromptDocument, bindings: StoryboardAssetReference[]) =>
   document.nodes.map(node => {
     if (node.type !== 'mention' || node.bindingSource !== 'FORMAL' || !node.assetType) return documentText(document, node);
