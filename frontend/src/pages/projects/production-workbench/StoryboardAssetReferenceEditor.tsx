@@ -2,7 +2,6 @@ import {
   AudioOutlined,
   CheckOutlined,
   DeleteOutlined,
-  EllipsisOutlined,
   HolderOutlined,
   PictureOutlined,
   PlusOutlined,
@@ -481,7 +480,10 @@ function SortableAssetCard({
       style={cardStyle}
     >
       <Dropdown trigger={['contextMenu']} menu={menu}>
-        <div className="storyboard-reference-media">
+        <figure
+          className="storyboard-reference-media"
+          aria-label={`${rowLabel}参考图区`}
+        >
           <div className="storyboard-reference-thumb">
             {image ? (
               <LazyMediaImage
@@ -515,7 +517,7 @@ function SortableAssetCard({
               {statusLabel(reference.resolutionStatus)}
             </Tag>
           ) : null}
-        </div>
+        </figure>
       </Dropdown>
       <div className="storyboard-reference-caption">
         <div className="storyboard-reference-name-row">
@@ -546,28 +548,17 @@ function SortableAssetCard({
                 : `${variantCount} 种造型`}
             </Button>
           ) : null}
-          <div className="storyboard-reference-actions">
-            <Tooltip title="拖拽排序">
-              <Button
-                {...attributes}
-                {...listeners}
-                className="storyboard-reference-drag-handle"
-                type="text"
-                size="small"
-                icon={<HolderOutlined />}
-                aria-label={`拖拽${rowLabel}排序`}
-              />
-            </Tooltip>
-            <Dropdown trigger={['click']} placement="bottomRight" menu={menu}>
-              <Button
-                type="text"
-                size="small"
-                icon={<EllipsisOutlined />}
-                title="引用操作"
-                aria-label={`${rowLabel}引用操作`}
-              />
-            </Dropdown>
-          </div>
+          <Tooltip title="拖拽排序">
+            <Button
+              {...attributes}
+              {...listeners}
+              className="storyboard-reference-drag-handle"
+              type="text"
+              size="small"
+              icon={<HolderOutlined />}
+              aria-label={`拖拽${rowLabel}排序`}
+            />
+          </Tooltip>
         </div>
         <Cascader<MaterialOption>
           className="storyboard-reference-cascader"

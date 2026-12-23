@@ -1653,7 +1653,7 @@ describe('ProductionWorkbench script page', () => {
     render(<ProductionWorkbench />);
     const editor = await screen.findByRole('textbox', { name: '分镜1视频提示词' });
     expect(editor.querySelector('[data-binding-source="FORMAL"]')).not.toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '分镜1道具1引用操作' }));
+    fireEvent.contextMenu(screen.getByLabelText('分镜1道具1参考图区'));
     fireEvent.click(await screen.findByRole('menuitem', { name: '移除分镜1道具1' }));
     await waitFor(() => expect(mocks.replaceStoryboardAssetReferences).toHaveBeenLastCalledWith(1, 301, []));
     await waitFor(() => expect(editor.querySelector('[data-binding-source="FORMAL"]')).toBeNull());
@@ -1833,7 +1833,7 @@ describe('ProductionWorkbench script page', () => {
       302,
       expect.arrayContaining([expect.objectContaining({ assetId: 22, referenceRole: 'MAIN' })]),
     );
-    fireEvent.click(screen.getByRole('button', { name: '分镜1道具1引用操作' }));
+    fireEvent.contextMenu(screen.getByLabelText('分镜1道具1参考图区'));
     fireEvent.click(await screen.findByRole('menuitem', { name: '移除分镜1道具1' }));
     await waitFor(() => {
       const references = mocks.replaceStoryboardAssetReferences.mock.calls.at(-1)?.[2];
@@ -1920,7 +1920,7 @@ describe('ProductionWorkbench script page', () => {
     await screen.findByLabelText('分镜1角色1资产形态');
     const pageCalls = mocks.queryStoryboardEditorPage.mock.calls.length;
 
-    fireEvent.click(screen.getByRole('button', { name: '分镜1角色1引用操作' }));
+    fireEvent.contextMenu(screen.getByLabelText('分镜1角色1参考图区'));
     fireEvent.click(await screen.findByRole('menuitem', { name: '移除分镜1角色1' }));
 
     await waitFor(() => expect(screen.getByLabelText('分镜1角色1资产形态')).toBeInTheDocument());
@@ -1975,7 +1975,7 @@ describe('ProductionWorkbench script page', () => {
     mocks.queryAssetVisualStatuses.mockReturnValueOnce(new Promise(resolve => { resolveStatus = resolve; }));
     const view = render(<ProductionWorkbench />);
 
-    fireEvent.click(await screen.findByRole('button', { name: '分镜1角色1引用操作' }));
+    fireEvent.contextMenu(await screen.findByLabelText('分镜1角色1参考图区'));
     fireEvent.click(await screen.findByRole('menuitem', { name: '生成分镜1角色1资产图' }));
     expect(screen.getByLabelText('晚宴礼服引用图')).toHaveAttribute('src', '/serena-primary-display.png');
     expect(screen.getByAltText('晚宴礼服当前图')).toHaveAttribute('src', '/old-dress-display.png');
@@ -2149,7 +2149,7 @@ describe('ProductionWorkbench script page', () => {
     }] });
     render(<ProductionWorkbench />);
 
-    fireEvent.click(await screen.findByRole('button', { name: '分镜1角色1引用操作' }));
+    fireEvent.contextMenu(await screen.findByLabelText('分镜1角色1参考图区'));
     fireEvent.click(await screen.findByRole('menuitem', { name: '生成分镜1角色1资产图' }));
 
     expect(screen.queryByLabelText('默认形态生成提示词')).not.toBeInTheDocument();
@@ -2182,7 +2182,7 @@ describe('ProductionWorkbench script page', () => {
     }] });
     render(<ProductionWorkbench />);
 
-    fireEvent.click(await screen.findByRole('button', { name: '分镜1角色1引用操作' }));
+    fireEvent.contextMenu(await screen.findByLabelText('分镜1角色1参考图区'));
     fireEvent.click(await screen.findByRole('menuitem', { name: '生成分镜1角色1资产图' }));
 
     expect(screen.queryByLabelText('晚宴礼服生成提示词')).not.toBeInTheDocument();

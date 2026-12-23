@@ -259,6 +259,9 @@ describe('storyboard reference image preview', () => {
   ] as const)('opens the %s original from the thumbnail without changing the binding', async (assetType) => {
     const { onChange, onGenerateImage } = renderEditor(assetType);
     const thumbnail = screen.getByAltText('王晓梅参考图');
+    expect(
+      screen.queryByRole('button', { name: /引用操作/ }),
+    ).not.toBeInTheDocument();
     expect(thumbnail).toHaveAttribute(
       'src',
       '/api/projects/12/ai-image-results/77/thumbnail',
@@ -330,18 +333,18 @@ describe('storyboard reference image preview', () => {
 
   it('keeps the voice, regenerate and remove actions independent of preview', async () => {
     const { onChange, onVoice, onGenerateImage } = renderEditor();
-    const more = screen.getByRole('button', { name: '分镜6角色1引用操作' });
-    fireEvent.click(more);
+    const image = screen.getByAltText('王晓梅参考图');
+    fireEvent.contextMenu(image);
     fireEvent.click(
       await screen.findByRole('menuitem', { name: '分镜6王晓梅生成语音' }),
     );
     expect(onVoice).toHaveBeenCalledWith('王晓梅');
-    fireEvent.contextMenu(screen.getByAltText('王晓梅参考图'));
+    fireEvent.contextMenu(image);
     fireEvent.click(
       await screen.findByRole('menuitem', { name: '重新生成分镜6角色1资产图' }),
     );
     expect(onGenerateImage).toHaveBeenCalledTimes(1);
-    fireEvent.click(more);
+    fireEvent.contextMenu(image);
     fireEvent.click(
       await screen.findByRole('menuitem', { name: '移除分镜6角色1' }),
     );

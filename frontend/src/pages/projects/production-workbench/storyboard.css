@@ -864,6 +864,7 @@ textarea.storyboard-script-editor:is(:hover, :focus) {
 
 .storyboard-reference-media {
   position: relative;
+  margin: 0;
 }
 .storyboard-reference-thumb {
   width: 100%;
@@ -921,20 +922,13 @@ textarea.storyboard-script-editor:is(:hover, :focus) {
   background-color: var(--app-color-bg-container);
 }
 
-.storyboard-reference-actions {
-  display: flex;
+.storyboard-reference-drag-handle.ant-btn {
   flex-shrink: 0;
   margin-left: auto;
-}
-
-.storyboard-reference-actions .ant-btn {
   width: 24px;
   height: 24px;
   padding: 0;
   color: var(--app-color-text-secondary, #6e718c);
-}
-
-.storyboard-reference-actions .storyboard-reference-drag-handle {
   cursor: grab;
   touch-action: none;
 }
@@ -1286,6 +1280,6 @@ textarea.storyboard-script-editor:is(:hover, :focus) {
     flex-wrap: wrap;
   }
   .is-character .storyboard-reference-name {
-    max-width: calc(100% - 51px);
+    max-width: calc(100% - 27px);
   }
 }
