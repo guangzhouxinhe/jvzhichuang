@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PublicStyle } from '../style-library/service';
-import { queryStyleLibrary } from './service';
+import { queryStyleLibrary } from '../style-library/service';
 
 const pageSize = 12;
 
 export default function usePlatformStyleGallery(enabled: boolean) {
   const [category, setCategory] = useState('全部');
+  const [keyword, setKeyword] = useState('');
+  const [revision, setRevision] = useState(0);
   const [gallery, setGallery] = useState<PublicStyle[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -27,6 +29,7 @@ export default function usePlatformStyleGallery(enabled: boolean) {
         const response = await queryStyleLibrary({
           current: page,
           pageSize,
+          ...(keyword ? { keyword } : {}),
           ...(category === '全部' ? {} : { category }),
         });
         if (request !== requestRef.current) return;
@@ -54,16 +57,19 @@ export default function usePlatformStyleGallery(enabled: boolean) {
         }
       }
     },
-    [category],
+    [category, keyword],
   );
 
   useEffect(() => {
+    cursor.current = { nextPage: 1, hasMore: false, failed: false };
+    setGallery([]);
+    setHasMore(false);
     void loadPage(1);
     return () => {
       requestRef.current += 1;
       inFlightRef.current = false;
     };
-  }, [loadPage]);
+  }, [loadPage, revision]);
 
   const changeCategory = (next: string) => {
     if (next === categoryRef.current) return;
@@ -104,6 +110,9 @@ export default function usePlatformStyleGallery(enabled: boolean) {
   }, [enabled, loading, error, hasMore, loadMore]);
 
   return {
+    revision,
+    setKeyword,
+    refresh: () => setRevision((n) => n + 1),
     category,
     changeCategory,
     gallery,

@@ -51,7 +51,8 @@ public class StyleLibraryImageStorage {
     }
 
     public String deliveryUrl(StyleLibraryEntity style) {
-        if (style == null || !Boolean.TRUE.equals(style.getIsPublic())
+        // Previously published revisions retain posters for project covers.
+        if (style == null || (!Boolean.TRUE.equals(style.getIsPublic()) && style.getFamilyCode() == null)
             || style.getStoragePath() == null || style.getStoragePath().isBlank()) {
             throw unavailable();
         }
@@ -106,6 +107,45 @@ public class StyleLibraryImageStorage {
             throw exception;
         } catch (Exception exception) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "风格参考图转存失败。");
+        }
+    }
+
+    record Poster(String url, String path, Integer width, Integer height) {}
+
+    Poster poster(String code, org.springframework.web.multipart.MultipartFile file) {
+        if (file.isEmpty() || file.getSize() > 10 * 1024 * 1024)
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "海报不能为空或超过 10 MB。");
+        try (var stream = file.getInputStream(); var input = ImageIO.createImageInputStream(stream)) {
+            var reader = ImageIO.getImageReaders(input).next();
+            try {
+                reader.setInput(input);
+                int w = reader.getWidth(0), h = reader.getHeight(0);
+                if (!Set.of("jpeg", "jpg", "png", "webp").contains(reader.getFormatName().toLowerCase(Locale.ROOT))
+                    || w <= 0 || h <= 0 || w > 8192 || h > 8192 || (long) w * h > 20000000)
+                    throw new IllegalArgumentException();
+                double scale = Math.min(1, 1600.0 / Math.max(w, h));
+                int width = Math.max(1, (int) (w * scale)), height = Math.max(1, (int) (h * scale));
+                var display = new java.awt.image.BufferedImage(width, height, java.awt.image.BufferedImage.TYPE_INT_RGB);
+                var g = display.createGraphics();
+                try {
+                    g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION,
+                        java.awt.RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                    g.drawImage(reader.read(0), 0, 0, width, height, null);
+                } finally {
+                    g.dispose();
+                }
+                var bytes = new java.io.ByteArrayOutputStream();
+                if (!ImageIO.write(display, "jpg", bytes)) throw new IllegalArgumentException();
+                String path = "style-library/public/" + code + "/cover-compressed.jpg";
+                objectStorageService.uploadOriginal(path, bytes.toByteArray(), "image/jpeg");
+                return new Poster("/api/style-library/images/" + code, path, width, height);
+            } finally {
+                reader.dispose();
+            }
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请上传有效的 JPG、PNG 或 WebP 海报（不超过 2000 万像素）。");
         }
     }
 

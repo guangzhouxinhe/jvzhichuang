@@ -78,6 +78,7 @@ vi.mock('@/services/account-team/auth', () => ({
   getCurrentTenantId: mocks.getCurrentTenantId,
 }));
 vi.mock('../style-library/service', () => ({
+  queryStyleLibrary: mocks.queryStyleLibrary,
   queryStyleCategories: mocks.queryStyleCategories,
 }));
 
@@ -875,7 +876,8 @@ describe('ShortDramaCreationPage', () => {
           videoGenerateAudio: true,
           videoWatermark: false,
           storyboardSkillVersion: 'V1',
-          visualStyleVersion: 'V1',
+          visualStyleVersion: 'V2',
+          visualStyleCode: '864621266010645040',
         }),
       );
       expect(mocks.historyPush).toHaveBeenCalledWith(
@@ -917,15 +919,17 @@ describe('ShortDramaCreationPage', () => {
   });
 
   it('creates a V2 art project independently of the storyboard version', async () => {
-    mocks.queryArtStyles.mockResolvedValue({
-      data: [
+    mocks.queryStyleLibrary.mockResolvedValue({
+      data: {total: 1, data: [
         {
-          code: 'realpeople_modern_city',
+          id: 144,
+          externalId: 'realpeople_modern_city',
+          imageUrl: '/api/style-library/v2/images/realpeople_modern_city',
           name: '真人都市电影',
           category: '真人写实',
           description: '自然光与真实皮肤',
         },
-      ],
+      ]},
     });
     mocks.createProject.mockResolvedValue({ data: { id: 9 } });
     render(
@@ -935,15 +939,10 @@ describe('ShortDramaCreationPage', () => {
     );
     await waitFor(() => expect(mocks.queryStyleLibrary).toHaveBeenCalled());
     fireEvent.click(screen.getByRole('button', { name: '选择画风' }));
-    expect(screen.getByRole('radio', { name: '画风 1.0' })).toBeChecked();
-    fireEvent.click(screen.getByRole('radio', { name: '画风 2.0' }));
-    expect(
-      screen.getByRole('button', { name: '开始创作', hidden: true }),
-    ).toBeDisabled();
+    expect(screen.queryByRole('radio', { name: /画风/ })).toBeNull();
     expect(mocks.createProject).not.toHaveBeenCalled();
-    await waitFor(() => expect(mocks.queryArtStyles).toHaveBeenCalled());
     fireEvent.click(
-      await screen.findByRole('button', { name: '选择真人都市电影' }),
+      (await screen.findAllByRole('button', { name: '真人都市电影' }))[0],
     );
     fireEvent.click(screen.getByRole('button', { name: '完成选择' }));
     fireEvent.click(screen.getByRole('button', { name: /开始创作/ }));

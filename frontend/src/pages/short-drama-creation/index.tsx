@@ -22,7 +22,6 @@ import {
   Select,
   Spin,
   Switch,
-  Tabs,
   Tooltip,
   Typography,
   Upload,
@@ -39,10 +38,7 @@ import type { ProjectFormValues } from '@/services/account-team/project';
 import type { TenantMember } from '@/services/account-team/types';
 import type { MediaUploadHandle } from '@/services/mediaUpload';
 import { isPointEstimateCancelled } from '@/services/point-estimate';
-import {
-  type PublicStyle,
-  queryStyleCategories,
-} from '../style-library/service';
+import type { PublicStyle } from '../style-library/service';
 import InspirationGallery from './InspirationGallery';
 import InspirationManagementDrawer from './InspirationManagementDrawer';
 import styles from './index.module.css';
@@ -63,7 +59,6 @@ import {
   queryTenantMembers,
   startProjectCoverUpload,
 } from './service';
-import usePlatformStyleGallery from './usePlatformStyleGallery';
 import FlowIcon from './FlowIcon';
 
 type DramaRegion = 'domestic' | 'overseas';
@@ -133,18 +128,6 @@ const ShortDramaCreationPage = () => {
     useState<string>();
   const coverUploadHandleRef = useRef<MediaUploadHandle | undefined>(undefined);
   const [selectedStyle, setSelectedStyle] = useState<PublicStyle>();
-  const {
-    category: styleCategory,
-    changeCategory: changeStyleCategory,
-    gallery: styleGallery,
-    loading: galleryLoading,
-    error: styleError,
-    hasMore: stylesHaveMore,
-    bottomRef: styleBottomRef,
-    loadMore: loadMoreStyles,
-    retry: retryStyles,
-  } = usePlatformStyleGallery(styleOpen);
-  const [styleCategories, setStyleCategories] = useState<string[]>([]);
   const [inspirationGallery, setInspirationGallery] = useState<
     InspirationCreation[]
   >([]);
@@ -174,7 +157,7 @@ const ShortDramaCreationPage = () => {
     breakdownStrength: 'MEDIUM',
     storyboardSkillVersion: 'V1',
     assetExtractionSkillCode: defaultAssetExtractionSkill,
-    visualStyleVersion: 'V1',
+    visualStyleVersion: 'V2',
   });
 
   const loadInspirationPage = useCallback(
@@ -236,32 +219,6 @@ const ShortDramaCreationPage = () => {
       active = false;
     };
   }, [tenantId, message]);
-
-  useEffect(() => {
-    let active = true;
-    void queryStyleCategories()
-      .then((response) => {
-        if (active) setStyleCategories(response.data || []);
-      })
-      .catch(() => {
-        if (active) setStyleCategories([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    const first = styleGallery[0];
-    if (!first || projectForm.visualStyleVersion === 'V2') return;
-    setSelectedStyle((current) => current || first);
-    setCoverPreviewUrl((current) => current || first.imageUrl);
-    setProjectForm((current) => ({
-      ...current,
-      visualStyle: current.visualStyle || first.name,
-      coverUrl: current.coverUrl || first.imageUrl,
-    }));
-  }, [styleGallery, projectForm.visualStyleVersion]);
 
   useEffect(
     () => () => {
@@ -335,21 +292,6 @@ const ShortDramaCreationPage = () => {
     }
   };
 
-  const applyStyleSelection = (style: PublicStyle) => {
-    setSelectedStyle(style);
-    updateForm({
-      visualStyle: style.name,
-      visualStyleVersion: 'V1',
-      visualStyleCode: '',
-      coverUrl: style.imageUrl,
-      coverSource:
-        projectForm.coverSource === 'UPLOAD' ? 'UPLOAD' : 'FIRST_FRAME',
-    });
-    if (projectForm.coverSource !== 'UPLOAD') {
-      setCoverPreviewUrl(style.imageUrl);
-    }
-  };
-
   const handleCoverUpload = async (file: File) => {
     coverUploadHandleRef.current?.cancel();
     coverUploadHandleRef.current = undefined;
@@ -385,11 +327,8 @@ const ShortDramaCreationPage = () => {
   );
 
   const submitProject = async () => {
-    if (
-      projectForm.visualStyleVersion === 'V2' &&
-      !projectForm.visualStyleCode
-    ) {
-      message.warning('请选择画风 2.0 风格');
+    if (!projectForm.visualStyleCode) {
+      message.warning('请选择画风');
       return;
     }
     const ownerId = projectForm.ownerId || members[0]?.userId;
@@ -413,10 +352,7 @@ const ShortDramaCreationPage = () => {
         coverUrl:
           projectForm.coverSource === 'UPLOAD'
             ? undefined
-            : projectForm.coverUrl ||
-              (projectForm.visualStyleVersion !== 'V2'
-                ? selectedStyle?.imageUrl
-                : undefined),
+            : projectForm.coverUrl,
         coverSource: projectForm.coverSource || 'FIRST_FRAME',
         ownerId,
         startDate: projectForm.startDate,
@@ -430,13 +366,9 @@ const ShortDramaCreationPage = () => {
         breakdownStrength: projectForm.breakdownStrength,
         storyboardSkillVersion: projectForm.storyboardSkillVersion,
         assetExtractionSkillCode: projectForm.assetExtractionSkillCode,
-        visualStyleVersion: projectForm.visualStyleVersion || 'V1',
+        visualStyleVersion: 'V2',
         visualStyleCode: projectForm.visualStyleCode,
-        visualStyle:
-          projectForm.visualStyle ||
-          (projectForm.visualStyleVersion !== 'V2'
-            ? selectedStyle?.name
-            : undefined),
+        visualStyle: projectForm.visualStyle,
         scriptName: projectForm.scriptName?.trim() || undefined,
         initialScriptContent: scriptDraft.trim() || undefined,
       };
@@ -467,59 +399,6 @@ const ShortDramaCreationPage = () => {
       </PageContainer>
     );
   }
-
-  const platformStyleGallery = (
-    <>
-      <div className={styles.styleStrip} aria-busy={galleryLoading}>
-        {styleGallery.map((style) => {
-          const active = selectedStyle?.id === style.id;
-          return (
-            <button
-              className={active ? styles.styleCardActive : styles.styleCard}
-              aria-label={style.name}
-              aria-pressed={active}
-              key={style.id}
-              onClick={() => applyStyleSelection(style)}
-              type="button"
-            >
-              <LazyMediaImage
-                native
-                height="100%"
-                alt={style.name}
-                src={style.imageUrl}
-              />
-              <span>{style.name}</span>
-            </button>
-          );
-        })}
-      </div>
-      <section
-        ref={styleBottomRef}
-        className={styles.styleLoadMore}
-        aria-label="风格加载状态"
-        aria-live="polite"
-      >
-        {galleryLoading ? (
-          <>
-            <Spin size="small" /> 正在加载风格...
-          </>
-        ) : styleError ? (
-          <div role="alert">
-            风格加载失败 <Button onClick={retryStyles}>重试加载风格</Button>
-          </div>
-        ) : stylesHaveMore ? (
-          <Button onClick={loadMoreStyles}>加载更多风格</Button>
-        ) : styleGallery.length ? (
-          '已展示全部风格'
-        ) : (
-          <Empty
-            description="当前分类暂无平台风格"
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-          />
-        )}
-      </section>
-    </>
-  );
 
   const creationSettings = (
     <section
@@ -752,8 +631,7 @@ const ShortDramaCreationPage = () => {
                 setStyleOpen(true);
               }}
             >
-              {projectForm.visualStyleVersion !== 'V2' &&
-              selectedStyle?.imageUrl ? (
+              {selectedStyle?.imageUrl ? (
                 <LazyMediaImage
                   native
                   src={selectedStyle.imageUrl}
@@ -819,10 +697,7 @@ const ShortDramaCreationPage = () => {
               loading={submitting}
               onClick={submitProject}
               type="primary"
-              disabled={
-                projectForm.visualStyleVersion === 'V2' &&
-                !projectForm.visualStyleCode
-              }
+              disabled={!projectForm.visualStyleCode}
               icon={<FlowIcon name="spark" />}
             >
               开始创作
@@ -872,88 +747,21 @@ const ShortDramaCreationPage = () => {
     </div>
   );
   const styleModal = (
-    <Modal
-      title="选择画风"
-      forceRender
+    <ProjectArtStylePicker
       open={styleOpen}
-      onCancel={() => setStyleOpen(false)}
-      footer={
-        <Button type="primary" onClick={() => setStyleOpen(false)}>
-          完成选择
-        </Button>
-      }
-      width={1040}
-      styles={{ body: { maxHeight: '68vh', overflowY: 'auto' } }}
-    >
-      <ProjectArtStylePicker
-        value={projectForm}
-        onChange={(selection) => {
-          setProjectForm((current) => ({
-            ...current,
-            ...selection,
-            ...(current.coverSource !== 'UPLOAD'
-              ? {
-                  coverUrl:
-                    selection.visualStyleVersion === 'V2'
-                      ? undefined
-                      : selectedStyle?.imageUrl,
-                }
-              : {}),
-          }));
-          if (projectForm.coverSource !== 'UPLOAD')
-            setCoverPreviewUrl(
-              selection.visualStyleVersion === 'V2'
-                ? undefined
-                : selectedStyle?.imageUrl,
-            );
-        }}
-        legacyPicker={
-          <>
-            <Typography.Text
-              className={styles.selectedStyleText}
-              type="secondary"
-            >
-              已选风格
-            </Typography.Text>
-            {selectedStyle && (
-              <button
-                className={styles.selectedStyleCard}
-                aria-label={selectedStyle.name}
-                onClick={() => applyStyleSelection(selectedStyle)}
-                type="button"
-              >
-                <LazyMediaImage
-                  native
-                  height="100%"
-                  alt={selectedStyle.name}
-                  src={selectedStyle.imageUrl}
-                />
-                <span>{selectedStyle.name}</span>
-              </button>
-            )}
-            <Typography.Text
-              className={styles.selectedStyleText}
-              type="secondary"
-            >
-              平台风格
-            </Typography.Text>
-            <Tabs
-              className={styles.styleTabs}
-              activeKey={styleCategory}
-              onChange={changeStyleCategory}
-              destroyOnHidden
-              animated={false}
-              items={['全部', ...styleCategories].map((category) => ({
-                key: category,
-                label: category,
-                children:
-                  category === styleCategory ? platformStyleGallery : undefined,
-              }))}
-            />
-          </>
-        }
-      />
-    </Modal>
+      onClose={() => setStyleOpen(false)}
+      value={projectForm}
+      onChange={(selection, style) => {
+        setSelectedStyle(style);
+        const coverUrl = style?.imageUrl.startsWith('/api/style-library/images/') ? style.imageUrl : undefined;
+        setProjectForm((current) => ({
+          ...current,
+          ...selection,
+          ...(current.coverSource !== 'UPLOAD' ? { coverUrl } : {}),
+        }));
+        if (projectForm.coverSource !== 'UPLOAD') setCoverPreviewUrl(style?.imageUrl);
+      }}
+    />
   );
 
   return (

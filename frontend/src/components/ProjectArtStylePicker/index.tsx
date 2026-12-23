@@ -1,8 +1,32 @@
-import { Button, Flex, Image, Radio, Select, Spin, Typography } from 'antd';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { queryStyleLibrary } from '@/pages/style-library/service';
-import styles from './index.module.css';
-import { type ArtStyleOption, queryArtStyles } from './service';
+import {
+  DeleteOutlined,
+  EditOutlined,
+  PlusOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
+import { useModel } from '@umijs/max';
+import {
+  App,
+  Button,
+  Dropdown,
+  Empty,
+  Input,
+  Modal,
+  Popover,
+  Spin,
+  Tabs,
+} from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import LazyMediaImage from '@/components/LazyMediaImage';
+import styles from '@/pages/short-drama-creation/index.module.css';
+import usePlatformStyleGallery from '@/pages/short-drama-creation/usePlatformStyleGallery';
+import {
+  type PublicStyle,
+  queryStyleCategories,
+} from '@/pages/style-library/service';
+import css from './index.module.css';
+import StyleEditor from './StyleEditor';
+import { getStyleRules, type Rules, removeStyle } from './service';
 
 export type ArtStyleSelection = {
   visualStyleVersion?: 'V1' | 'V2';
@@ -13,196 +37,285 @@ export type ArtStyleSelection = {
 export default function ProjectArtStylePicker({
   value,
   onChange,
-  legacyPicker,
+  open,
+  onClose,
 }: {
   value: ArtStyleSelection;
-  onChange: (value: ArtStyleSelection) => void;
-  legacyPicker?: ReactNode;
+  onChange: (selection: ArtStyleSelection, style?: PublicStyle) => void;
+  open?: boolean;
+  onClose?: () => void;
 }) {
-  const version = value.visualStyleVersion || 'V1';
-  const remembered = useRef<Partial<Record<'V1' | 'V2', ArtStyleSelection>>>(
-    {},
-  );
-  const [catalog, setCatalog] = useState<ArtStyleOption[]>([]);
-  const [legacy, setLegacy] = useState<{ label: string; value: string }[]>([]);
-  const [keyword, setKeyword] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
-  const customLegacy = legacyPicker !== undefined;
-
+  const { initialState } = useModel('@@initialState');
+  const bootstrap = initialState?.bootstrap;
+  const admin =
+    bootstrap?.platform?.roles?.includes('PLATFORM_ADMIN') &&
+    !bootstrap.session?.impersonation;
+  const { message, modal } = App.useApp();
+  const [visible, setVisible] = useState(false);
+  const active = open ?? visible;
+  const [search, setSearch] = useState('');
+  const [categories, setCategories] = useState<string[]>([]);
+  const [editing, setEditing] = useState<(PublicStyle & Rules) | 'new'>();
+  const [selected, setSelected] = useState<PublicStyle>();
+  const initial = useRef(true);
+  const gallery = usePlatformStyleGallery(active);
+  const { category, changeCategory, setKeyword } = gallery;
+  const current =
+    selected?.externalId === value.visualStyleCode
+      ? selected
+      : gallery.gallery.find(
+          (item) => item.externalId === value.visualStyleCode,
+        );
+  function choose(style?: PublicStyle) {
+    setSelected(style);
+    onChange(
+      {
+        visualStyleVersion: 'V2',
+        visualStyleCode: style?.externalId || '',
+        visualStyle: style?.name || '',
+      },
+      style,
+    );
+  }
   useEffect(() => {
-    remembered.current[version] = {
-      visualStyleVersion: version,
-      visualStyleCode: value.visualStyleCode,
-      visualStyle: value.visualStyle,
-    };
-  }, [version, value]);
-
+    if (open !== undefined && initial.current && gallery.gallery.length) {
+      initial.current = false;
+      if (!value.visualStyle && category === '全部' && !search)
+        choose(gallery.gallery[0]);
+    }
+  }, [gallery.gallery]);
   useEffect(() => {
-    if (version === 'V1' && customLegacy) return;
-    let active = true;
-    setLoading(true);
-    setFailed(false);
-    const load =
-      version === 'V2'
-        ? queryArtStyles().then((response) => {
-            if (active) setCatalog(response.data);
-          })
-        : queryStyleLibrary({ keyword, pageSize: 100 }).then((response) => {
-            if (active)
-              setLegacy(
-                response.data.data.map((style) => ({
-                  label: style.name,
-                  value: style.name,
-                })),
-              );
-          });
-    load
-      .catch(() => {
-        if (active) setFailed(true);
+    const timer = setTimeout(() => setKeyword(search.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [search, setKeyword]);
+  useEffect(() => {
+    let live = true;
+    queryStyleCategories()
+      .then((r) => {
+        if (live) setCategories(r.data || []);
       })
-      .finally(() => {
-        if (active) setLoading(false);
+      .catch(() => {
+        if (live) setCategories([]);
       });
     return () => {
-      active = false;
+      live = false;
     };
-  }, [version, customLegacy, keyword, retry]);
-
-  const selected = catalog.find(
-    (style) => style.code === value.visualStyleCode,
-  );
-  const legacyOptions =
-    value.visualStyle &&
-    !legacy.some((style) => style.value === value.visualStyle)
-      ? [{ label: value.visualStyle, value: value.visualStyle }, ...legacy]
-      : legacy;
-
-  return (
-    <Flex vertical gap={12}>
-      <Radio.Group
-        aria-label="画风版本"
-        optionType="button"
-        buttonStyle="solid"
-        options={[
-          { label: '画风 1.0', value: 'V1' },
-          { label: '画风 2.0', value: 'V2' },
-        ]}
-        value={version}
-        onChange={(event) => {
-          const next = event.target.value as 'V1' | 'V2';
-          remembered.current[version] = {
-            visualStyleVersion: version,
-            visualStyleCode: value.visualStyleCode,
-            visualStyle: value.visualStyle,
-          };
-          setKeyword('');
-          onChange(
-            remembered.current[next] || {
-              visualStyleVersion: next,
-              visualStyleCode: '',
-              visualStyle: '',
+  }, [editing, active, gallery.revision]);
+  function refresh(next: string) {
+    setSearch('');
+    setKeyword('');
+    changeCategory(next);
+    gallery.refresh();
+  }
+  async function manage(style: PublicStyle, action: string) {
+    try {
+      const { data } = await getStyleRules(style.externalId);
+      if (action === 'edit') {
+        setEditing({ ...style, ...data });
+        return;
+      }
+      modal.confirm({
+        title: `删除「${style.name}」？`,
+        okText: '删除风格',
+        cancelText: '取消',
+        okButtonProps: { danger: true },
+        content: (
+          <>
+            <img
+              src={style.imageUrl}
+              alt={style.name}
+              style={{ width: '100%', maxHeight: 180, objectFit: 'contain' }}
+            />
+            <p>
+              已有 {data.projectCount}{' '}
+              个项目使用该风格。删除后新项目不可选，已有项目保留原画风。
+            </p>
+          </>
+        ),
+        onOk: async () => {
+          const result = await removeStyle(style.externalId);
+          if (!result.success) throw new Error(result.errorMessage);
+          if (
+            value.visualStyleCode === style.externalId &&
+            (open !== undefined || selected)
+          )
+            choose();
+          refresh('全部');
+        },
+      });
+    } catch {
+      message.error('无法读取风格，请刷新重试');
+    }
+  }
+  function card(style: PublicStyle, featured = false) {
+    const pressed = style.externalId === value.visualStyleCode;
+    const tile = (
+      <button
+        type="button"
+        className={
+          featured
+            ? styles.selectedStyleCard
+            : pressed
+              ? styles.styleCardActive
+              : styles.styleCard
+        }
+        aria-label={style.name}
+        aria-pressed={featured ? undefined : pressed}
+        onClick={() => choose(style)}
+      >
+        <LazyMediaImage
+          native
+          height="100%"
+          alt={style.name}
+          src={style.imageUrl}
+        />
+        <span>{style.name}</span>
+      </button>
+    );
+    const preview = (
+      <Popover
+        key={style.id}
+        mouseEnterDelay={0.55}
+        content={
+          <img
+            className={css.preview}
+            src={style.imageUrl}
+            alt={`${style.name}预览`}
+          />
+        }
+      >
+        {tile}
+      </Popover>
+    );
+    return admin ? (
+      <Dropdown
+        key={style.id}
+        trigger={['contextMenu']}
+        menu={{
+          items: [
+            { key: 'edit', label: '修改风格', icon: <EditOutlined /> },
+            {
+              key: 'delete',
+              label: '删除风格',
+              danger: true,
+              icon: <DeleteOutlined />,
             },
-          );
+          ],
+          onClick: ({ key }) => void manage(style, key),
         }}
-      />
-      <Typography.Text type="secondary">
-        {version === 'V2'
-          ? '使用 11 种画风及对应资产美术规则，优化角色、场景、道具提示词。'
-          : '沿用现有画风库和资产提示词规则。'}
-        分镜技能独立配置，切换不会自动覆盖已有提示词和图片。
-        {version === 'V2' && '点击示例图可放大，点击名称选择画风。'}
-      </Typography.Text>
-      {version === 'V1' && customLegacy ? (
-        legacyPicker
-      ) : (
-        <>
-          {version === 'V2' ? (
-            <section
-              className={styles.gallery}
-              aria-label="画风 2.0 示例图"
-              aria-busy={loading}
-            >
-              {loading && catalog.length === 0 && (
-                <Spin aria-label="正在加载画风" />
-              )}
-              {catalog.map((style) => {
-                const active = value.visualStyleCode === style.code;
-                return (
-                  <div
-                    className={active ? styles.selectedCard : styles.card}
-                    key={style.code}
-                  >
-                    <Image
-                      src={style.imageUrl}
-                      alt={`${style.name}示例图`}
-                      width="100%"
-                      height={156}
-                      loading="lazy"
-                      style={{ objectFit: 'contain' }}
-                    />
-                    <div className={styles.cardBody}>
-                      <Typography.Text type="secondary">
-                        {style.category}
-                      </Typography.Text>
-                      <Button
-                        block
-                        type={active ? 'primary' : 'default'}
-                        aria-label={`选择${style.name}`}
-                        aria-pressed={active}
-                        title={style.description}
-                        onClick={() =>
-                          onChange({
-                            visualStyleVersion: 'V2',
-                            visualStyleCode: style.code,
-                            visualStyle: style.name,
-                          })
-                        }
-                      >
-                        {style.name}
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
-            </section>
+      >
+        {preview}
+      </Dropdown>
+    ) : (
+      preview
+    );
+  }
+  const close = () => (onClose ? onClose() : setVisible(false));
+  return (
+    <>
+      {open === undefined && (
+        <Button aria-label="选择画风" onClick={() => setVisible(true)}>
+          {value.visualStyle || '选择画风'}
+        </Button>
+      )}
+      <Modal
+        forceRender
+        open={active}
+        onCancel={close}
+        width={1040}
+        centered
+        title={
+          <div className={css.header}>
+            <strong>选择画风</strong>
+            <Input
+              aria-label="搜索画风"
+              placeholder="搜索画风"
+              prefix={<SearchOutlined />}
+              allowClear
+              style={{ width: 240 }}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {admin && (
+              <Button icon={<PlusOutlined />} onClick={() => setEditing('new')}>
+                新增风格
+              </Button>
+            )}
+          </div>
+        }
+        styles={{ body: { height: '68vh', overflowY: 'auto' } }}
+        footer={
+          <Button type="primary" onClick={close}>
+            完成选择
+          </Button>
+        }
+      >
+        <div className={css.selection}>
+          {current && card(current, true)}
+          <div>
+            已选风格
+            {!current && <strong>：{value.visualStyle || '未选择'}</strong>}
+            {current && (
+              <p>
+                {current.category} · {current.description}
+              </p>
+            )}
+          </div>
+        </div>
+        <strong>平台风格</strong>
+        <Tabs
+          activeKey={category}
+          onChange={changeCategory}
+          animated={false}
+          items={['全部', ...categories].map((key) => ({ key, label: key }))}
+        />
+        <div className={styles.styleStrip} aria-busy={gallery.loading}>
+          {gallery.gallery.map((item) => card(item))}
+        </div>
+        <section
+          ref={gallery.bottomRef}
+          className={styles.styleLoadMore}
+          aria-label="风格加载状态"
+          aria-live="polite"
+        >
+          {gallery.loading ? (
+            <>
+              <Spin size="small" /> 正在加载风格...
+            </>
+          ) : gallery.error ? (
+            <div role="alert">
+              风格加载失败 <Button onClick={gallery.retry}>重试加载风格</Button>
+            </div>
+          ) : gallery.hasMore ? (
+            <Button onClick={gallery.loadMore}>加载更多风格</Button>
+          ) : gallery.gallery.length ? (
+            '已展示全部风格'
           ) : (
-            <Select
-              aria-label="画风 1.0 风格"
-              placeholder="请选择画风"
-              loading={loading}
-              status={failed ? 'error' : undefined}
-              value={value.visualStyle || undefined}
-              showSearch={{ filterOption: false, onSearch: setKeyword }}
-              options={legacyOptions}
-              onChange={(choice: string) =>
-                onChange({
-                  visualStyleVersion: 'V1',
-                  visualStyleCode: '',
-                  visualStyle: choice,
-                })
-              }
+            <Empty
+              description={search ? '未找到匹配画风' : '当前分类暂无平台风格'}
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
             />
           )}
-          {failed && (
-            <div role="alert">
-              画风加载失败{' '}
-              <Button
-                size="small"
-                onClick={() => setRetry((current) => current + 1)}
-              >
-                重试
-              </Button>
-            </div>
-          )}
-          {version === 'V2' && selected && (
-            <Typography.Text type="secondary">
-              {selected.description}
-            </Typography.Text>
-          )}
-        </>
+        </section>
+      </Modal>
+      {admin && editing && (
+        <StyleEditor
+          item={editing === 'new' ? undefined : editing}
+          categories={categories}
+          category={category}
+          onCancel={() => setEditing(undefined)}
+          onSaved={(item) => {
+            if (
+              editing === 'new' ||
+              (editing.externalId === value.visualStyleCode &&
+                (open !== undefined || selected))
+            )
+              choose(item);
+            setEditing(undefined);
+            refresh(item.category);
+          }}
+        />
       )}
-    </Flex>
+    </>
   );
 }

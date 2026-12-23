@@ -9,6 +9,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Project } from '@/services/account-team/types';
 import ProjectEditor from './ProjectEditor';
 
+vi.mock('@umijs/max', () => ({ useModel: () => ({initialState: {}}) }));
+
 const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   start: vi.fn(),
@@ -21,7 +23,10 @@ vi.mock('@/components/AssetExtractionSkillSelect', () => ({
   defaultAssetExtractionSkill: 'short-drama-asset-recognition-framework',
   default: ({ value, onChange, storyboard }: any) => storyboard ? <select aria-label="分镜方案" value={value} onChange={(event) => onChange(event.target.value)}><option value="V1">原分镜</option><option value="V2">分镜技能2.0</option></select> : <label>资产提取方案<select aria-label="资产提取方案" value={value} onChange={(event) => onChange(event.target.value)}><option value="short-drama-asset-recognition-framework">默认资产提取</option><option value="short-drama-asset-recognition-live-action">仿真人短剧资产提取</option></select></label>,
 }));
-vi.mock('@/pages/style-library/service', () => ({ queryStyleLibrary: vi.fn().mockResolvedValue({ data: { data: [] } }) }));
+vi.mock('@/pages/style-library/service', () => ({
+  queryStyleCategories: vi.fn().mockResolvedValue({ data: ['3D风格'] }),
+  queryStyleLibrary: vi.fn().mockResolvedValue({ data: { total: 1, data: [{ id: 3, externalId: '3D_clay_stopmotion', imageUrl: '/sample.png', name: '黏土定格', category: '3D风格' }] } }),
+}));
 vi.mock('@/components/ProjectArtStylePicker/service', () => ({ queryArtStyles: vi.fn().mockResolvedValue({ data: [{ code: '3D_clay_stopmotion', name: '黏土定格', category: '三维风格', description: '手工质感' }] }) }));
 vi.mock('./service', () => ({
   updateProject: mocks.update,
@@ -155,20 +160,20 @@ beforeEach(() => {
 });
 
 describe('project cover editor', () => {
-  it('requires a legacy style when an existing V2 project switches to V1', async () => {
+  it('keeps the existing style on unrelated edits', async () => {
     render(<ProjectEditor project={{ ...project, visualStyleVersion: 'V2', visualStyleCode: '3D_clay_stopmotion', visualStyle: '黏土定格' }} members={[]} onDone={done} onOpen={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: '编辑' }));
-    fireEvent.click(screen.getByRole('radio', { name: '画风 1.0' }));
+    expect(screen.queryByRole('radio', { name: /画风/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '确定' }));
-    await waitFor(() => expect(mocks.warning).toHaveBeenCalledWith('请选择画风 1.0 风格'));
-    expect(mocks.update).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(45, expect.objectContaining({ visualStyleCode: '3D_clay_stopmotion' })));
   });
 
   it('saves the selected art version and style without changing storyboard settings', async () => {
     view();
     fireEvent.click(screen.getByRole('button', { name: '编辑' }));
-    fireEvent.click(screen.getByRole('radio', { name: '画风 2.0' }));
-    fireEvent.click(await screen.findByRole('button', { name: '选择黏土定格' }));
+    fireEvent.click(screen.getByRole('button', { name: '选择画风' }));
+    fireEvent.click(await screen.findByRole('button', { name: '黏土定格' }));
+    fireEvent.click(screen.getByRole('button', { name: '完成选择' }));
     fireEvent.click(screen.getByRole('button', { name: '确定' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(45, expect.objectContaining({ visualStyleVersion: 'V2', visualStyleCode: '3D_clay_stopmotion', visualStyle: '黏土定格' })));
     expect(mocks.update.mock.calls[0][1].storyboardSkillVersion).toBeUndefined();

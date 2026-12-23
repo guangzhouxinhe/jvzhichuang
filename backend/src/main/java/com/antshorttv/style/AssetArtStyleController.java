@@ -12,17 +12,17 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 public class AssetArtStyleController {
-    private final AssetArtStyleService styles;
+    private final StyleLibraryService styles;
     private final AssetArtStyleImageService images;
-    public AssetArtStyleController(AssetArtStyleService styles, AssetArtStyleImageService images) {
+    public AssetArtStyleController(StyleLibraryService styles, AssetArtStyleImageService images) {
         this.styles = styles;
         this.images = images;
     }
 
     @GetMapping("/api/style-library/v2")
     public ApiResponse<List<StyleOption>> list() {
-        return ApiResponse.success(styles.catalog().stream()
-            .map(s -> new StyleOption(s.code(), s.name(), s.category(), s.description(), images.imageUrl(s.code()))).toList());
+        return ApiResponse.success(styles.list(null, null).stream()
+            .map(s -> new StyleOption(s.externalId(), s.name(), s.category(), s.description(), s.imageUrl())).toList());
     }
     @GetMapping("/api/style-library/v2/images/{code}")
     public ResponseEntity<Void> image(@PathVariable String code) {

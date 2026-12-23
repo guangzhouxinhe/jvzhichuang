@@ -1,82 +1,68 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState } from 'react';
-import { beforeEach, expect, it, vi } from 'vitest';
-import ProjectArtStylePicker, { type ArtStyleSelection } from './index';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { App } from 'antd';
+import { expect, it, vi } from 'vitest';
+import ProjectArtStylePicker from './index';
 
-const mocks = vi.hoisted(() => ({ catalog: vi.fn(), legacy: vi.fn() }));
-vi.mock('./service', () => ({ queryArtStyles: mocks.catalog }));
+const state = vi.hoisted(() => ({ roles: [] as string[] }));
+vi.mock('@umijs/max', () => ({
+  useModel: () => ({ initialState: { bootstrap: { platform: state } } }),
+}));
 vi.mock('@/pages/style-library/service', () => ({
-  queryStyleLibrary: mocks.legacy,
+  queryStyleCategories: async () => ({ data: ['3D风格'] }),
+  queryStyleLibrary: async () => ({
+    data: {
+      total: 1,
+      data: [
+        {
+          id: 1,
+          name: '手绘',
+          category: '3D风格',
+          externalId: 'legacy',
+          imageUrl: '/poster.jpg',
+        },
+      ],
+    },
+  }),
+}));
+vi.mock('./service', () => ({
+  getStyleRules: async () => ({
+    data: {
+      common: '柔光',
+      character: '发丝',
+      scene: '透视',
+      prop: '纹理',
+      projectCount: 2,
+    },
+  }),
 }));
 
-function Harness() {
-  const [value, setValue] = useState<ArtStyleSelection>({
-    visualStyleVersion: 'V1',
-    visualStyle: '旧画风',
-  });
-  return (
-    <>
+function open(roles: string[]) {
+  state.roles = roles;
+  render(
+    <App>
       <ProjectArtStylePicker
-        value={value}
-        onChange={setValue}
-        legacyPicker={<p>现有画风库</p>}
+        value={{ visualStyle: '旧画风' }}
+        onChange={vi.fn()}
       />
-      <output>{JSON.stringify(value)}</output>
-    </>
+    </App>,
   );
+  fireEvent.click(screen.getByRole('button', { name: '选择画风' }));
 }
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  mocks.catalog.mockResolvedValue({
-    data: [
-      {
-        code: 'realpeople_modern_city',
-        name: '真人都市电影',
-        category: '真人写实',
-        description: '自然光与生活痕迹',
-        imageUrl: '/api/style-library/v2/images/realpeople_modern_city',
-      },
-    ],
-  });
+it('does not expose administrator actions to members', async () => {
+  open([]);
+  fireEvent.contextMenu(await screen.findByRole('button', { name: '手绘' }));
+  expect(screen.queryByText('新增风格')).toBeNull();
+  expect(screen.queryByText('修改风格')).toBeNull();
 });
 
-it('keeps V1 default and restores each version selection when switching', async () => {
-  render(<Harness />);
-  expect(screen.getByRole('radio', { name: '画风 1.0' })).toBeChecked();
-  expect(mocks.catalog).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('radio', { name: '画风 2.0' }));
-  await waitFor(() => expect(mocks.catalog).toHaveBeenCalled());
-  expect(screen.queryByText('现有画风库')).not.toBeInTheDocument();
-  const choice = await screen.findByRole('button', {
-    name: '选择真人都市电影',
-  });
-  expect(screen.getByAltText('真人都市电影示例图')).toHaveAttribute(
-    'src',
-    '/api/style-library/v2/images/realpeople_modern_city',
-  );
-  fireEvent.click(choice);
-  expect(choice).toHaveAttribute('aria-pressed', 'true');
-  expect(screen.getByRole('status')).toHaveTextContent(
-    'realpeople_modern_city',
-  );
-  expect(screen.getByText('自然光与生活痕迹')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('radio', { name: '画风 1.0' }));
-  expect(screen.getByRole('status')).toHaveTextContent('旧画风');
-  fireEvent.click(screen.getByRole('radio', { name: '画风 2.0' }));
-  expect(screen.getByRole('status')).toHaveTextContent(
-    'realpeople_modern_city',
-  );
-});
-
-it('shows a retry when the V2 catalog cannot be loaded', async () => {
-  mocks.catalog.mockRejectedValueOnce(new Error('offline'));
-  render(<Harness />);
-  fireEvent.click(screen.getByRole('radio', { name: '画风 2.0' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('画风加载失败');
-  fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
-  await waitFor(() => expect(mocks.catalog).toHaveBeenCalledTimes(2));
-  await waitFor(() =>
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument(),
-  );
+it('loads the four rules from the context menu and keeps the selected style', async () => {
+  open(['PLATFORM_ADMIN']);
+  expect(screen.getByText('新增风格')).toBeInTheDocument();
+  fireEvent.contextMenu(await screen.findByRole('button', { name: '手绘' }));
+  expect(await screen.findByText('删除风格')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('修改风格'));
+  for (const text of ['柔光', '发丝', '透视', '纹理'])
+    expect(await screen.findByDisplayValue(text)).toBeInTheDocument();
+  expect(screen.getAllByText('旧画风').length).toBeGreaterThan(0);
 });

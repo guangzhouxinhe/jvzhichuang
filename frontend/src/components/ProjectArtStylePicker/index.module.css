@@ -1,25 +1,75 @@
-.gallery {
+.editor {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
-  gap: 12px;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 24px;
+  padding: 8px 12px 4px 0;
 }
-
-.card,
-.selectedCard {
-  min-width: 0;
+.editor label {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.poster {
+  position: relative;
   overflow: hidden;
-  border: 2px solid var(--app-color-border);
-  border-radius: 10px;
-  background: var(--app-color-bg-container);
+  aspect-ratio: 16 / 9;
+  place-items: center;
+  background: var(--app-color-fill-secondary);
+  border: 1px dashed var(--app-color-text-secondary);
+  border-radius: 6px;
 }
-
-.selectedCard {
-  border-color: var(--app-color-primary);
+.poster input,
+.poster img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
-
-.cardBody {
+.poster input {
+  opacity: 0;
+  cursor: pointer;
+}
+.poster:focus-within {
+  outline: 2px solid var(--app-color-primary);
+}
+.poster span {
+  position: relative;
+  color: white;
+  background: #000a;
+  padding: 5px 12px;
+  border-radius: 4px;
+}
+.header,
+.selection {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px;
+  align-items: center;
+  gap: 16px;
+  padding-right: 36px;
+}
+.header strong {
+  flex: 1;
+}
+.selection {
+  margin: 12px 0 18px;
+}
+.selection > button {
+  flex: none;
+  margin: 0;
+}
+.selection > div {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.selection p {
+  margin: 6px 0;
+  color: var(--app-color-text-secondary);
+  max-height: 66px;
+  overflow: auto;
+}
+.preview {
+  display: block;
+  width: min(460px, 42vw);
+  max-height: 40vh;
+  object-fit: contain;
 }

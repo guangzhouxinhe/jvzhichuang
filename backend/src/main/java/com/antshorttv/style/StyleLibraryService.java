@@ -40,17 +40,7 @@ public class StyleLibraryService {
                 .orderByAsc(StyleLibraryEntity::getSortOrder)
                 .orderByAsc(StyleLibraryEntity::getId))
             .stream()
-            .map(entity -> new StyleLibraryResponse(
-                entity.getId(),
-                entity.getExternalId(),
-                entity.getName(),
-                entity.getCategory(),
-                entity.getDescription(),
-                "/api/style-library/images/" + entity.getExternalId(),
-                entity.getStoragePath(),
-                entity.getImageWidth(),
-                entity.getImageHeight()
-            ))
+            .map(this::response)
             .toList();
     }
 
@@ -76,15 +66,18 @@ public class StyleLibraryService {
     }
 
     private StyleLibraryResponse response(StyleLibraryEntity entity) {
+        String image = entity.getImageUrl();
+        if (image == null || !image.matches("/api/style-library/(v2/)?images/[A-Za-z0-9_-]+"))
+            image = "/api/style-library/images/" + entity.getExternalId();
         return new StyleLibraryResponse(entity.getId(), entity.getExternalId(), entity.getName(), entity.getCategory(),
-            entity.getDescription(), "/api/style-library/images/" + entity.getExternalId(), entity.getStoragePath(),
+            entity.getDescription(), image, entity.getStoragePath(),
             entity.getImageWidth(), entity.getImageHeight());
     }
 
     public String image(String externalId) {
         StyleLibraryEntity style = styleLibraryMapper.selectOne(new LambdaQueryWrapper<StyleLibraryEntity>()
             .eq(StyleLibraryEntity::getExternalId, externalId)
-            .eq(StyleLibraryEntity::getIsPublic, true)
+            .and(q -> q.eq(StyleLibraryEntity::getIsPublic, true).or().isNotNull(StyleLibraryEntity::getFamilyCode))
             .last("limit 1"));
         if (style == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "风格不存在。");

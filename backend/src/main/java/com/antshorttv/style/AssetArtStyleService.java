@@ -18,6 +18,8 @@ public class AssetArtStyleService {
     private final ProjectMapper projects;
     private final ObjectMapper json;
     private final List<Style> styles;
+    @org.springframework.beans.factory.annotation.Autowired
+    private StyleRevisions revisions;
 
     public AssetArtStyleService(ProjectMapper projects, ObjectMapper json) {
         this.projects = projects;
@@ -35,7 +37,9 @@ public class AssetArtStyleService {
         String resolved = version == null ? Objects.requireNonNullElse(project.visualStyleVersion, "V1") : version;
         if (!List.of("V1", "V2").contains(resolved)) throw invalid("画风版本必须为 V1 或 V2。");
         if ("V2".equals(resolved)) {
-            Style style = requireStyle(code == null ? project.visualStyleCode : code);
+            String selected = code == null ? project.visualStyleCode : code;
+            boolean unchanged = "V2".equals(project.visualStyleVersion) && Objects.equals(selected, project.visualStyleCode);
+            Style style = requireStyle(selected, unchanged);
             project.visualStyle = style.name();
             project.visualStyleCode = style.code();
         } else {
@@ -52,7 +56,7 @@ public class AssetArtStyleService {
         ProjectEntity project = projects.selectById(projectId);
         if (project == null || !Objects.equals(project.tenantId, tenantId) || project.deletedAt != null)
             throw invalid("项目不存在。");
-        Style style = "V2".equals(project.visualStyleVersion) ? requireStyle(project.visualStyleCode) : null;
+        Style style = "V2".equals(project.visualStyleVersion) ? requireStyle(project.visualStyleCode, true) : null;
         try {
             return json.writeValueAsString(new Snapshot(style == null ? "V1" : "V2", RULES_VERSION, style));
         } catch (IOException e) {
@@ -93,7 +97,8 @@ public class AssetArtStyleService {
     }
 
     private boolean all(String scope) { return "ALL".equals(scope) || "ASSETS".equals(scope); }
-    private Style requireStyle(String code) {
+    private Style requireStyle(String code, boolean historical) {
+        if (revisions != null) return revisions.find(code, historical).style();
         return styles.stream().filter(style -> style.code().equals(code)).findFirst()
             .orElseThrow(() -> invalid("请选择有效的画风 2.0 风格。"));
     }

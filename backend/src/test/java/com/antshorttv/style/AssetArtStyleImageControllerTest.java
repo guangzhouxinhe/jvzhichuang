@@ -25,8 +25,12 @@ class AssetArtStyleImageControllerTest {
 
     @Test
     void catalogReturnsStableBackendImageUrlsForAllElevenStyles() throws Exception {
-        var styles = new AssetArtStyleService(null, new ObjectMapper());
+        var styles = org.mockito.Mockito.mock(StyleLibraryService.class);
+        var seeds = new AssetArtStyleService(null, new ObjectMapper());
         var images = new AssetArtStyleImageService(null, null, null, null, new ObjectMapper());
+        org.mockito.Mockito.when(styles.list(null, null)).thenReturn(seeds.catalog().stream().map(s ->
+            new StyleLibraryResponse(1L, s.code(), s.name(), s.category(), s.description(), images.imageUrl(s.code()),
+                "", null, null)).toList());
         var mvc = MockMvcBuilders.standaloneSetup(new AssetArtStyleController(styles, images)).build();
         var result = mvc.perform(get("/api/style-library/v2"))
             .andExpect(status().isOk())

@@ -201,8 +201,10 @@ public class ProjectCoverImageService {
         String id = source.substring("/api/style-library/images/".length());
         if (id.isBlank() || id.contains("/") || id.contains("?")) throw unavailable();
         StyleLibraryEntity style = styles.selectOne(new LambdaQueryWrapper<StyleLibraryEntity>()
-            .eq(StyleLibraryEntity::getExternalId, id).eq(StyleLibraryEntity::getIsPublic, true).last("limit 1"));
-        if (style == null || !Boolean.TRUE.equals(style.getIsPublic())) throw unavailable();
+            .eq(StyleLibraryEntity::getExternalId, id)
+            .and(q -> q.eq(StyleLibraryEntity::getIsPublic, true).or().isNotNull(StyleLibraryEntity::getFamilyCode))
+            .last("limit 1"));
+        if (style == null || (!Boolean.TRUE.equals(style.getIsPublic()) && style.getFamilyCode() == null)) throw unavailable();
         return style;
     }
 

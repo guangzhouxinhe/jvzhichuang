@@ -10,6 +10,9 @@ public class StyleLibraryEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
     private String externalId;
+    private String familyCode;
+    public String getFamilyCode() { return familyCode; }
+    public void setFamilyCode(String familyCode) { this.familyCode = familyCode; }
     private String name;
     private String category;
     private String description;

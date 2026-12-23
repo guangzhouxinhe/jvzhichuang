@@ -33,7 +33,8 @@ class StyleLibraryControllerTest {
     void queriesPublicStylesWithFilters() throws Exception {
         mockMvc.perform(get("/api/style-library"))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.data.total", is(139)))
+            .andExpect(jsonPath("$.data.total", is(150)))
+            .andExpect(jsonPath("$.data.data[0].common").doesNotExist())
             .andExpect(jsonPath("$.data.data", hasSize(20)))
             .andExpect(jsonPath("$.data.data[0].externalId", is("864621266010645040")))
             .andExpect(jsonPath("$.data.data[0].imageUrl", is("/api/style-library/images/864621266010645040")))
@@ -41,7 +42,7 @@ class StyleLibraryControllerTest {
 
         mockMvc.perform(get("/api/style-library").param("category", "3D风格"))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.data.total", is(29)))
+            .andExpect(jsonPath("$.data.total", is(33)))
             .andExpect(jsonPath("$.data.data", hasSize(20)))
             .andExpect(jsonPath("$.data.data[*].category", everyItem(is("3D风格"))));
 

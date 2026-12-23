@@ -118,11 +118,7 @@ export default function ProjectEditor({
       onFinish={async (values) => {
         if (submitting.current || (draft.file && !draft.ready)) return false;
         if (artStyle.visualStyleVersion === 'V2' && !artStyle.visualStyleCode) {
-          message.warning('请选择画风 2.0 风格');
-          return false;
-        }
-        if (artStyle.visualStyleVersion === 'V1' && project.visualStyleVersion === 'V2' && !artStyle.visualStyle?.trim()) {
-          message.warning('请选择画风 1.0 风格');
+          message.warning('请选择画风');
           return false;
         }
         submitting.current = true;

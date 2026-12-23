@@ -24,6 +24,7 @@ class ScriptAiOperationArtStyleTest {
         mock(AiExecutionResponseMapper.class), models, new ObjectMapper(), mock(StoryboardGenerationAdmissionRepository.class));
 
     private void setup() {
+        ReflectionTestUtils.setField(service, "manual", mock(ManualStoryboardService.class));
         ReflectionTestUtils.setField(service, "artStyles", styles);
         ReflectionTestUtils.setField(service, "assetCoordination", coordination);
         when(models.resolveModelId(7L, 8L, "TEXT")).thenReturn(99L);
