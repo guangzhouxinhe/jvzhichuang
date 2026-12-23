@@ -102,6 +102,25 @@ describe('app bootstrap state', () => {
     expect(state.currentUser).toBeUndefined();
   });
 
+  it.each(['/docs/user-agreement', '/docs/user-agreement/'])(
+    'allows anonymous agreement links without a session at %s',
+    async (pathname) => {
+      mockHistory.location = { pathname, search: '', hash: '#ownership' };
+      const { getInitialState, layout } = await import('./app');
+      const initialState = await getInitialState();
+      layout({ initialState, setInitialState: vi.fn() } as any).onPageChange?.({} as any);
+      expect(mocks.queryAuthBootstrap).not.toHaveBeenCalled();
+      expect(mocks.replace).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps nested paths outside the public agreement route', async () => {
+    mockHistory.location.pathname = '/docs/user-agreement/private';
+    const { layout } = await import('./app');
+    layout({ initialState: {}, setInitialState: vi.fn() } as any).onPageChange?.({} as any);
+    expect(mocks.replace).toHaveBeenCalledWith('/user/login?redirect=%2Fdocs%2Fuser-agreement%2Fprivate');
+  });
+
   it('does not bootstrap on authentication pages', async () => {
     mockHistory.location = { pathname: '/user/login', search: '', hash: '' };
     const { getInitialState } = await import('./app');

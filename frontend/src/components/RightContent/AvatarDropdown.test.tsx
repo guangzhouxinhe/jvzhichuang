@@ -66,6 +66,21 @@ describe('AvatarDropdown', () => {
     expect(history.push).toHaveBeenCalledWith('/team/settings');
   });
 
+  it('opens the agreement without leaving the workspace or requiring a team', () => {
+    mockUseModel.mockReturnValue({
+      initialState: { currentUser: { name: '内部成员' } },
+    });
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    try {
+      render(<AvatarDropdown />);
+      fireEvent.click(screen.getByText('使用协议'));
+      expect(open).toHaveBeenCalledWith('/docs/user-agreement', '_blank', 'noopener,noreferrer');
+      expect(history.push).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   it('updates the signed-in profile in place without a team', async () => {
     mockUseModel.mockImplementation(() => {
       const [initialState, setInitialState] = useState({

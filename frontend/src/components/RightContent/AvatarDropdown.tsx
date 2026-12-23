@@ -1,4 +1,5 @@
 import {
+  FileTextOutlined,
   LogoutOutlined,
   SettingOutlined,
   TeamOutlined,
@@ -59,7 +60,12 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
   if (initialState?.currentTenantId && canViewTeamManagement) {
     menuItems.push({ key: 'team', icon: <TeamOutlined />, label: '团队设置' });
   }
-  if (menuItems.length) menuItems.push({ type: 'divider' });
+  menuItems.push({
+    key: 'agreement',
+    icon: <FileTextOutlined />,
+    label: '使用协议',
+  });
+  menuItems.push({ type: 'divider' });
   menuItems.push({
     key: 'logout',
     icon: <LogoutOutlined />,
@@ -68,6 +74,10 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
 
   const onMenuClick: MenuProps['onClick'] = (event) => {
     const { key } = event;
+    if (key === 'agreement') {
+      window.open('/docs/user-agreement', '_blank', 'noopener,noreferrer');
+      return;
+    }
     if (key === 'logout') {
       startTransition(() => {
         setInitialState((s) => ({ ...s, currentUser: undefined }));

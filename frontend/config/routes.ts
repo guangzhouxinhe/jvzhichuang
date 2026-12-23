@@ -25,6 +25,12 @@ export default [
   { path: '/messages', name: 'messages', hideInMenu: true, component: './messages' },
   { path: '/tasks', name: 'tasks', icon: 'schedule', access: 'canViewProductionTasks', component: './tasks' },
   {
+    path: '/docs/user-agreement',
+    component: './docs/user-agreement',
+    layout: false,
+    hideInMenu: true,
+  },
+  {
     path: '/user',
     layout: false,
     routes: [

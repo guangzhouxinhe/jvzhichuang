@@ -204,6 +204,13 @@ describe('Login Page', () => {
     window.history.replaceState({}, '', '/user/login');
   });
 
+  it('opens the ownership agreement without replacing the login form', () => {
+    render(<Login />);
+    const link = screen.getByRole('link', { name: /剧小助用户服务协议/ });
+    expect(link).toHaveAttribute('href', '/docs/user-agreement');
+    expect(link).toHaveAttribute('target', '_blank');
+  });
+
   it('preserves a valid invitation return URL for a user without a team', async () => {
     const noTeamSession = { ...session, tenants: [], nextAction: 'CREATE_OR_JOIN_TEAM' };
     mocks.loginByMobile.mockResolvedValue({ success: true, data: noTeamSession });

@@ -365,10 +365,15 @@ const Login: React.FC = () => {
           }}
         >
           <span>
-            登录即代表已阅读并同意&nbsp;
-            <Link to="/docs/user-agreement" style={{ color: 'var(--app-color-primary)' }}>
-              《用户协议》
-            </Link>
+            登录前请阅读&nbsp;
+            <a
+              href="/docs/user-agreement"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: 'var(--app-color-primary)' }}
+            >
+              《剧小助用户服务协议》
+            </a>
             &nbsp;和&nbsp;
             <Link to="/docs/privacy-policy" style={{ color: 'var(--app-color-primary)' }}>
               《隐私政策》

@@ -32,9 +32,9 @@ import { errorConfig } from './requestErrorConfig';
 
 const loginPath = '/user/login';
 const FlowFrame = React.lazy(() => import('@/pages/short-drama-creation/FlowFrame'));
-const authenticationPaths = [loginPath, '/user/register', '/user/register-result'];
-const isAuthenticationPath = (pathname: string) =>
-  authenticationPaths.some(
+const publicPaths = [loginPath, '/user/register', '/user/register-result', '/docs/user-agreement'];
+const isPublicPath = (pathname: string) =>
+  publicPaths.some(
     (path) => pathname === path || pathname === `${path}/`,
   );
 
@@ -69,9 +69,8 @@ export async function getInitialState(): Promise<AppInitialState> {
     }
     return undefined;
   };
-  // 如果不是登录页面，执行
   const { location } = history;
-  if (!isAuthenticationPath(location.pathname)) {
+  if (!isPublicPath(location.pathname)) {
     try {
       const response = await queryAuthBootstrap(getCurrentTenantId(), {
         skipErrorHandler: true,
@@ -194,7 +193,7 @@ export const layout: RunTimeLayoutConfig = ({
       // 如果没有登录，重定向到 login
       if (
         !initialState?.currentUser &&
-        !isAuthenticationPath(location.pathname)
+        !isPublicPath(location.pathname)
       ) {
         history.replace(
           `${loginPath}?redirect=${encodeURIComponent(location.pathname + location.search + location.hash)}`,
@@ -252,7 +251,7 @@ export const layout: RunTimeLayoutConfig = ({
     // 自定义 403 页面
     // unAccessible: <div>unAccessible</div>,
     ...initialState?.settings,
-    ...(initialState?.currentUser && !isAuthenticationPath(history.location.pathname) && {
+    ...(initialState?.currentUser && !isPublicPath(history.location.pathname) && {
         menuRender: false as const,
         headerRender: false as const,
         footerRender: false as const,
