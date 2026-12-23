@@ -28,10 +28,10 @@ import { CSS } from '@dnd-kit/utilities';
 import {
   Button,
   Cascader,
+  Dropdown,
   Empty,
   Flex,
   Input,
-  Popover,
   Spin,
   Tag,
   Tooltip,
@@ -378,6 +378,38 @@ function SortableAssetCard({
       ? undefined
       : Math.max(asset?.visual?.variantCount || 0, variants.length));
   const isResolved = referenceReady(reference, variant);
+  const compact = assetType !== 'CHARACTER';
+  const rowLabel = `分镜${storyboardNo}${labels[assetType]}${rowIndex + 1}`;
+  const menu = {
+    items: [
+      compact
+        ? null
+        : {
+            key: 'voice',
+            icon: <AudioOutlined />,
+            label: '生成语音',
+            'aria-label': `分镜${storyboardNo}${reference.assetName || reference.sourceName || '角色'}生成语音`,
+            onClick: () =>
+              onVoice(reference.assetName || reference.sourceName || ''),
+          },
+      {
+        key: 'generate',
+        icon: <ReloadOutlined />,
+        label: isResolved ? '重新生成资产图' : '生成资产图',
+        'aria-label': `${isResolved ? '重新生成' : '生成'}${rowLabel}资产图`,
+        disabled: !reference.assetId || generating,
+        onClick: onGenerateImage,
+      },
+      {
+        key: 'remove',
+        icon: <DeleteOutlined />,
+        label: '移除引用',
+        'aria-label': `移除${rowLabel}`,
+        danger: true,
+        onClick: onRemove,
+      },
+    ],
+  };
   const cardStyle: CSSProperties = {
     transform: CSS.Transform.toString(transform),
     transition,
@@ -445,112 +477,46 @@ function SortableAssetCard({
   return (
     <li
       ref={setNodeRef}
-      className={`storyboard-reference-card${assetType !== 'CHARACTER' ? ' is-compact' : ''}${isDragging ? ' is-dragging' : ''}`}
+      className={`storyboard-reference-card${compact ? ' is-compact' : ''}${isDragging ? ' is-dragging' : ''}`}
       style={cardStyle}
     >
-      <div className="storyboard-reference-thumb">
-        {image ? (
-          <LazyMediaImage
-            src={image}
-            alt={`${reference.assetName || reference.sourceName || labels[assetType]}参考图`}
-            width="100%"
-            height="100%"
-            preview={{ src: originalImageFor(reference, assets) }}
-          />
-        ) : (
-          <PictureOutlined />
-        )}
-        {!isResolved ? (
-          <Tag
-            className="storyboard-reference-status"
-            color={statusColor(reference.resolutionStatus)}
-          >
-            {statusLabel(reference.resolutionStatus)}
-          </Tag>
-        ) : null}
-        {generating ? (
-          <div
-            className="storyboard-reference-generating"
-            role="status"
-            aria-label={`分镜${storyboardNo}${labels[assetType]}${rowIndex + 1}资产图生成中`}
-          >
-            <Spin size="small" />
-            <span>生成中</span>
+      <Dropdown trigger={['contextMenu']} menu={menu}>
+        <div className="storyboard-reference-media">
+          <div className="storyboard-reference-thumb">
+            {image ? (
+              <LazyMediaImage
+                src={image}
+                alt={`${reference.assetName || reference.sourceName || labels[assetType]}参考图`}
+                width="100%"
+                height="100%"
+                preview={{
+                  src: originalImageFor(reference, assets),
+                  cover: false,
+                }}
+              />
+            ) : (
+              <PictureOutlined />
+            )}
           </div>
-        ) : null}
-        <Tooltip title="拖拽排序">
-          <Button
-            {...attributes}
-            {...listeners}
-            className="storyboard-reference-drag-handle"
-            type="text"
-            size="small"
-            icon={<HolderOutlined />}
-            aria-label={`拖拽分镜${storyboardNo}${labels[assetType]}${rowIndex + 1}排序`}
-          />
-        </Tooltip>
-        <div className="storyboard-reference-hover-actions">
-          <span className="storyboard-reference-preview-label">
-            <SearchOutlined /> 放大预览
-          </span>
-          <Popover
-            trigger="click"
-            placement="bottomRight"
-            content={
-              <div className="storyboard-reference-menu">
-                {assetType === 'CHARACTER' ? (
-                  <Tooltip title="生成语音">
-                    <Button
-                      type="text"
-                      size="small"
-                      icon={<AudioOutlined />}
-                      aria-label={`分镜${storyboardNo}${reference.assetName || reference.sourceName || '角色'}生成语音`}
-                      onClick={() =>
-                        onVoice(
-                          reference.assetName || reference.sourceName || '',
-                        )
-                      }
-                    >
-                      生成语音
-                    </Button>
-                  </Tooltip>
-                ) : null}
-                <Tooltip title={isResolved ? '重新生成资产图' : '生成资产图'}>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<ReloadOutlined />}
-                    disabled={!reference.assetId || generating}
-                    aria-label={`${isResolved ? '重新生成' : '生成'}分镜${storyboardNo}${labels[assetType]}${rowIndex + 1}资产图`}
-                    onClick={onGenerateImage}
-                  >
-                    {isResolved ? '重新生成资产图' : '生成资产图'}
-                  </Button>
-                </Tooltip>
-                <Tooltip title="删除">
-                  <Button
-                    type="text"
-                    size="small"
-                    danger
-                    icon={<DeleteOutlined />}
-                    aria-label={`移除分镜${storyboardNo}${labels[assetType]}${rowIndex + 1}`}
-                    onClick={onRemove}
-                  >
-                    移除引用
-                  </Button>
-                </Tooltip>
-              </div>
-            }
-          >
-            <Button
-              type="text"
-              size="small"
-              icon={<EllipsisOutlined />}
-              aria-label={`分镜${storyboardNo}${labels[assetType]}${rowIndex + 1}引用操作`}
-            />
-          </Popover>
+          {generating ? (
+            <div
+              className="storyboard-reference-generating"
+              role="status"
+              aria-label={`${rowLabel}资产图生成中`}
+            >
+              {!compact && <Spin size="small" />}
+              <span>生成中</span>
+            </div>
+          ) : !isResolved ? (
+            <Tag
+              className="storyboard-reference-status"
+              color={statusColor(reference.resolutionStatus)}
+            >
+              {statusLabel(reference.resolutionStatus)}
+            </Tag>
+          ) : null}
         </div>
-      </div>
+      </Dropdown>
       <div className="storyboard-reference-caption">
         <div className="storyboard-reference-name-row">
           <span className="storyboard-reference-name" title={name}>
@@ -580,6 +546,28 @@ function SortableAssetCard({
                 : `${variantCount} 种造型`}
             </Button>
           ) : null}
+          <div className="storyboard-reference-actions">
+            <Tooltip title="拖拽排序">
+              <Button
+                {...attributes}
+                {...listeners}
+                className="storyboard-reference-drag-handle"
+                type="text"
+                size="small"
+                icon={<HolderOutlined />}
+                aria-label={`拖拽${rowLabel}排序`}
+              />
+            </Tooltip>
+            <Dropdown trigger={['click']} placement="bottomRight" menu={menu}>
+              <Button
+                type="text"
+                size="small"
+                icon={<EllipsisOutlined />}
+                title="引用操作"
+                aria-label={`${rowLabel}引用操作`}
+              />
+            </Dropdown>
+          </div>
         </div>
         <Cascader<MaterialOption>
           className="storyboard-reference-cascader"

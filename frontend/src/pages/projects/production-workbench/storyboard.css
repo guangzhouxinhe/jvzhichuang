@@ -756,12 +756,19 @@ textarea.storyboard-script-editor:is(:hover, :focus) {
 .storyboard-reference-editor {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  container-type: inline-size;
+  align-items: start;
   gap: 14px 12px;
   margin-top: 14px;
 }
 
 .storyboard-reference-group.is-character {
   grid-column: 1 / -1;
+}
+@container (width < 312px) {
+  .storyboard-reference-group {
+    grid-column: 1 / -1;
+  }
 }
 .storyboard-reference-group:not(.is-character) {
   padding-top: 10px;
@@ -820,7 +827,7 @@ textarea.storyboard-script-editor:is(:hover, :focus) {
 .storyboard-reference-name-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 3px;
   min-width: 0;
 }
 .storyboard-reference-name {
@@ -855,8 +862,10 @@ textarea.storyboard-script-editor:is(:hover, :focus) {
   font-size: 11px;
 }
 
-.storyboard-reference-thumb {
+.storyboard-reference-media {
   position: relative;
+}
+.storyboard-reference-thumb {
   width: 100%;
   aspect-ratio: 16 / 9;
   overflow: hidden;
@@ -882,6 +891,7 @@ textarea.storyboard-script-editor:is(:hover, :focus) {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  cursor: zoom-in;
 }
 
 .storyboard-reference-status {
@@ -895,6 +905,7 @@ textarea.storyboard-script-editor:is(:hover, :focus) {
 .storyboard-reference-generating {
   position: absolute;
   inset: 0;
+  border-radius: 8px;
   z-index: 4;
   display: flex;
   align-items: center;
@@ -910,66 +921,22 @@ textarea.storyboard-script-editor:is(:hover, :focus) {
   background-color: var(--app-color-bg-container);
 }
 
-.storyboard-reference-drag-handle,
-.storyboard-reference-hover-actions {
-  opacity: 0;
-  transition: opacity 140ms ease;
-}
-
-.storyboard-reference-thumb .storyboard-reference-drag-handle {
-  position: absolute;
-  top: 6px;
-  left: 6px;
-  z-index: 3;
-  color: var(--app-color-text-secondary, #6e718c);
-  background: var(--app-color-bg-container);
-  touch-action: none;
-}
-
-.storyboard-reference-hover-actions {
-  pointer-events: none;
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  height: 34px;
-  padding: 0 6px 0 9px;
+.storyboard-reference-actions {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  background: linear-gradient(transparent, #1d203dcc);
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
-.storyboard-reference-hover-actions .ant-btn {
-  pointer-events: auto;
-  color: var(--app-color-text, #292b3d);
-  background: var(--app-color-bg-container);
+.storyboard-reference-actions .ant-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--app-color-text-secondary, #6e718c);
 }
 
-.storyboard-reference-preview-label {
-  color: #fff;
-  font-size: 11px;
-}
-.storyboard-reference-menu {
-  display: grid;
-  gap: 3px;
-  min-width: 156px;
-}
-.storyboard-reference-menu .ant-btn {
-  justify-content: flex-start;
-  font-size: 12px;
-}
-
-.storyboard-reference-hover-actions .ant-btn-dangerous {
-  color: #ffccc7;
-}
-
-.storyboard-reference-thumb:hover .storyboard-reference-drag-handle,
-.storyboard-reference-thumb:hover .storyboard-reference-hover-actions,
-.storyboard-reference-thumb:focus-within .storyboard-reference-drag-handle,
-.storyboard-reference-thumb:focus-within .storyboard-reference-hover-actions {
-  opacity: 1;
+.storyboard-reference-actions .storyboard-reference-drag-handle {
+  cursor: grab;
+  touch-action: none;
 }
 
 .storyboard-reference-cascader {
@@ -1179,13 +1146,6 @@ textarea.storyboard-script-editor:is(:hover, :focus) {
   }
 }
 
-@media (hover: none) {
-  .storyboard-reference-drag-handle,
-  .storyboard-reference-hover-actions {
-    opacity: 1;
-  }
-}
-
 @media (max-width: 1100px) {
   .storyboard-card-content {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1290,13 +1250,6 @@ textarea.storyboard-script-editor:is(:hover, :focus) {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .storyboard-reference-hover-actions,
-  .storyboard-reference-drag-handle {
-    transition: none;
-  }
-}
-
 .storyboard-reference-card.is-compact {
   display: grid;
   grid-template-columns: 38px minmax(0, 1fr);
@@ -1314,20 +1267,25 @@ textarea.storyboard-script-editor:is(:hover, :focus) {
 .storyboard-reference-card.is-compact .storyboard-reference-name {
   font-size: 12px;
 }
-.storyboard-reference-card.is-compact .storyboard-reference-drag-handle {
-  top: 0;
-  left: 0;
-  width: 18px;
-  height: 16px;
-  min-width: 0;
+.storyboard-reference-card.is-compact .storyboard-reference-status,
+.storyboard-reference-card.is-compact .storyboard-reference-generating {
+  position: static;
+  display: block;
   padding: 0;
-  font-size: 10px;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
 }
-.storyboard-reference-card.is-compact .storyboard-reference-preview-label {
-  display: none;
-}
-.storyboard-reference-card.is-compact .storyboard-reference-hover-actions {
-  justify-content: center;
-  height: 24px;
-  padding: 0;
+
+@container (min-width: 221px) and (max-width: 300px) {
+  .is-character .storyboard-reference-variant-count.ant-btn {
+    order: 1;
+  }
+  .is-character .storyboard-reference-name-row {
+    flex-wrap: wrap;
+  }
+  .is-character .storyboard-reference-name {
+    max-width: calc(100% - 51px);
+  }
 }

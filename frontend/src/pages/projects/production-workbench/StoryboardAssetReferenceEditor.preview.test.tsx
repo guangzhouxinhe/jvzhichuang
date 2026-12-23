@@ -288,18 +288,63 @@ describe('storyboard reference image preview', () => {
     expect(onGenerateImage).not.toHaveBeenCalled();
   });
 
+  it('opens the character actions directly from the pending badge', async () => {
+    const pending = { ...reference, resolutionStatus: 'ASSET_PENDING' as const };
+    const onGenerateImage = vi.fn();
+    render(
+      <StoryboardAssetReferenceEditor
+        storyboardId={301}
+        storyboardNo={6}
+        references={[pending]}
+        characters={[]}
+        scenes={[]}
+        props={[]}
+        onChange={vi.fn()}
+        onVoice={vi.fn()}
+        onGenerateImage={onGenerateImage}
+        generatingReferenceKeys={new Set()}
+      />,
+    );
+    expect(fireEvent.contextMenu(screen.getByText('待生成'))).toBe(false);
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: '生成分镜6角色1资产图' }),
+    );
+    expect(onGenerateImage).toHaveBeenCalledWith(pending, '301:CHARACTER:1');
+  });
+
+  it.each(['SCENE', 'PROP'] as const)(
+    'opens %s actions from the image without covering it with buttons',
+    async (assetType) => {
+      const { onChange } = renderEditor(assetType);
+      const image = screen.getByAltText('王晓梅参考图');
+      const thumb = image.closest('.storyboard-reference-thumb');
+      expect(thumb?.querySelector('button')).toBeNull();
+      fireEvent.contextMenu(image);
+      const menu = await screen.findByRole('menu');
+      expect(within(menu).queryByText('生成语音')).not.toBeInTheDocument();
+      fireEvent.click(within(menu).getByText('移除引用'));
+      expect(onChange).toHaveBeenCalledWith([]);
+      expect(document.querySelector('.ant-image-preview')).toBeNull();
+    },
+  );
+
   it('keeps the voice, regenerate and remove actions independent of preview', async () => {
     const { onChange, onVoice, onGenerateImage } = renderEditor();
-    fireEvent.click(screen.getByRole('button', { name: '分镜6角色1引用操作' }));
+    const more = screen.getByRole('button', { name: '分镜6角色1引用操作' });
+    fireEvent.click(more);
     fireEvent.click(
-      await screen.findByRole('button', { name: '分镜6王晓梅生成语音' }),
+      await screen.findByRole('menuitem', { name: '分镜6王晓梅生成语音' }),
     );
     expect(onVoice).toHaveBeenCalledWith('王晓梅');
+    fireEvent.contextMenu(screen.getByAltText('王晓梅参考图'));
     fireEvent.click(
-      screen.getByRole('button', { name: '重新生成分镜6角色1资产图' }),
+      await screen.findByRole('menuitem', { name: '重新生成分镜6角色1资产图' }),
     );
     expect(onGenerateImage).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: '移除分镜6角色1' }));
+    fireEvent.click(more);
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: '移除分镜6角色1' }),
+    );
     expect(onChange).toHaveBeenCalledWith([]);
     expect(
       document.querySelector('.ant-image-preview'),
