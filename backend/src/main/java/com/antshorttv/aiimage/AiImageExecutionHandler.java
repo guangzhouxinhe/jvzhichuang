@@ -145,6 +145,8 @@ public class AiImageExecutionHandler extends AiExecutionHandler {
         if (asyncImages != null && asyncImages.handles(execution.id, execution.requestedModelId)) {
             return executeAsync(context, task, existingResults);
         }
+        if ("4K".equals(task.getGptResolution()))
+            throw new AiGatewayException(ErrorCode.AI_PROVIDER_DISABLED, "ANTV AI 4K 需要启用异步生图。");
         if (!existingResults.isEmpty()) {
             if (!completeResultSet(task, existingResults)) {
                 discardUnpublishedResults(
@@ -244,7 +246,9 @@ public class AiImageExecutionHandler extends AiExecutionHandler {
         requireActiveClaim(context);
         markDomainRunning(task);
         try {
-            var state = asyncImages.advance(context, invocationRequest(context, task));
+            var request = invocationRequest(context, task);
+            var state = "4K".equals(task.getGptResolution())
+                ? asyncImages.advance(context, request, true) : asyncImages.advance(context, request);
             requireActiveClaim(context);
             List<String> urls = asyncImages.urls(state);
             task.setImageCount(urls.size());

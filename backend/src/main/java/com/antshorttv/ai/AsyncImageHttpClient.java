@@ -97,6 +97,14 @@ public class AsyncImageHttpClient {
         };
     }
 
+    void checkImageCatalog(String origin, String key, java.util.Set<String> expected) throws Exception {
+        var response = http.send(builder(origin, key, "/v1/models").GET().build(), limitedJson(2 * 1024 * 1024));
+        if (response.statusCode() != 200) throw failure("模型列表返回 HTTP " + response.statusCode());
+        var missing = new java.util.TreeSet<>(expected);
+        for (var item : json.readTree(response.body()).path("data")) missing.remove(item.path("id").asText());
+        if (!missing.isEmpty()) throw failure("模型列表缺少：" + String.join(", ", missing));
+    }
+
     private HttpRequest.Builder builder(String origin, String key, String path) {
         URI base = URI.create(origin.replaceAll("/+$", "").replaceFirst("/v1$", ""));
         if (!("http".equals(base.getScheme()) || "https".equals(base.getScheme())) || base.getHost() == null

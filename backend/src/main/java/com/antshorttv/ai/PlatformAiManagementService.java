@@ -191,6 +191,25 @@ public class PlatformAiManagementService {
         String message;
         if (config == null || !"ENABLED".equals(config.getStatus())) {
             message = "服务配置不可用。";
+        } else if (AiModelRouter.ANTV_4K.equals(provider.getCode())) {
+            try {
+                var source = aiProviderMapper.selectOne(new LambdaQueryWrapper<AiProviderEntity>()
+                    .eq(AiProviderEntity::getCode, "OpenAI"));
+                var codes = aiModelMapper.selectList(new LambdaQueryWrapper<AiModelEntity>()
+                    .eq(AiModelEntity::getProviderId, source.getId())
+                    .eq(AiModelEntity::getServiceType, "IMAGE").eq(AiModelEntity::getStatus, "ENABLED"))
+                    .stream().map(AiModelEntity::getModelCode).collect(java.util.stream.Collectors.toSet());
+                if (codes.isEmpty()) throw new AiGatewayException(ErrorCode.AI_MODEL_NOT_FOUND, "ANTV 暂无启用的生图模型。");
+                new AsyncImageHttpClient(new com.fasterxml.jackson.databind.ObjectMapper())
+                    .checkImageCatalog(config.getBaseUrl(), aiSecretCodec.requireDecrypted(config.getApiKeyCipher()), codes);
+                status = "SUCCESS";
+                message = "ANTV 生图模型列表可见，未发起实际 4K 生图。";
+            } catch (AiGatewayException e) {
+                message = e.getMessage();
+            } catch (Exception e) {
+                if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+                message = "ANTV 生图模型列表查询失败。";
+            }
         } else if (AgCloudImageAdapter.CODE.equalsIgnoreCase(provider.getCode())) {
             try {
                 AiModelEntity model = aiModelMapper.selectOne(new LambdaQueryWrapper<AiModelEntity>()

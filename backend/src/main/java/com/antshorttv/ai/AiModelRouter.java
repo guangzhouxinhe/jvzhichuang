@@ -73,6 +73,22 @@ public class AiModelRouter {
         return new AiModelRoute(model, provider, config, adapter);
     }
 
+    static final String ANTV_4K = "ANTV_IMAGE_4K";
+
+    // Keep the selected model and its pricing; only the async upstream account changes.
+    AiModelRoute antv4k(AiModelRoute original) {
+        if (!"OpenAI".equals(original.provider().getCode()) || !"IMAGE".equals(original.model().getServiceType()))
+            throw new AiGatewayException(ErrorCode.AI_PROVIDER_NOT_SUPPORTED, "仅支持 ANTV 生图模型。");
+        var provider = aiProviderMapper.selectOne(new LambdaQueryWrapper<AiProviderEntity>()
+            .eq(AiProviderEntity::getCode, ANTV_4K).eq(AiProviderEntity::getStatus, "ENABLED"));
+        var config = provider == null ? null : aiProviderConfigMapper.selectOne(new LambdaQueryWrapper<AiProviderConfigEntity>()
+            .eq(AiProviderConfigEntity::getProviderId, provider.getId()).eq(AiProviderConfigEntity::getStatus, "ENABLED"));
+        if (config == null || config.getApiKeyCipher() == null || config.getApiKeyCipher().isBlank()
+            || config.getBaseUrl() == null || !config.getBaseUrl().equals(original.providerConfig().getBaseUrl()))
+            throw new AiGatewayException(ErrorCode.AI_PROVIDER_DISABLED, "ANTV AI 4K 服务商未启用、缺少密钥或地址不一致。");
+        return new AiModelRoute(original.model(), provider, config, original.adapter());
+    }
+
     private boolean hasEnabledCapability(Long modelId, AiCapability capability) {
         String capabilityCode = capabilityCode(capability);
         return aiModelCapabilityMapper.selectOne(new LambdaQueryWrapper<AiModelCapabilityEntity>()

@@ -55,7 +55,8 @@ public class AsyncImageCoordinator {
 
     public String reviewStatus(AsyncImageTaskStore.State state, AiProviderConcurrencyLimiter limiter) {
         var snapshot = state.snapshot();
-        var route = router.route(snapshot.modelId(),AiCapability.IMAGE);
+        var original = router.route(snapshot.modelId(),AiCapability.IMAGE);
+        var route = AiModelRouter.ANTV_4K.equals(snapshot.providerCode()) ? router.antv4k(original) : original;
         if (!snapshot.providerId().equals(route.provider().getId()) || !snapshot.origin().equals(route.providerConfig().getBaseUrl())
             || !snapshot.modelCode().equals(route.model().getModelCode()) || !snapshot.providerCode().equals(route.provider().getCode())
             || !snapshot.keyCipher().equals(route.providerConfig().getApiKeyCipher())) return "UNKNOWN";
@@ -71,6 +72,10 @@ public class AsyncImageCoordinator {
     }
 
     public AsyncImageTaskStore.State advance(AiExecutionContext context, AiInvocationRequest request) {
+        return advance(context, request, false);
+    }
+
+    public AsyncImageTaskStore.State advance(AiExecutionContext context, AiInvocationRequest request, boolean antv4k) {
         claims.requireActive(context.claim());
         var state=store.find(context.task().id);
         if(state==null) {
@@ -78,6 +83,7 @@ public class AsyncImageCoordinator {
             boolean agcloud = AgCloudAsyncImageProtocol.matches(route.provider().getCode(), route.model().getModelCode());
             if (!agcloud && (!enabled || !providerId.equals(route.provider().getId())))
                 throw failure("此服务商未启用异步生图。",null);
+            if (antv4k) route = router.antv4k(route);
             var source = agcloud ? agcloudStorage.source(context.task().id) : new AsyncImageSource(bucket,region,prefix);
             if (agcloud) {
                 new AgCloudAsyncImageProtocol(json).body(route.model().getModelCode(),request.imageRequest());
