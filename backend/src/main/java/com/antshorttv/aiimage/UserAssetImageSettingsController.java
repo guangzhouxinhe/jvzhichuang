@@ -28,12 +28,13 @@ public class UserAssetImageSettingsController {
     record Model(Long id, String name) {}
     record Result(Settings settings, List<Model> models) {}
 
-    private boolean available(Long modelId) {
+    private String availableProvider(Long modelId) {
         try {
             var route = router.route(modelId, "IMAGE");
-            return GptImageOptions.supported(route.provider().getCode(), route.model().getModelCode());
+            String provider = route.provider().getCode();
+            return GptImageOptions.supported(provider, route.model().getModelCode()) ? provider : null;
         } catch (AiGatewayException ex) {
-            return false;
+            return null;
         }
     }
 
@@ -46,7 +47,7 @@ public class UserAssetImageSettingsController {
             .stream().findFirst().orElse(new Settings(null, "ASSET", "STANDARD", "auto"));
         var models = jdbc.query("select id,name from ai_model where service_type='IMAGE' and status='ENABLED' order by sort desc,id desc",
             (rs, i) -> new Model(rs.getLong("id"), rs.getString("name")))
-            .stream().filter(model -> available(model.id())).toList();
+            .stream().filter(model -> availableProvider(model.id()) != null).toList();
         return ApiResponse.success(new Result(settings, models));
     }
 
@@ -54,9 +55,13 @@ public class UserAssetImageSettingsController {
     public ApiResponse<Settings> save(@RequestBody Settings value) {
         Long user = principal.require().userId();
         new GptImageOptions(value.resolution(), value.quality()).validate();
+        String provider = value.modelId() == null ? null : availableProvider(value.modelId());
         if (value.aspectRatio() == null || !Set.of("ASSET","16:9","9:16","1:1","4:3","3:4").contains(value.aspectRatio())
-            || value.modelId() != null && !available(value.modelId())) {
+            || value.modelId() != null && provider == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请选择有效的信计 GPT 模型和画面比例。");
+        }
+        if (AiModelRouter.ANTV_4K.equals(provider)) {
+            value = new Settings(value.modelId(), value.aspectRatio(), "4K", value.quality());
         }
         jdbc.update("""
             insert into user_asset_image_settings(user_id,model_id,aspect_ratio,resolution,quality)

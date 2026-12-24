@@ -18,6 +18,7 @@ record GptImageOptions(String resolution, String quality) {
     }
 
     static boolean supported(String provider, String code) {
+        if (AiModelRouter.ANTV_4K.equals(provider)) return code != null && !code.isBlank();
         return "OpenAI".equals(provider) && code != null &&
             Set.of("gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst").contains(code);
     }
