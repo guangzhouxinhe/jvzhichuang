@@ -70,12 +70,15 @@ const pending = (record: CreationRecord) =>
 const preparingThumbnail = (record: CreationRecord) =>
   record.outputs.some((output) => output.thumbnailStatus === 'PENDING');
 export default function Records({
+  resultId,onResult,
   tenantId,
   createdRecord,
   onReuse,
   teamName,
 }: {
   tenantId: number;
+  resultId?:number;
+  onResult?:(record:CreationRecord)=>void;
   createdRecord?: CreationRecord;
   onReuse: (record: CreationRecord) => Promise<void>;
   teamName: string;
@@ -98,6 +101,32 @@ export default function Records({
     loadMore,
     insert,
   } = useCreationRecords(query, `${tenantId}:${reload}`);
+  const current = page.records.find(record => record.id === resultId);
+  useEffect(() => {
+    if (!resultId || !onResult) return;
+    if (current && (pending(current) || current.status !== 'SUCCEEDED' || current.outputs[0]?.previewUrl)) {
+      onResult(current);
+      return;
+    }
+    // The drawer can be filtered away from the task currently on stage.
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const record = await getCreation(resultId, abort.signal);
+        if (abort.signal.aborted) return;
+        onResult(record);
+        if (pending(record)) timer = setTimeout(refresh, 5000);
+      } catch {
+        if (!abort.signal.aborted && current) onResult(current);
+      }
+    };
+    void refresh();
+    return () => {
+      abort.abort();
+      clearTimeout(timer);
+    };
+  }, [current, resultId, onResult]);
   const scrollRef = useRef<HTMLElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const [detail, setDetail] = useState<CreationRecord>();
@@ -523,6 +552,7 @@ export default function Records({
                 detail.outputs.map((output) => (
                   <div key={output.id}>
                     <VideoPreviewPlayer
+                      doubleClickPlayback
                       src={output.previewUrl}
                       poster={output.thumbnailUrl}
                       active

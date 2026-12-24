@@ -1,11 +1,16 @@
 import {
+  HistoryOutlined,
+  DownOutlined,
+  AppstoreOutlined,
+  ThunderboltOutlined,
   PictureOutlined,
   ReloadOutlined,
   VideoCameraOutlined,
 } from '@ant-design/icons';
 import { useAccess, useModel } from '@umijs/max';
-import { Alert, Button, Spin } from 'antd';
-import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { Alert, Button, Spin, Drawer } from 'antd';
+import Stage, { FreeCanvas } from './Stage';
+import { useEffect, useRef, useState } from 'react';
 import { PointEstimateCancelledError } from '@/services/point-estimate';
 import PointEstimateButton from '@/components/PointEstimateButton';
 import {
@@ -36,30 +41,20 @@ const examples = {
   VIDEO:
     '镜头缓缓推近雨夜的咖啡馆，窗边的人抬头望向街道，暖色灯光映在湿润的路面上。',
 };
-function navigateTabs(event: KeyboardEvent<HTMLButtonElement>) {
-  const tabs = Array.from(
-    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
-      '[role="tab"]',
-    ) ?? [],
+function Workspace({
+  teamName,
+  tenantId,
+  userId,
+}: {
+  teamName: string;
+  tenantId: number;
+  userId: string;
+}) {
+  const [canvas, setCanvas] = useState(false);
+  const [open, setOpen] = useState(() =>
+    new URLSearchParams(location.search).has('creation'),
   );
-  const index = tabs.indexOf(event.currentTarget);
-  const target =
-    event.key === 'Home'
-      ? tabs[0]
-      : event.key === 'End'
-        ? tabs.at(-1)
-        : event.key === 'ArrowRight'
-          ? tabs[(index + 1) % tabs.length]
-          : event.key === 'ArrowLeft'
-            ? tabs[(index + tabs.length - 1) % tabs.length]
-            : undefined;
-  if (target) {
-    event.preventDefault();
-    target.focus();
-    target.click();
-  }
-}
-function Workspace({ teamName, tenantId }: { teamName: string; tenantId: number }) {
+  const [result, setResult] = useState<CreationRecord>();
   const [mode, setMode] = useState<CreationMode>('IMAGE');
   const [models, setModels] = useState<CreationModel[]>([]);
   const [loading, setLoading] = useState(true);
@@ -165,7 +160,7 @@ function Workspace({ teamName, tenantId }: { teamName: string; tenantId: number 
       const record = await createCreation(attempt.payload, signal);
       if (signal.aborted) return;
       delete attempts.current[mode];
-      setNotice(`${labels[mode]}创作已提交，可在创作记录中查看进度`);
+      setResult(record);
       setCreatedRecord(record);
     } catch (failure) {
       if (!signal.aborted && !(failure instanceof PointEstimateCancelledError))
@@ -187,6 +182,9 @@ function Workspace({ teamName, tenantId }: { teamName: string; tenantId: number 
     const draft = reuseDraft(record, latestModels);
     setModels(latestModels);
     setMode(record.mediaType);
+    setOpen(false);
+    setCanvas(false);
+    setResult(record);
     update(record.mediaType, draft);
     setResets((current) => ({
       ...current,
@@ -196,39 +194,60 @@ function Workspace({ teamName, tenantId }: { teamName: string; tenantId: number 
   };
   return (
     <div className={styles.page}>
-      <div className={styles.workspace}>
+      <div className={styles.switcher} data-canvas={canvas}>
+        <button
+          type="button"
+          aria-pressed={!canvas}
+          onClick={() => setCanvas(false)}
+        >
+          <ThunderboltOutlined aria-hidden="true" /> 生成
+        </button>
+        <button
+          type="button"
+          aria-pressed={canvas}
+          onClick={() => setCanvas(true)}
+        >
+          <AppstoreOutlined aria-hidden="true" /> 画布
+        </button>
+      </div>
+      <button
+        type="button"
+        className={styles.history}
+        onClick={() => setOpen(true)}
+      >
+        <HistoryOutlined aria-hidden="true" /> 创作历史
+      </button>
+      {canvas && (
+        <FreeCanvas storageKey={`free-canvas:${tenantId}:${userId}`} />
+      )}
+      <div className={styles.workspace} hidden={canvas}>
+        {!canvas && (
+          <Stage
+            result={result}
+            onClear={() => setResult(undefined)}
+            onHistory={() => setOpen(true)}
+            onReuse={reuse}
+          />
+        )}
         <section className={styles.editor} aria-label="创作设置">
           <div className={styles.editorBody}>
-            <div
-              className={styles.modeTabs}
-              role="tablist"
-              aria-label="创作类型"
-            >
-              {(['IMAGE', 'VIDEO'] as const).map((type) => (
-                <button
-                  key={type}
-                  id={`creation-tab-${type}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === type}
-                  aria-controls={`creation-panel-${type}`}
-                  tabIndex={mode === type ? 0 : -1}
-                  disabled={submitting}
-                  onKeyDown={navigateTabs}
-                  onClick={() => {
-                    setMode(type);
-                    setSubmitError('');
-                  }}
-                >
-                  {type === 'IMAGE' ? (
-                    <PictureOutlined aria-hidden="true" />
-                  ) : (
-                    <VideoCameraOutlined aria-hidden="true" />
-                  )}
-                  {labels[type]}创作
-                </button>
-              ))}
-            </div>
+            <label className={`${styles.setting} ${styles.activeMode}`}>
+              {mode === 'IMAGE' ? <PictureOutlined /> : <VideoCameraOutlined />}
+              {labels[mode]}生成
+              <DownOutlined />
+              <select
+                aria-label="生成类型"
+                disabled={submitting}
+                value={mode}
+                onChange={(event) => {
+                  setMode(event.target.value as CreationMode);
+                  setSubmitError('');
+                }}
+              >
+                <option value="IMAGE">图片生成</option>
+                <option value="VIDEO">视频生成</option>
+              </select>
+            </label>
             {loading ? (
               <div className={styles.loading}>
                 <Spin size="small" />
@@ -248,11 +267,11 @@ function Workspace({ teamName, tenantId }: { teamName: string; tenantId: number 
               </div>
             ) : null}
             {(['IMAGE', 'VIDEO'] as const).map((type) => (
-              <div
+              <fieldset
                 key={`${type}-${resets[type]}`}
                 id={`creation-panel-${type}`}
-                role="tabpanel"
-                aria-labelledby={`creation-tab-${type}`}
+                className={styles.modePanel}
+                aria-label={`${labels[type]}创作`}
                 hidden={mode !== type}
               >
                 <Composer
@@ -264,41 +283,70 @@ function Workspace({ teamName, tenantId }: { teamName: string; tenantId: number 
                   example={examples[type]}
                   disabled={submitting}
                 />
-              </div>
+              </fieldset>
             ))}
-          </div>
-          <div className={styles.editorFooter}>
-            {submitError ? (
-              <p role="alert" className={styles.error}>
-                {submitError}
-              </p>
-            ) : null}
-            <PointEstimateButton
-              tenantId={tenantId}
-              operations={draftError(drafts[mode], models.find((item) => item.id === drafts[mode].modelId && item.serviceType === mode))
-                ? undefined : [{ url: '/api/free-creations', data: requestFromDraft(drafts[mode], mode, 'button-point-estimate') }]}
-              type="primary"
-              block
-              size="large"
-              aria-label={`生成${labels[mode]}`}
-              loading={submitting}
-              disabled={loading || Boolean(modelError) || !drafts[mode].modelId}
-              onClick={() => void submit()}
-            >
-              生成{labels[mode]}
-            </PointEstimateButton>
-            <p>生成前确认预计积分，提交后在右侧查看结果</p>
+            <div className={styles.editorFooter}>
+              {submitError ? (
+                <p role="alert" className={styles.error}>
+                  {submitError}
+                </p>
+              ) : null}
+              <PointEstimateButton
+                tenantId={tenantId}
+                operations={
+                  draftError(
+                    drafts[mode],
+                    models.find(
+                      (item) =>
+                        item.id === drafts[mode].modelId &&
+                        item.serviceType === mode,
+                    ),
+                  )
+                    ? undefined
+                    : [
+                        {
+                          url: '/api/free-creations',
+                          data: requestFromDraft(
+                            drafts[mode],
+                            mode,
+                            'button-point-estimate',
+                          ),
+                        },
+                      ]
+                }
+                type="primary"
+                icon={<ThunderboltOutlined />}
+                compact
+                size="large"
+                aria-label={`生成${labels[mode]}`}
+                loading={submitting}
+                disabled={
+                  loading || Boolean(modelError) || !drafts[mode].modelId
+                }
+                onClick={() => void submit()}
+              >
+                生成{labels[mode]}
+              </PointEstimateButton>
+            </div>
           </div>
         </section>
-        <div className={styles.resultColumn}>
-          <Records
-            tenantId={tenantId}
-            createdRecord={createdRecord}
-            onReuse={reuse}
-            teamName={teamName}
-          />
-        </div>
       </div>
+      <Drawer
+        forceRender
+        title="创作历史"
+        size="min(680px, 70vw)"
+        open={open}
+        onClose={() => setOpen(false)}
+      >
+        <Records
+          onResult={setResult}
+          resultId={result?.id}
+          tenantId={tenantId}
+          createdRecord={createdRecord}
+          onReuse={reuse}
+          teamName={teamName}
+        />
+      </Drawer>
       {notice ? (
         <p role="status" className={styles.successNotice}>
           {notice}
@@ -316,6 +364,7 @@ export default function FreeCreationPage() {
     return <Alert type="info" title="请先选择创作团队" />;
   return (
     <Workspace
+      userId={String(initialState.currentUser?.userid)}
       tenantId={initialState.currentTenantId}
       key={`${initialState.currentTenantId}-${initialState.currentUser?.userid}`}
       teamName={

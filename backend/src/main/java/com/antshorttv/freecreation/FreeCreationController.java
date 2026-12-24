@@ -17,6 +17,9 @@ import org.springframework.web.bind.annotation.*;
 public class FreeCreationController {
     private final FreeCreationService service;
     public FreeCreationController(FreeCreationService service) {this.service=service;}
+    @GetMapping("/showcase") public ApiResponse<String> showcase(HttpServletRequest request) {
+        return ApiResponse.success(service.showcase(TenantRequestSupport.tenantId(request)));
+    }
     @GetMapping("/models") public ApiResponse<FreeCreationService.ModelCatalog> models(HttpServletRequest request) {
         return ApiResponse.success(service.models(TenantRequestSupport.tenantId(request)));
     }

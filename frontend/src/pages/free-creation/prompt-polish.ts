@@ -22,9 +22,13 @@ export async function polishPrompt(
     !response?.success ||
     typeof polished !== 'string' ||
     !polished.trim() ||
-    polished.length > 2000
+    polished.length > 5000
   ) {
     throw new Error(response?.errorMessage || '润色结果无效，请重试');
   }
+  const mentions = (value: string) =>
+    value.match(/@(?:图片|视频|音频)\d+/g)?.join(',');
+  if (mentions(prompt) !== mentions(polished))
+    throw new Error('润色改变了素材引用，已保留原文');
   return polished.trim();
 }

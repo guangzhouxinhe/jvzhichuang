@@ -1,12 +1,23 @@
 import {
+  AimOutlined,
+  AppstoreOutlined,
+  InboxOutlined,
+  TagOutlined,
+  DownOutlined,
   BulbOutlined,
   LoadingOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
-import { Input } from 'antd';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CreationParameters } from './api';
-import { type CreationDraft, imageCountOptions, newDraft } from './draft';
+import {
+  type CreationDraft,
+  imageCountOptions,
+  newDraft,
+  rebind,
+  referenceTags,
+  mentionPattern,
+} from './draft';
 import styles from './index.module.css';
 import { polishPrompt } from './prompt-polish';
 import ReferenceFiles, { type ReferenceDraft } from './ReferenceFiles';
@@ -40,6 +51,47 @@ export default function Composer({
   disabled?: boolean;
 }) {
   const pasteTarget = useRef<HTMLFieldSetElement>(null);
+  const [rail, setRail] = useState<HTMLDivElement | null>(null);
+  const [height, setHeight] = useState(0);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const mirror = useRef<HTMLDivElement>(null);
+  const add = useRef<HTMLDetailsElement>(null);
+  const [mention, setMention] = useState(false);
+  const [preview, setPreview] = useState<ReferenceDraft>();
+  const tags = referenceTags(draft.references);
+  const byTag = new Map(draft.references.map((ref) => [tags.get(ref.id), ref]));
+  useLayoutEffect(() => {
+    if (
+      !mirror.current ||
+      !input.current ||
+      typeof ResizeObserver === 'undefined'
+    )
+      return;
+    const measure = mirror.current;
+    const text = input.current;
+    const observer = new ResizeObserver(() => {
+      if (rail) setHeight(rail.clientHeight);
+      text.style.height = `${measure.offsetHeight}px`;
+    });
+    if (rail) observer.observe(rail);
+    observer.observe(measure);
+    return () => observer.disconnect();
+  }, [rail]);
+  function insert(item: ReferenceDraft) {
+    const node = input.current;
+    if (!node || disabled) return;
+    const start = node.selectionStart;
+    const before = draft.prompt.slice(0, start).replace(/@$/, '');
+    const prefix = `${before}${tags.get(item.id)} `;
+    const prompt = prefix + draft.prompt.slice(node.selectionEnd);
+    if (prompt.length > 5000) return;
+    onChange({ ...draft, prompt });
+    setMention(false);
+    requestAnimationFrame(() => {
+      node.focus();
+      node.setSelectionRange(prefix.length, prefix.length);
+    });
+  }
   const [polishing, setPolishing] = useState(false);
   const [polishError, setPolishError] = useState('');
   const polishRequest = useRef<AbortController | null>(null);
@@ -82,13 +134,26 @@ export default function Composer({
     kind: ReferenceDraft['kind'],
     values: ReferenceDraft[],
   ) =>
-    onChange((current) => ({
-      ...current,
-      references: [
-        ...current.references.filter((ref) => ref.kind !== kind),
-        ...values,
-      ],
-    }));
+    onChange((current) => {
+      const references = (['image', 'video', 'audio'] as const).flatMap(
+        (type) =>
+          type === kind
+            ? values
+            : current.references.filter((ref) => ref.kind === type),
+      );
+      return {
+        ...current,
+        references,
+        prompt: rebind(current.prompt, current.references, references),
+      };
+    });
+  const kinds = (['image', 'video', 'audio'] as const).filter(
+    (kind) =>
+      selected &&
+      ((mode === 'IMAGE' && kind === 'image') ||
+        (selected.references[kind] &&
+          selected.references[kind]?.maxCount !== 0)),
+  );
   return (
     <fieldset
       ref={pasteTarget}
@@ -105,74 +170,262 @@ export default function Composer({
             <span className={styles.modelDefault}>系统默认</span>
           ) : null}
         </label>
-        <select
-          id={`free-creation-model-${mode}`}
-          aria-label="生成模型"
-          disabled={loading || !models.length}
-          value={draft.modelId ?? ''}
-          onChange={(event) => {
-            const model = models.find(
-              (item) => item.id === Number(event.target.value),
-            );
-            onChange({
-              ...newDraft(model),
-              prompt: draft.prompt,
-              suppressSubtitles: draft.suppressSubtitles,
-            });
-          }}
+        <label
+          className={styles.setting}
+          title={selected?.description || selected?.name || '未启用模型'}
         >
-          {!models.length ? (
-            <option value="">
-              {loading
-                ? '正在读取模型…'
-                : `暂无已启用的${mode === 'IMAGE' ? '图片' : '视频'}模型`}
-            </option>
-          ) : (
-            models.map((model) => (
-              <option key={model.id} value={model.id}>
-                {model.name}
+          <InboxOutlined aria-hidden="true" />
+          <span>{selected?.name || (loading ? '正在加载' : '未启用模型')}</span>
+          <DownOutlined aria-hidden="true" />
+          <select
+            id={`free-creation-model-${mode}`}
+            aria-label="生成模型"
+            disabled={loading || !models.length}
+            value={draft.modelId ?? ''}
+            onChange={(event) => {
+              const model = models.find(
+                (item) => item.id === Number(event.target.value),
+              );
+              onChange({
+                ...newDraft(model),
+                prompt: rebind(draft.prompt, draft.references, []),
+                suppressSubtitles: draft.suppressSubtitles,
+              });
+            }}
+          >
+            {!models.length ? (
+              <option value="">
+                {loading
+                  ? '正在读取模型…'
+                  : `暂无已启用的${mode === 'IMAGE' ? '图片' : '视频'}模型`}
               </option>
-            ))
-          )}
-        </select>
+            ) : (
+              models.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.name}
+                </option>
+              ))
+            )}
+          </select>
+        </label>
         {selected?.description ? (
           <p className={styles.modelDescription}>{selected.description}</p>
         ) : null}
       </div>
-      <div className={styles.field}>
-        <div className={styles.fieldLabel}>
-          <label htmlFor={`free-creation-prompt-${mode}`}>创意描述</label>
-          <button
-            type="button"
-            className={styles.polishButton}
-            disabled={disabled || polishing || !draft.prompt.trim()}
-            onClick={() => void polish()}
+      <div className={styles.writing}>
+        {kinds.length > 0 ? (
+          <div
+            className={styles.materials}
+            data-filled={!!draft.references.length}
           >
-            {polishing ? (
-              <LoadingOutlined aria-hidden="true" />
-            ) : (
-              <ThunderboltOutlined aria-hidden="true" />
-            )}
-            {polishing ? '润色中…' : 'AI润色'}
-          </button>
-        </div>
+            <details
+              ref={add}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget))
+                  event.currentTarget.open = false;
+              }}
+            >
+              <summary>
+                <b>+</b>添加素材
+              </summary>
+              <div
+                className={styles.sources}
+                key={selected?.id}
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest('button,input')) {
+                    if (add.current) add.current.open = false;
+                  }
+                }}
+              >
+                {kinds.map((kind) => (
+                  <ReferenceFiles
+                    key={kind}
+                    kind={kind}
+                    rail={rail}
+                    onMention={insert}
+                    pasteTarget={pasteTarget}
+                    constraints={selected?.references[kind]}
+                    initialReferences={draft.references.filter(
+                      (ref) => ref.kind === kind,
+                    )}
+                    onChange={(refs) => setReferences(kind, refs)}
+                    disabled={disabled}
+                  />
+                ))}
+              </div>
+            </details>
+            <div
+              className={styles.rail}
+              ref={setRail}
+              data-compact={draft.references.length * 76 - 6 > height}
+            />
+          </div>
+        ) : (
+          <div className={styles.materials}>
+            <button
+              type="button"
+              className={styles.emptyAdd}
+              disabled
+              title={selected ? '当前模型仅支持文字' : '请先启用模型'}
+            >
+              <b>+</b>添加素材
+            </button>
+          </div>
+        )}
         <div className={styles.promptBox}>
-          <Input.TextArea
-            id={`free-creation-prompt-${mode}`}
-            aria-label="创意描述"
-            value={draft.prompt}
-            maxLength={2000}
-            onChange={(event) =>
-              onChange({ ...draft, prompt: event.target.value })
-            }
-            placeholder={
-              mode === 'IMAGE'
-                ? '描述你想创作的画面：主体、场景、风格与光线…'
-                : '描述画面中的动作、镜头运动与节奏…'
-            }
-            autoSize={{ minRows: 4, maxRows: 7 }}
-            variant="borderless"
-          />
+          <div className={styles.fieldLabel}>
+            <label htmlFor={`free-creation-prompt-${mode}`}>创意描述</label>
+            <button
+              type="button"
+              disabled={!kinds.length}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                if (!draft.references.length) {
+                  add.current?.querySelector('summary')?.click();
+                  return;
+                }
+                input.current?.focus();
+                setMention(!mention);
+              }}
+            >
+              <span>@</span> 引用素材
+            </button>
+            <button
+              type="button"
+              className={styles.polishButton}
+              disabled={disabled || polishing || !draft.prompt.trim()}
+              onClick={() => void polish()}
+            >
+              {polishing ? (
+                <LoadingOutlined aria-hidden="true" />
+              ) : (
+                <ThunderboltOutlined aria-hidden="true" />
+              )}
+              {polishing ? '润色中…' : 'AI润色'}
+            </button>
+          </div>
+          <div className={styles.textArea}>
+            <div ref={mirror} aria-hidden="true" className={styles.mirror}>
+              {draft.prompt
+                .split(new RegExp(`(${mentionPattern.source})`, 'g'))
+                .map((part, i) =>
+                  byTag.has(part) ? (
+                    <button
+                      type="button"
+                      // biome-ignore lint/suspicious/noArrayIndexKey: stateless text mirror may repeat a tag
+                      key={`${i}:${part}`}
+                      tabIndex={-1}
+                      onClick={() => setPreview(byTag.get(part))}
+                    >
+                      {part}
+                    </button>
+                  ) : (
+                    part
+                  ),
+                )}
+              {'\u200b'}
+            </div>
+            <textarea
+              ref={input}
+              id={`free-creation-prompt-${mode}`}
+              aria-label="创意描述"
+              value={draft.prompt}
+              maxLength={5000}
+              onScroll={(e) => {
+                if (mirror.current)
+                  mirror.current.style.transform = `translateY(${-e.currentTarget.scrollTop}px)`;
+              }}
+              onBlur={() => setMention(false)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (e.key === 'Escape') setMention(false);
+                if (mention && e.key === 'Enter' && draft.references.length) {
+                  e.preventDefault();
+                  insert(draft.references[0]);
+                  return;
+                }
+                const { selectionStart: start, selectionEnd: end } =
+                  e.currentTarget;
+                if (start !== end || !['Backspace', 'Delete'].includes(e.key))
+                  return;
+                for (const match of draft.prompt.matchAll(mentionPattern)) {
+                  const at = match.index;
+                  const last = at + match[0].length;
+                  const pos = e.key === 'Delete' ? start : start - 1;
+                  if (pos >= at && pos < last && byTag.has(match[0])) {
+                    e.preventDefault();
+                    onChange({
+                      ...draft,
+                      prompt:
+                        draft.prompt.slice(0, at) + draft.prompt.slice(last),
+                    });
+                    requestAnimationFrame(() =>
+                      input.current?.setSelectionRange(at, at),
+                    );
+                    break;
+                  }
+                }
+              }}
+              onChange={({ target }) => {
+                setMention(target.value[target.selectionStart - 1] === '@');
+                onChange({ ...draft, prompt: target.value });
+              }}
+              placeholder={
+                mode === 'IMAGE'
+                  ? '写下你的画面构想…'
+                  : '描述画面中的动作、镜头运动与节奏…'
+              }
+            />
+          </div>
+          {mention && draft.references.length > 0 && (
+            <div className={styles.suggestions}>
+              {draft.references.map((item) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => insert(item)}
+                >
+                  {tags.get(item.id)} · {item.name}
+                </button>
+              ))}
+            </div>
+          )}
+          {preview && (
+            <dialog
+              className={styles.lightbox}
+              ref={(node) => {
+                if (node && !node.open) node.showModal();
+              }}
+              onClose={() => setPreview(undefined)}
+              onClick={(e) => {
+                if (e.target === e.currentTarget) e.currentTarget.close();
+              }}
+            >
+              <button type="button" onClick={() => setPreview(undefined)}>
+                关闭
+              </button>
+              {preview.kind === 'image' ? (
+                <img src={preview.url} alt={preview.name} />
+              ) : preview.kind === 'video' ? (
+                <video controls src={preview.url}>
+                  <track
+                    kind="captions"
+                    src="data:text/vtt,WEBVTT"
+                    srcLang="zh"
+                  />
+                </video>
+              ) : (
+                <audio controls src={preview.url}>
+                  <track
+                    kind="captions"
+                    src="data:text/vtt,WEBVTT"
+                    srcLang="zh"
+                  />
+                </audio>
+              )}
+            </dialog>
+          )}
           <div className={styles.promptFooter}>
             <button
               type="button"
@@ -200,7 +453,7 @@ export default function Composer({
               </label>
             ) : null}
             <span className={styles.promptCount}>
-              {draft.prompt.length} / 2000
+              {draft.prompt.length} / 5000
             </span>
           </div>
         </div>
@@ -215,25 +468,28 @@ export default function Composer({
           模型扩展配置有误，请在管理后台检查。
         </p>
       ) : null}
+      <label className={styles.setting} title="画面比例">
+        <AimOutlined aria-hidden="true" />
+        {draft.parameters.aspectRatio || (mode === 'IMAGE' ? '1:1' : '9:16')}
+        <DownOutlined aria-hidden="true" />
+        <select
+          aria-label="画面比例"
+          value={draft.parameters.aspectRatio || ''}
+          onChange={(event) =>
+            setParameters({
+              aspectRatio: event.target.value || undefined,
+              size: undefined,
+            })
+          }
+        >
+          <option value="">默认</option>
+          {['1:1', '16:9', '9:16', '3:4', '4:3'].map((value) => (
+            <option key={value}>{value}</option>
+          ))}
+        </select>
+      </label>
       {selected ? (
-        <div key={selected.id}>
-          {(['image', 'video', 'audio'] as const).map((kind) =>
-            (mode === 'IMAGE' && kind === 'image') ||
-            (selected.references[kind] &&
-              selected.references[kind]?.maxCount !== 0) ? (
-              <ReferenceFiles
-                key={kind}
-                kind={kind}
-                pasteTarget={pasteTarget}
-                constraints={selected.references[kind]}
-                initialReferences={draft.references.filter(
-                  (ref) => ref.kind === kind,
-                )}
-                onChange={(refs) => setReferences(kind, refs)}
-                disabled={disabled}
-              />
-            ) : null,
-          )}
+        <div className={styles.parameters} key={selected.id}>
           {mode === 'VIDEO' && !Object.keys(selected.references).length ? (
             <p className={styles.help}>
               模型未配置参考素材规则，使用文本生成视频。
@@ -241,29 +497,44 @@ export default function Composer({
           ) : null}
           {mode === 'IMAGE' ? (
             <>
-              <div className={styles.field}>
-                <div className={styles.fieldLabel}>画面比例</div>
-                <div className={styles.ratios}>
-                  {['', '1:1', '16:9', '9:16', '3:4'].map((value) => (
-                    <button
-                      type="button"
-                      key={value}
-                      aria-pressed={
-                        (draft.parameters.aspectRatio || '') === value
-                      }
-                      onClick={() =>
-                        setParameters({ aspectRatio: value || undefined })
-                      }
-                    >
-                      {value || '默认'}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              {selected.providerCode?.toLowerCase() === 'openai' && (
+                <label className={styles.setting}>
+                  {draft.parameters.size || '分辨率'}
+                  <DownOutlined aria-hidden="true" />
+                  <select
+                    aria-label="图片分辨率"
+                    value={draft.parameters.size || ''}
+                    onChange={(e) =>
+                      setParameters({ size: e.target.value || undefined })
+                    }
+                  >
+                    <option value="">默认分辨率</option>
+                    {[1, 2].map((scale) => {
+                      const [w, h] = (
+                        {
+                          '16:9': [1280, 720],
+                          '9:16': [720, 1280],
+                          '3:4': [768, 1024],
+                          '4:3': [1024, 768],
+                          '2:3': [1024, 1536],
+                          '3:2': [1536, 1024],
+                        } as Record<string, number[]>
+                      )[draft.parameters.aspectRatio || ''] || [1024, 1024];
+                      const size = `${w * scale}x${h * scale}`;
+                      return (
+                        <option key={size} value={size}>
+                          {size}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+              )}
               <div className={styles.twoColumns}>
                 <div className={styles.field}>
                   <div className={styles.fieldLabel}>图片质量</div>
-                  <div className={styles.readonly}>
+                  <div className={styles.setting} title="图片质量">
+                    <TagOutlined aria-hidden="true" />
                     {selected.quality
                       ? qualityLabels[selected.quality] || selected.quality
                       : '模型默认'}
@@ -271,19 +542,24 @@ export default function Composer({
                 </div>
                 <div className={styles.field}>
                   <div className={styles.fieldLabel}>生成数量</div>
-                  <div className={styles.choices}>
-                    {imageCountOptions(selected).map((value) => (
-                      <button
-                        key={value}
-                        type="button"
-                        aria-label={`生成${value}张`}
-                        aria-pressed={draft.parameters.count === value}
-                        onClick={() => setParameters({ count: value })}
-                      >
-                        {value}
-                      </button>
-                    ))}
-                  </div>
+                  <label className={styles.setting}>
+                    <AppstoreOutlined aria-hidden="true" />
+                    {draft.parameters.count ?? 1} 张
+                    <DownOutlined aria-hidden="true" />
+                    <select
+                      aria-label="生成数量"
+                      value={draft.parameters.count ?? 1}
+                      onChange={(e) =>
+                        setParameters({ count: Number(e.target.value) })
+                      }
+                    >
+                      {imageCountOptions(selected).map((value) => (
+                        <option key={value} value={value}>
+                          {value} 张
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
               </div>
             </>
@@ -380,7 +656,28 @@ export default function Composer({
             <p>参考素材完成校验后提交；生成前会确认本次预计消耗积分。</p>
           </details>
         </div>
-      ) : null}
+      ) : (
+        <>
+          <span className={styles.setting} aria-disabled="true">
+            分辨率 <DownOutlined />
+          </span>
+          {mode === 'IMAGE' ? (
+            <>
+              <span className={styles.setting} aria-disabled="true">
+                <TagOutlined />
+                质量
+              </span>
+              <span className={styles.setting} aria-disabled="true">
+                <AppstoreOutlined />1 张
+              </span>
+            </>
+          ) : (
+            <span className={styles.setting} aria-disabled="true">
+              时长
+            </span>
+          )}
+        </>
+      )}
     </fieldset>
   );
 }

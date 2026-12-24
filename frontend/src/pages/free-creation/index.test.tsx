@@ -118,6 +118,15 @@ beforeEach(() => {
   mocks.upload.mockReturnValue(new Promise(() => undefined));
 });
 
+function openHistory(){
+  fireEvent.click(screen.getByRole('button',{name:'创作历史'}));
+}
+async function creationDialog(){
+  const title=await screen.findByText('创作详情');
+  const dialog=title.closest<HTMLElement>('[role="dialog"]');
+  if(!dialog)throw new Error('缺少创作详情弹窗');
+  return dialog;
+}
 describe('自由创作页面', () => {
   it('shows the current automatic recovery round on the original generating card', async () => {
     const item = { id: 9, mediaType: 'VIDEO', status: 'RUNNING', phase: 'AVATAR_PREPARING', prompt: '第二轮补充图片', creatorId: 1, creatorName: '作者',
@@ -125,6 +134,7 @@ describe('自由创作页面', () => {
       avatarRecovery: { status: 'RUNNING', phase: '等待新参考图处理', attempt: 2, maxAttempts: 3 } };
     mocks.list.mockResolvedValue({ records: [item], total: 1, current: 1, pageSize: 10 });
     render(<FreeCreationPage />);
+    openHistory();
     expect(await screen.findByRole('status', { name: '智能虚拟化中：第二轮补充图片' })).toHaveTextContent('自动恢复第 2 / 3 轮');
   });
 
@@ -134,12 +144,13 @@ describe('自由创作页面', () => {
       avatarRecovery: { status: 'RUNNING', phase: '等待素材处理完成' } };
     mocks.list.mockResolvedValue({ records: [record], total: 1, current: 1, pageSize: 10 });
     render(<FreeCreationPage />);
+    openHistory();
     const preparing = await screen.findByRole('status', { name: '智能虚拟化中：连续视频流程' });
     expect(preparing).toHaveTextContent('智能虚拟化中');
     expect(preparing.closest('article')).not.toHaveTextContent('失败');
     mocks.detail.mockResolvedValueOnce(record);
     fireEvent.click(screen.getByRole('button', { name: '查看详情' }));
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await creationDialog();
     expect(await within(dialog).findAllByText('智能虚拟化中')).not.toHaveLength(0);
     expect(within(dialog).queryByRole('button', { name: '取消任务' })).not.toBeInTheDocument();
   });
@@ -151,6 +162,7 @@ describe('自由创作页面', () => {
     mocks.list.mockResolvedValue({ records: [record], total: 1, current: 1, pageSize: 10 });
     mocks.detail.mockResolvedValueOnce(record).mockResolvedValue({ ...record, id: 10, prompt: '关联视频结果', avatarRecovery: undefined });
     render(<FreeCreationPage />);
+    openHistory();
     fireEvent.click(await screen.findByRole('button', { name: '查看详情' }));
     fireEvent.click(await screen.findByRole('button', { name: '查看关联视频' }));
     await waitFor(() => expect(mocks.detail).toHaveBeenCalledWith(10, expect.any(AbortSignal)));
@@ -163,6 +175,7 @@ describe('自由创作页面', () => {
       outputs: [{ id: 90, previewUrl: '/large-original.png', thumbnailStatus: 'PENDING' }],
     }], total: 1, current: 1, pageSize: 10 });
     render(<FreeCreationPage />);
+    openHistory();
     expect(await screen.findByRole('status', { name: '缩略图准备中：等待缩略图' })).toBeInTheDocument();
     expect(screen.queryByAltText('生成结果缩略图')).not.toBeInTheDocument();
     expect(document.querySelector('img[src="/large-original.png"]')).toBeNull();
@@ -177,6 +190,7 @@ describe('自由创作页面', () => {
     mocks.list.mockResolvedValue({ records: [record(1, 'SUCCEEDED')], total: 1, current: 1, pageSize: 10 });
     mocks.create.mockResolvedValueOnce(record(2, 'RUNNING')).mockResolvedValueOnce(record(3, 'QUEUED'));
     render(<FreeCreationPage />);
+    openHistory();
     const oldImage = await screen.findByAltText('生成结果缩略图');
     await screen.findByRole('option', { name: '系统图片模型' });
     fireEvent.change(screen.getByRole('textbox', { name: '创意描述' }), { target: { value: '新的灵感' } });
@@ -214,6 +228,7 @@ describe('自由创作页面', () => {
       .mockResolvedValueOnce({ records: [record(11)], total: 11, current: 2, pageSize: 10 });
     try {
       render(<FreeCreationPage />);
+    openHistory();
       await screen.findByText('滚动创作 10');
       await waitFor(() => expect(observe).toHaveBeenCalled());
       act(() => intersect([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver));
@@ -235,7 +250,7 @@ describe('自由创作页面', () => {
     fireEvent.change(screen.getByRole('textbox', { name: '创意描述' }), {
       target: { value: '我的图片灵感' },
     });
-    fireEvent.click(screen.getByRole('tab', { name: '视频创作' }));
+    fireEvent.change(screen.getByLabelText('生成类型'),{target:{value:'VIDEO'}});
     const resolution = screen.getByRole('combobox', { name: '分辨率' });
     expect(
       within(resolution)
@@ -255,7 +270,7 @@ describe('自由创作页面', () => {
     expect(
       screen.getByRole('spinbutton', { name: '视频时长' }),
     ).toHaveAttribute('max', '30');
-    fireEvent.click(screen.getByRole('tab', { name: '图片创作' }));
+    fireEvent.change(screen.getByLabelText('生成类型'),{target:{value:'IMAGE'}});
     expect(screen.getByRole('textbox', { name: '创意描述' })).toHaveValue(
       '我的图片灵感',
     );
@@ -264,6 +279,7 @@ describe('自由创作页面', () => {
 
   it('个人与团队范围以及媒体筛选按真实契约查询', async () => {
     render(<FreeCreationPage />);
+    openHistory();
     await screen.findByRole('option', { name: '系统图片模型' });
     fireEvent.click(screen.getByRole('button', { name: '团队素材' }));
     fireEvent.click(screen.getByRole('button', { name: '只看视频' }));
@@ -339,9 +355,9 @@ describe('自由创作页面', () => {
       fireEvent.change(screen.getByRole('textbox', { name: '创意描述' }), {
         target: { value: '图片草稿' },
       });
-      fireEvent.click(screen.getByRole('tab', { name: '视频创作' }));
+      fireEvent.change(screen.getByLabelText('生成类型'),{target:{value:'VIDEO'}});
       fireEvent.change(
-        within(screen.getByRole('tabpanel')).getByLabelText('选择参考图片'),
+        within(screen.getByRole('group',{name:'视频创作'})).getByLabelText('选择参考图片'),
         {
           target: {
             files: [new File(['x'], 'frame.png', { type: 'image/png' })],
@@ -357,12 +373,12 @@ describe('自由创作页面', () => {
       fireEvent.change(screen.getByRole('textbox', { name: '创意描述' }), {
         target: { value: '视频草稿' },
       });
-      fireEvent.click(screen.getByRole('tab', { name: '图片创作' }));
+      fireEvent.change(screen.getByLabelText('生成类型'),{target:{value:'IMAGE'}});
       expect(screen.getByRole('textbox', { name: '创意描述' })).toHaveValue(
         '图片草稿',
       );
       fireEvent.change(
-        within(screen.getByRole('tabpanel')).getByLabelText('选择参考图片'),
+        within(screen.getByRole('group',{name:'图片创作'})).getByLabelText('选择参考图片'),
         {
           target: {
             files: [new File(['x'], 'picture.png', { type: 'image/png' })],
@@ -465,6 +481,7 @@ describe('自由创作页面', () => {
     });
     mocks.detail.mockResolvedValue(record);
     render(<FreeCreationPage />);
+    openHistory();
     await screen.findByText('同事的灵感');
     fireEvent.click(screen.getByRole('button', { name: '复用参数' }));
     await waitFor(() =>
@@ -497,33 +514,24 @@ describe('自由创作页面', () => {
     ]);
     render(<FreeCreationPage />);
     await screen.findByRole('option', { name: '系统图片模型' });
-    expect(screen.getByRole('button', { name: '生成1张' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    expect(screen.getByLabelText('生成数量')).toHaveValue('1');
     expect(
-      screen.queryByRole('button', { name: '生成2张' }),
+      screen.queryByRole('option', { name: '2 张' }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('button', { name: '生成4张' }),
+      screen.queryByRole('option', { name: '4 张' }),
     ).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole('combobox', { name: '生成模型' }), {
       target: { value: '99' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '生成4张' }));
-    expect(screen.getByRole('button', { name: '生成4张' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    fireEvent.change(screen.getByLabelText('生成数量'),{target:{value:'4'}});
+    expect(screen.getByLabelText('生成数量')).toHaveValue('4');
     fireEvent.change(screen.getByRole('combobox', { name: '生成模型' }), {
       target: { value: '1' },
     });
-    expect(screen.getByRole('button', { name: '生成1张' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
+    expect(screen.getByLabelText('生成数量')).toHaveValue('1');
     expect(
-      screen.queryByRole('button', { name: '生成4张' }),
+      screen.queryByRole('option', { name: '4 张' }),
     ).not.toBeInTheDocument();
   });
   it('opens task-center deep links and reuses one control key after a lost retry response', async () => {
@@ -536,7 +544,7 @@ describe('自由创作页面', () => {
     mocks.detail.mockImplementation(async (id: number) => id === 12 ? record : { ...record, id, taskKey: `FREE_CREATION:${id}`, status: 'QUEUED', allowedActions: ['CANCEL'] });
     mocks.control.mockRejectedValueOnce(new Error('响应中断')).mockResolvedValue({ taskKey: 'FREE_CREATION:13' });
     render(<FreeCreationPage />);
-    const modal = await screen.findByRole('dialog');
+    const modal = await creationDialog();
     await readyButton(/重\s*试/, within(modal));
     fireEvent.click(await within(modal).findByRole('button', { name: /重\s*试/ }));
     await within(modal).findByText('响应中断');
@@ -559,7 +567,7 @@ describe('自由创作页面', () => {
       parameters: {}, references: [], outputs: [], allowedActions: [],
     });
     render(<FreeCreationPage />);
-    const modal = await screen.findByRole('dialog');
+    const modal = await creationDialog();
     await within(modal).findByRole('button', { name: '复用参数' });
     expect(within(modal).queryByRole('button', { name: /重试|取消任务|重新生成/ })).not.toBeInTheDocument();
     expect(mocks.control).not.toHaveBeenCalled();
@@ -575,7 +583,7 @@ describe('自由创作页面', () => {
     expect(submit).toBeDisabled();
     await waitFor(() => expect(pending).toHaveLength(1));
     fireEvent.change(screen.getByRole('textbox', { name: '创意描述' }), { target: { value: '草稿二' } });
-    fireEvent.click(screen.getByRole('button', { name: '生成4张' }));
+    fireEvent.change(screen.getByLabelText('生成数量'),{target:{value:'4'}});
     await waitFor(() => expect(pending).toHaveLength(2));
     expect(pending[1].data.operations[0]).toMatchObject({ url: '/api/free-creations', data: { prompt: '草稿二', parameters: { count: 4 } } });
     await act(async () => pending[0].resolve({ success: true, data: { estimatedPoints: 10, sufficient: true, lines: [] } }));
@@ -599,6 +607,7 @@ it('adds the selected output to the download center without starting a browser d
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
   try {
     render(<FreeCreationPage />);
+    openHistory();
     fireEvent.click(await screen.findByRole('button', { name: '下载' }));
     await waitFor(() => expect(mocks.download).toHaveBeenCalledWith(14, 20, expect.any(AbortSignal)));
     expect(click).not.toHaveBeenCalled();

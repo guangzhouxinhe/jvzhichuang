@@ -5,6 +5,7 @@ import {
   newDraft,
   requestFromDraft,
   reuseDraft,
+  rebind,
 } from './draft';
 import { referenceMetadataError } from './reference-metadata';
 import type { CreationModel } from './service';
@@ -21,6 +22,15 @@ const image: CreationModel = {
   resolutions: [],
 };
 describe('free creation drafts', () => {
+  it('renumbers mentions by identity without changing other media',()=>{
+    const first={id:'a',kind:'image' as const,name:'A',status:'complete' as const,percent:100};
+    const next={...first,id:'b'};
+    const audio={...first,id:'sound',kind:'audio' as const};
+    expect(rebind('@图片1与@图片2，@音频1',[first,next,audio],[next,audio])).toBe('与@图片1，@音频1');
+    expect(draftError({...newDraft(image),prompt:'@图片1'},image)).toContain('无效');
+    expect(draftError({...newDraft(image),prompt:'字'.repeat(5000)},image)).toBeUndefined();
+    expect(draftError({...newDraft(image),prompt:'字'.repeat(5001)},image)).toContain('5000');
+  });
   it('submits project image identities without converting them to upload tokens or URLs', () => {
     const draft = { ...newDraft(image), prompt: '项目资产参考', references: [{
       id: 'project-3-image-9', kind: 'image' as const, name: '角色图片',

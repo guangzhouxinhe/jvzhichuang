@@ -5,6 +5,7 @@ import {
   PlusOutlined,
 } from '@ant-design/icons';
 import { type RefObject, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   type MediaUploadHandle,
   startMediaUpload,
@@ -35,6 +36,8 @@ type Props = {
   onChange?: (references: ReferenceDraft[]) => void;
   disabled?: boolean;
   pasteTarget?: RefObject<HTMLFieldSetElement | null>;
+  rail?: HTMLElement | null;
+  onMention?: (item: ReferenceDraft) => void;
 };
 const labels = { image: '参考图片', video: '参考视频', audio: '参考音频' };
 export function referenceFileError(
@@ -64,6 +67,8 @@ export default function ReferenceFiles({
   onChange,
   disabled,
   pasteTarget,
+  rail,
+  onMention,
 }: Props) {
   const [files, setFiles] = useState<ReferenceDraft[]>(initialReferences);
   const items = useRef(files);
@@ -211,7 +216,7 @@ export default function ReferenceFiles({
     }
     const next = selected.map((file): ReferenceDraft => {
       const itemId = crypto.randomUUID();
-      const url = kind === 'image' ? URL.createObjectURL(file) : undefined;
+      const url = URL.createObjectURL(file);
       if (url) urls.current.add(url);
       uploads.current.set(itemId, {
         file,
@@ -273,6 +278,8 @@ export default function ReferenceFiles({
   ]
     .filter(Boolean)
     .join(' · ');
+  const place = (node: React.ReactNode) =>
+    rail ? createPortal(node, rail) : node;
   return (
     <div ref={field} className={styles.field}>
       <div className={styles.fieldLabel}>
@@ -355,96 +362,117 @@ export default function ReferenceFiles({
         />
       ) : null}
       {limitText ? <p className={styles.help}>{limitText}</p> : null}
-      {files.length ? (
-        <ul className={styles.referenceList}>
-          {files.map((item) => {
-            const handle = uploads.current.get(item.id)?.handle;
-            const status =
-              item.status === 'uploading'
-                ? `上传中 ${item.percent}%`
-                : item.status === 'verifying'
-                  ? '完成校验中'
-                  : item.status === 'paused'
-                    ? '已暂停'
-                    : item.status === 'failed'
-                      ? '上传失败'
-                      : item.projectImage
-                        ? '项目资产 · 已引用'
-                        : '上传完成';
-            return (
-              <li key={item.id}>
-                {item.url ? (
-                  <img src={item.url} alt={item.name} />
-                ) : (
-                  <FileImageOutlined aria-hidden="true" />
-                )}
-                <div className={styles.referenceInfo}>
-                  <span title={item.name}>{item.name}</span>
-                  <small role="status">{status}</small>
-                  {item.error ? (
-                    <small className={styles.error}>{item.error}</small>
-                  ) : null}
-                </div>
-                {!disabled && item.status === 'uploading' && handle ? (
-                  <button
-                    type="button"
-                    aria-label={`暂停${item.name}`}
-                    onClick={() => {
-                      handle.pause();
-                      patch(item.id, { status: 'paused' });
-                    }}
-                  >
-                    暂停
-                  </button>
-                ) : null}
-                {!disabled && item.status === 'paused' && handle ? (
-                  <button
-                    type="button"
-                    aria-label={`继续${item.name}`}
-                    onClick={() => {
-                      patch(item.id, { status: 'uploading' });
-                      void observe(item.id, handle.resume());
-                    }}
-                  >
-                    继续
-                  </button>
-                ) : null}
-                {!disabled && item.status === 'failed' ? (
-                  <button
-                    type="button"
-                    aria-label={`重试${item.name}`}
-                    onClick={() => {
-                      if (handle) {
-                        patch(item.id, {
-                          status:
-                            item.percent >= 100 ? 'verifying' : 'uploading',
-                          error: undefined,
-                        });
-                        void observe(item.id, handle.retry());
-                      } else void start(item.id);
-                    }}
-                  >
-                    重试
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  disabled={disabled}
-                  aria-label={`移除${item.name}`}
-                  onClick={() => remove(item)}
-                >
-                  <DeleteOutlined aria-hidden="true" />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
-      {error ? (
-        <p role="alert" className={styles.error}>
-          {error}
-        </p>
-      ) : null}
+      {files.length
+        ? place(
+            <ul className={styles.referenceList}>
+              {files.map((item, index) => {
+                const handle = uploads.current.get(item.id)?.handle;
+                const status =
+                  item.status === 'uploading'
+                    ? `上传中 ${item.percent}%`
+                    : item.status === 'verifying'
+                      ? '完成校验中'
+                      : item.status === 'paused'
+                        ? '已暂停'
+                        : item.status === 'failed'
+                          ? '上传失败'
+                          : item.projectImage
+                            ? '项目资产 · 已引用'
+                            : '上传完成';
+                return (
+                  <li key={item.id} title={item.error || item.name}>
+                    {item.kind === 'video' && item.url ? (
+                      <video muted preload="metadata" src={item.url} />
+                    ) : item.kind === 'audio' ? (
+                      <span>♫</span>
+                    ) : item.url ? (
+                      <img src={item.url} alt={item.name} />
+                    ) : (
+                      <FileImageOutlined aria-hidden="true" />
+                    )}
+                    <div className={styles.referenceInfo}>
+                      <span title={item.name}>{item.name}</span>
+                      <small role="status">{status}</small>
+                      {item.error ? (
+                        <small className={styles.error}>{item.error}</small>
+                      ) : null}
+                    </div>
+                    {onMention && (
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        data-mention=""
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => onMention(item)}
+                      >
+                        {item.status === 'complete'
+                          ? `${labels[kind].slice(2)}${index + 1}`
+                          : status}
+                      </button>
+                    )}
+                    {!disabled && item.status === 'uploading' && handle ? (
+                      <button
+                        type="button"
+                        aria-label={`暂停${item.name}`}
+                        onClick={() => {
+                          handle.pause();
+                          patch(item.id, { status: 'paused' });
+                        }}
+                      >
+                        暂停
+                      </button>
+                    ) : null}
+                    {!disabled && item.status === 'paused' && handle ? (
+                      <button
+                        type="button"
+                        aria-label={`继续${item.name}`}
+                        onClick={() => {
+                          patch(item.id, { status: 'uploading' });
+                          void observe(item.id, handle.resume());
+                        }}
+                      >
+                        继续
+                      </button>
+                    ) : null}
+                    {!disabled && item.status === 'failed' ? (
+                      <button
+                        type="button"
+                        aria-label={`重试${item.name}`}
+                        onClick={() => {
+                          if (handle) {
+                            patch(item.id, {
+                              status:
+                                item.percent >= 100 ? 'verifying' : 'uploading',
+                              error: undefined,
+                            });
+                            void observe(item.id, handle.retry());
+                          } else void start(item.id);
+                        }}
+                      >
+                        重试
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      aria-label={`移除${item.name}`}
+                      onClick={() => remove(item)}
+                    >
+                      <DeleteOutlined aria-hidden="true" />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>,
+          )
+        : null}
+      {error
+        ? place(
+            <p role="alert" className={styles.error}>
+              {error}
+            </p>,
+          )
+        : null}
     </div>
   );
 }

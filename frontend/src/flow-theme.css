@@ -140,7 +140,11 @@ body
     display: flex;
     flex-direction: column;
     min-height: 0;
-    padding-bottom: 20px;
+    padding: 0;
+    height: 100dvh;
+  }
+  .story-main:has(> .flow-content[data-page="free-creation"]) > .top {
+    display: none;
   }
   .story-main:has(> .flow-content[data-page="free-creation"]) {
     height: 100dvh;

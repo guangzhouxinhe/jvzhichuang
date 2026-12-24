@@ -24,7 +24,7 @@ public class FreeCreationPromptPolishController {
 
     public record PolishRequest(
         @NotNull @Pattern(regexp = "IMAGE|VIDEO") String mediaType,
-        @NotBlank @Size(max = 2000) String prompt
+        @NotBlank @Size(max = 5000) String prompt
     ) {}
     public record PolishResponse(String prompt) {}
 

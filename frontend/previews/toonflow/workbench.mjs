@@ -8,7 +8,10 @@ import './editors.css';
 export async function mountEditor(target, mode, options) {
   const props = shallowReactive(options);
   let render;
-  if (mode === 'canvas') {
+  if (mode === 'free') {
+    const { default: Board } = await import('./free/Board.vue');
+    render = () => h(Board, props);
+  } else if (mode === 'canvas') {
     const original = options.layout ?? {};
     // Earlier chain canvases saved to the top level. Keep those positions in the new view.
     const hasChainPositions = Object.keys(original.positions ?? {}).some(id => id.startsWith('inputs-'));

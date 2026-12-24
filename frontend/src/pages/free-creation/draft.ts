@@ -5,7 +5,10 @@ import type {
 } from './api';
 import type { ReferenceDraft } from './ReferenceFiles';
 import type { CreationMode, CreationModel } from './service';
-import { MIN_REFERENCE_SECONDS, shortAudioError } from '@/utils/reference-audio';
+import {
+  MIN_REFERENCE_SECONDS,
+  shortAudioError,
+} from '@/utils/reference-audio';
 export const SUBTITLE_CONSTRAINT = '视频画面中禁止出现任何形式的字幕';
 export type CreationDraft = {
   modelId?: number;
@@ -49,7 +52,10 @@ export function draftError(
   if (!model) return '当前模型不可用，请重新选择模型';
   if (model.configStatus === 'invalid') return '模型配置有误，请联系管理员检查';
   if (!draft.prompt.trim()) return '请先输入创意描述';
-  if (draft.prompt.length > 2000) return '创意描述不能超过 2000 字';
+  if (draft.prompt.length > 5000) return '创意描述不能超过 5000 字';
+  const tags = new Set(referenceTags(draft.references).values());
+  if (draft.prompt.match(mentionPattern)?.some((tag) => !tags.has(tag)))
+    return '描述中有无效的素材引用，请重新选择';
   if (
     draft.references.some(
       (item) =>
@@ -73,11 +79,17 @@ export function draftError(
       return `参考${kind === 'image' ? '图片' : kind === 'video' ? '视频' : '音频'}至少需要 ${rule.minCount} 个`;
     if (rule?.maxCount !== undefined && refs.length > rule.maxCount)
       return '参考素材数量超过当前模型限制';
-    if (kind === 'audio' && rule?.maxTotalDurationSeconds != null &&
-      refs.length * Math.max(MIN_REFERENCE_SECONDS, rule.minDurationSeconds ?? 0) > rule.maxTotalDurationSeconds)
+    if (
+      kind === 'audio' &&
+      rule?.maxTotalDurationSeconds != null &&
+      refs.length *
+        Math.max(MIN_REFERENCE_SECONDS, rule.minDurationSeconds ?? 0) >
+        rule.maxTotalDurationSeconds
+    )
       return '音频总时长不足以容纳全部参考，请减少引用或更换模型';
     if (
-      kind !== 'audio' && rule?.maxTotalDurationSeconds !== undefined &&
+      kind !== 'audio' &&
+      rule?.maxTotalDurationSeconds !== undefined &&
       refs.every((item) => item.durationSeconds !== undefined) &&
       refs.reduce((sum, item) => sum + (item.durationSeconds || 0), 0) >
         rule.maxTotalDurationSeconds
@@ -166,8 +178,7 @@ export function reuseDraft(
       referenceId: ref.referenceId,
       kind: ref.kind.toLowerCase() as ReferenceDraft['kind'],
       name: ref.fileName,
-      url:
-        ref.kind === 'IMAGE' ? ref.thumbnailUrl || ref.previewUrl : undefined,
+      url: ref.previewUrl,
       status: 'complete',
       percent: 100,
     })),
@@ -182,4 +193,25 @@ export function reuseDraft(
   const error = draftError(draft, model);
   if (error) throw new Error(`无法复用：${error}`);
   return draft;
+}
+
+export const mentionPattern = /@(?:图片|视频|音频)\d+/g;
+export function referenceTags(refs: ReferenceDraft[]) {
+  const names = { image: '图片', video: '视频', audio: '音频' };
+  const counts = { image: 0, video: 0, audio: 0 };
+  return new Map(
+    refs.map(({ id, kind }) => [id, `@${names[kind]}${++counts[kind]}`]),
+  );
+}
+
+export function rebind(
+  prompt: string,
+  before: ReferenceDraft[],
+  after: ReferenceDraft[],
+) {
+  const next = referenceTags(after);
+  const replacement = new Map(
+    Array.from(referenceTags(before), ([id, tag]) => [tag, next.get(id) ?? '']),
+  );
+  return prompt.replace(mentionPattern, (tag) => replacement.get(tag) ?? tag);
 }

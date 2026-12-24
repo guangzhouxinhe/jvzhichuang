@@ -54,6 +54,10 @@ public class FreeCreationService {
     }
 
     public TenantContext authorize(Long tenantId) { return tenants.requireActiveMember(tenantId); }
+    public String showcase(Long tenantId) {
+        authorize(tenantId);
+        return storage.publicUrl("showcase/free-creation/anime-fight-v1.mp4");
+    }
 
     public record ModelOption(Long id,Long providerId,String providerName,String name,String description,
         String serviceType,String status,Boolean isDefault,Integer sort,List<String> capabilities,String configJson) {}

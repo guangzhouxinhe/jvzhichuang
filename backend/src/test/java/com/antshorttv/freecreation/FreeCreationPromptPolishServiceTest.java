@@ -37,7 +37,7 @@ class FreeCreationPromptPolishServiceTest {
         assertThat(request.tenantId()).isEqualTo(1L);
         assertThat(request.userId()).isEqualTo(2L);
         assertThat(request.textRequest().userPrompt()).isEqualTo("雨夜街景");
-        assertThat(request.textRequest().systemPrompt()).contains("视频", "2000", "原意");
+        assertThat(request.textRequest().systemPrompt()).contains("视频", "5000", "原意");
         assertThat(request.textRequest().maxTokens()).isPositive();
         verify(reviews).pointEstimateModelId(1L);
     }
@@ -69,14 +69,14 @@ class FreeCreationPromptPolishServiceTest {
     @Test void rejectsTruncatedOrOversizedResults() {
         respond("不完整的文本", true);
         assertThatThrownBy(() -> service.polish(1L, "VIDEO", "雨夜街景")).hasMessageContaining("润色");
-        respond("字".repeat(2001), false);
+        respond("字".repeat(5001), false);
         assertThatThrownBy(() -> service.polish(1L, "VIDEO", "雨夜街景")).hasMessageContaining("润色");
     }
 
     @Test void validatesInputsBeforeCallingTheProvider() {
         assertThatThrownBy(() -> service.polish(1L, "AUDIO", "声音")).isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> service.polish(1L, "VIDEO", " ")).isInstanceOf(BusinessException.class);
-        assertThatThrownBy(() -> service.polish(1L, "VIDEO", "字".repeat(2001))).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.polish(1L, "VIDEO", "字".repeat(5001))).isInstanceOf(BusinessException.class);
         verifyNoInteractions(invocation);
     }
 
