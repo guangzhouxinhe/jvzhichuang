@@ -48,7 +48,11 @@ public class AsyncImageCoordinator {
         if (!enabled && agcloudStorage == null) return false;
         var route = router.route(modelId, AiCapability.IMAGE);
         return AgCloudAsyncImageProtocol.matches(route.provider().getCode(), route.model().getModelCode())
-            || enabled && providerId.equals(route.provider().getId());
+            || enabled && isAntv(route);
+    }
+
+    private boolean isAntv(AiModelRoute route) {
+        return providerId.equals(route.provider().getId()) || AiModelRouter.ANTV_4K.equals(route.provider().getCode());
     }
 
     public AsyncImageTaskStore.State state(Long executionId) { return store.find(executionId); }
@@ -81,7 +85,7 @@ public class AsyncImageCoordinator {
         if(state==null) {
             var route=router.route(request.modelId(),AiCapability.IMAGE);
             boolean agcloud = AgCloudAsyncImageProtocol.matches(route.provider().getCode(), route.model().getModelCode());
-            if (!agcloud && (!enabled || !providerId.equals(route.provider().getId())))
+            if (!agcloud && (!enabled || !isAntv(route)))
                 throw failure("此服务商未启用异步生图。",null);
             if (antv4k) route = router.antv4k(route);
             var source = agcloud ? agcloudStorage.source(context.task().id) : new AsyncImageSource(bucket,region,prefix);

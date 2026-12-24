@@ -193,10 +193,8 @@ public class PlatformAiManagementService {
             message = "服务配置不可用。";
         } else if (AiModelRouter.ANTV_4K.equals(provider.getCode())) {
             try {
-                var source = aiProviderMapper.selectOne(new LambdaQueryWrapper<AiProviderEntity>()
-                    .eq(AiProviderEntity::getCode, "OpenAI"));
                 var codes = aiModelMapper.selectList(new LambdaQueryWrapper<AiModelEntity>()
-                    .eq(AiModelEntity::getProviderId, source.getId())
+                    .eq(AiModelEntity::getProviderId, provider.getId())
                     .eq(AiModelEntity::getServiceType, "IMAGE").eq(AiModelEntity::getStatus, "ENABLED"))
                     .stream().map(AiModelEntity::getModelCode).collect(java.util.stream.Collectors.toSet());
                 if (codes.isEmpty()) throw new AiGatewayException(ErrorCode.AI_MODEL_NOT_FOUND, "ANTV 暂无启用的生图模型。");

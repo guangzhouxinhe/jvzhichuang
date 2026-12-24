@@ -1,12 +1,17 @@
 package com.antshorttv.aiimage;
 
 import com.antshorttv.common.BusinessException;
+import com.antshorttv.ai.AiModelRouter;
 import com.antshorttv.common.ErrorCode;
 import java.util.Map;
 import java.util.Set;
 
 record GptImageOptions(String resolution, String quality) {
     static GptImageOptions forModel(String provider, String code, GptImageOptions options) {
+        if (AiModelRouter.ANTV_4K.equals(provider)) {
+            if (options != null) options.validate();
+            return new GptImageOptions("4K", options == null ? "auto" : options.quality());
+        }
         if (options == null || !supported(provider, code)) return null;
         options.validate();
         return options;

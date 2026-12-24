@@ -61,7 +61,9 @@ public class AiModelRouter {
         AiProviderConfigEntity config = aiProviderConfigMapper.selectOne(new LambdaQueryWrapper<AiProviderConfigEntity>()
             .eq(AiProviderConfigEntity::getProviderId, provider.getId())
             .last("limit 1"));
-        AiProviderAdapter adapter = adapters.get(VolcengineProviderCodes.adapterCode(provider.getCode()).toUpperCase(Locale.ROOT));
+        String adapterCode = ANTV_4K.equals(provider.getCode()) && capability == AiCapability.IMAGE
+            ? "OpenAI" : VolcengineProviderCodes.adapterCode(provider.getCode());
+        AiProviderAdapter adapter = adapters.get(adapterCode.toUpperCase(Locale.ROOT));
         if (config == null || !"ENABLED".equals(config.getStatus())
             || (adapter instanceof GptProtoVideoProviderAdapter gptProto ? !gptProto.configured()
                 : config.getApiKeyCipher() == null || config.getApiKeyCipher().isBlank())) {
@@ -73,10 +75,11 @@ public class AiModelRouter {
         return new AiModelRoute(model, provider, config, adapter);
     }
 
-    static final String ANTV_4K = "ANTV_IMAGE_4K";
+    public static final String ANTV_4K = "ANTV_IMAGE_4K";
 
     // Keep the selected model and its pricing; only the async upstream account changes.
     AiModelRoute antv4k(AiModelRoute original) {
+        if (ANTV_4K.equals(original.provider().getCode())) return original;
         if (!"OpenAI".equals(original.provider().getCode()) || !"IMAGE".equals(original.model().getServiceType()))
             throw new AiGatewayException(ErrorCode.AI_PROVIDER_NOT_SUPPORTED, "仅支持 ANTV 生图模型。");
         var provider = aiProviderMapper.selectOne(new LambdaQueryWrapper<AiProviderEntity>()
