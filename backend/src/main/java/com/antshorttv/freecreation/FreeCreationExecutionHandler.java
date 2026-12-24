@@ -136,7 +136,7 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
             .map(ref->storage.modelAccessUrl(ref.objectKey,Duration.ofHours(1))).toList();
         var request=base(context,creation,AiCapability.IMAGE).imageRequest(new AiImageRequest(creation.prompt,
             params.path("negativePrompt").asText(null),params.path("size").asText(null),params.path("aspectRatio").asText(),
-            params.path("count").asInt(),urls,params.path("quality").asText(),params.path("outputFormat").asText())).build();
+            params.path("count").asInt(),urls,params.path("quality").asText(),params.path("outputFormat").asText(),30 * 60)).build();
         if(asyncImages!=null && asyncImages.handles(context.task().id,creation.modelId)) {
             beginProvider(context,creation);
             try {

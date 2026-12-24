@@ -14,7 +14,10 @@ class AgCloudAsyncImageProtocolTest {
     @Test void usesSpGenerationRequestAndAcceptsGenerationId() throws Exception {
         var body = protocol.body("sp-gpt-image-2", new AiImageRequest("fox", null, null, "1:1", 1, List.of()));
         assertThat(body).containsEntry("model", "sp-gpt-image-2").containsEntry("prompt", "fox");
-        assertThat(protocol.accepted(json.readTree("{\"id\":\"gen_abc\",\"status\":\"queued\"}"), Instant.now()).taskId())
+        var accepted = protocol.accepted(json.readTree("{\"id\":\"gen_abc\",\"status\":\"queued\"}"), Instant.EPOCH, 1800);
+        assertThat(accepted.expiresAt()).isEqualTo(1800);
+        assertThat(new AiImageRequest("test",null,null,null,1,List.of()).timeoutSeconds()).isEqualTo(180);
+        assertThat(accepted.taskId())
             .isEqualTo("gen_abc");
     }
 

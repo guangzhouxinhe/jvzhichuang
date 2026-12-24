@@ -41,7 +41,7 @@ public class AgCloudImageAdapter extends AiProviderAdapter {
                 throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "AGCloud 参考图必须来自项目对象存储或为内嵌图片。");
             }
         }
-        return images.generate(config, model, request, idempotencyKey, ImageGenerationTimeout.SECONDS);
+        return images.generate(config, model, request, idempotencyKey, request.timeoutSeconds());
     }
 
     private boolean isObjectStorageUrl(String reference) {

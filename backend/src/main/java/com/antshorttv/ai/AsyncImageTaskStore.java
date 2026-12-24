@@ -34,13 +34,9 @@ public class AsyncImageTaskStore {
             .stream().findFirst().orElse(null);
     }
 
-    public boolean generationTimedOut(Long executionId) {
-        return remainingGenerationSeconds(executionId) <= 0;
-    }
-
-    public int remainingGenerationSeconds(Long executionId) {
+    public int remainingGenerationSeconds(Long executionId, int timeoutSeconds) {
         return jdbc.queryForObject("select ? - timestampdiff(SECOND,created_at,current_timestamp) from ai_async_image_task where execution_id=?",
-            Integer.class, ImageGenerationTimeout.SECONDS, executionId);
+            Integer.class, timeoutSeconds, executionId);
     }
 
     public void accept(Long executionId, String taskId, Instant expiry, Instant nextPoll) {
@@ -50,9 +46,9 @@ public class AsyncImageTaskStore {
             """, taskId, Timestamp.from(expiry), Timestamp.from(nextPoll), executionId);
     }
 
-    public void defer(Long executionId, Instant nextPoll) {
-        jdbc.update("update ai_async_image_task set next_poll_at=least(?,timestampadd(SECOND,180,created_at)),updated_at=current_timestamp where execution_id=? and status='PROCESSING'",
-            Timestamp.from(nextPoll), executionId);
+    public void defer(Long executionId, Instant nextPoll, int timeoutSeconds) {
+        jdbc.update("update ai_async_image_task set next_poll_at=least(?,timestampadd(SECOND,?,created_at)),updated_at=current_timestamp where execution_id=? and status='PROCESSING'",
+            Timestamp.from(nextPoll), timeoutSeconds, executionId);
     }
 
     public void complete(Long executionId, String resultJson) {

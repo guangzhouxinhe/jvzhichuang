@@ -75,7 +75,7 @@ public class XiongXiongAiAdapter extends AbstractCompatibleProviderAdapter {
 
             String baseUrl = config.getBaseUrl() == null ? "" : config.getBaseUrl().replaceAll("/+$", "");
             HttpRequest httpRequest = HttpRequest.newBuilder(URI.create(baseUrl + "/responses"))
-                .timeout(Duration.ofSeconds(ImageGenerationTimeout.SECONDS))
+                .timeout(Duration.ofSeconds(request.timeoutSeconds()))
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer " + aiSecretCodec.requireDecrypted(config.getApiKeyCipher()))
                 .header("Idempotency-Key", idempotencyKey == null || idempotencyKey.isBlank() ? UUID.randomUUID().toString() : idempotencyKey)

@@ -26,10 +26,10 @@ final class AgCloudAsyncImageProtocol {
         return body;
     }
 
-    AsyncImageProtocol.Accepted accepted(JsonNode root, Instant now) {
+    AsyncImageProtocol.Accepted accepted(JsonNode root, Instant now, int timeoutSeconds) {
         String id = root.path("id").asText();
         path(id);
-        return new AsyncImageProtocol.Accepted(id, now.plusSeconds(ImageGenerationTimeout.SECONDS).getEpochSecond());
+        return new AsyncImageProtocol.Accepted(id, now.plusSeconds(timeoutSeconds).getEpochSecond());
     }
 
     String path(String id) {

@@ -32,13 +32,13 @@ public class AsyncImageHttpClient {
         String path = sp ? AgCloudAsyncImageProtocol.PATH
             : body.containsKey("images") ? "/v1/images/edits/async" : "/v1/images/generations/async";
         try {
-            var request = builder(origin, key, path).timeout(Duration.ofSeconds(sp ? 30 : ImageGenerationTimeout.SECONDS));
+            var request = builder(origin, key, path).timeout(Duration.ofSeconds(sp ? 30 : image.timeoutSeconds()));
             if (sp) request.header("Idempotency-Key", idempotencyKey);
             var response = http.send(request.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build(),
                 sp ? limitedJson(64 * 1024) : HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 202) throw failure("异步提交返回 HTTP " + response.statusCode() + "，需核查受理结果后再决定是否重提。");
             var root = protocol.parse(response.body());
-            return sp ? agcloud.accepted(root, Instant.now()) : protocol.accepted(root, Instant.now());
+            return sp ? agcloud.accepted(root, Instant.now(), image.timeoutSeconds()) : protocol.accepted(root, Instant.now());
         } catch (AiGatewayException failure) { throw failure; }
         catch (java.net.http.HttpTimeoutException failure) { throw ImageGenerationTimeout.failure(null); }
         catch (InterruptedException failure) { Thread.currentThread().interrupt(); throw failure("异步提交被中断，结果不明，禁止自动重提。"); }

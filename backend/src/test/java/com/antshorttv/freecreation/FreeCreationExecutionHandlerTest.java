@@ -29,6 +29,7 @@ class FreeCreationExecutionHandlerTest {
         when(service.read(null)).thenReturn(new ObjectMapper().createObjectNode());
         assertThatThrownBy(()->handler.execute(context)).isInstanceOf(AiExecutionDeferredException.class);
         verify(invocation,never()).invokeImage(any());
+        verify(async).advance(eq(context),argThat(r -> r.imageRequest().timeoutSeconds()==1800));
         verify(settlements,never()).finalizeOutcome(any(),any(),any(),any(),any(),any());
     }
     final FreeCreationMapper creations=mock(FreeCreationMapper.class);

@@ -123,7 +123,9 @@ public class AsyncImageCoordinator {
         }
         if("COMPLETED".equals(state.status())) { store.correlate(state.executionId()); return state; }
         if (ImageGenerationTimeout.MESSAGE.equals(state.error())) throw ImageGenerationTimeout.failure(state.callLogId());
-        if (!"FAILED".equals(state.status()) && store.generationTimedOut(state.executionId())) {
+        int timeoutSeconds = request.imageRequest().timeoutSeconds();
+        int remaining = store.remainingGenerationSeconds(state.executionId(), timeoutSeconds);
+        if (!"FAILED".equals(state.status()) && remaining <= 0) {
             store.fail(state.executionId(), ImageGenerationTimeout.MESSAGE);
             throw ImageGenerationTimeout.failure(state.callLogId());
         }
@@ -139,12 +141,11 @@ public class AsyncImageCoordinator {
             var snapshot = state.snapshot();
             boolean agcloud = AgCloudAsyncImageProtocol.matches(snapshot.providerCode(), snapshot.modelCode());
             String secret = secrets.requireDecrypted(snapshot.keyCipher());
-            int remaining = store.remainingGenerationSeconds(state.executionId());
             var poll = agcloud ? http.poll(snapshot.origin(), secret, state.taskId(), snapshot.providerCode(), remaining)
                 : http.poll(snapshot.origin(), secret, state.taskId(), remaining);
-            if (store.generationTimedOut(state.executionId())) throw ImageGenerationTimeout.failure(state.callLogId());
+            if (store.remainingGenerationSeconds(state.executionId(), timeoutSeconds) <= 0) throw ImageGenerationTimeout.failure(state.callLogId());
             if(poll.result()==null || "processing".equals(poll.result().status())) {
-                store.defer(state.executionId(),Instant.now().plusSeconds(poll.retryAfterSeconds()));
+                store.defer(state.executionId(),Instant.now().plusSeconds(poll.retryAfterSeconds()),timeoutSeconds);
                 throw new AiExecutionDeferredException("图片仍在生成，稍后继续查询同一任务。");
             }
             if("failed".equals(poll.result().status())) {

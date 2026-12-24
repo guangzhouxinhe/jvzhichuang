@@ -122,7 +122,7 @@ abstract class AbstractCompatibleProviderAdapter extends AiProviderAdapter {
         String effectiveIdempotencyKey = requireIdempotencyKey(idempotencyKey);
         try {
             JsonNode root = postJson(
-                config, imagesUri(config), imagePayload(model, request), apiKey, Duration.ofSeconds(ImageGenerationTimeout.SECONDS), effectiveIdempotencyKey);
+                config, imagesUri(config), imagePayload(model, request), apiKey, Duration.ofSeconds(request.timeoutSeconds()), effectiveIdempotencyKey);
             List<String> imageUrls = new ArrayList<>();
             for (JsonNode item : root.path("data")) {
                 String url = item.path("url").asText(null);
