@@ -47,6 +47,7 @@ import AssetLocalImageUpload from './AssetLocalImageUpload';
 import AssetNormalizationPanel from './AssetNormalizationPanel';
 import AssetVisualPromptEditor from './AssetVisualPromptEditor';
 import type { ProductionWorkbenchOutletContext } from './index';
+import { useAssetGptSettings } from './AssetGptSettings';
 import AssetVariantGenerationModal, {
   type AssetVariantGenerationReferences,
 } from './AssetVariantGenerationModal';
@@ -461,6 +462,7 @@ const AssetCard = ({
 const ProductionWorkbenchSettings = () => {
   const params = useParams<{ id: string }>();
   const projectId = Number(params.id);
+  const { options: gptOptions, control: gptControl, preferredModel, preferredRatio, ready: preferencesReady } = useAssetGptSettings();
   const { footerActionHost, setSettingsActionHost, project } = useOutletContext<ProductionWorkbenchOutletContext>() ?? {};
   const [noticeVisible, setNoticeVisible] = useState(true);
   const [noticeDetailsOpen, setNoticeDetailsOpen] = useState(false);
@@ -884,29 +886,38 @@ const ProductionWorkbenchSettings = () => {
     mode,
     modelId,
     aspectRatio: batchAspectRatio,
+    gptOptions,
     imageCount: batchImageCount,
   });
 
   const openAssetImageBatch = async (mode: 'PRIMARY' | 'ALL') => {
+    if (!preferencesReady) {
+      message.warning('个人生图参数尚未加载，请稍后重试');
+      return;
+    }
     if (normalizationBlocked || !selectedAssetIds.length) return;
     const requestId = ++batchRequestIdRef.current;
     const requestProjectId = projectId;
     setBatchLoading(true);
     setBatchMode(mode);
-    setBatchAspectRatio('ASSET');
+    setBatchAspectRatio(preferredRatio);
     setBatchImageCount(1);
     try {
       const [modelsResponse, configResponse] = await Promise.all([
         queryProjectAiModels(projectId),
         queryProjectAiConfig(projectId),
       ]);
-      const modelId = configResponse.data.imageModelId || undefined;
+      const modelId = preferredModel ?? (configResponse.data.imageModelId || undefined);
+      if (preferredModel && !modelsResponse.data.imageModels.some((item) => item.id === preferredModel)) {
+        throw new Error('生图模型不可用，请在生图参数中重新选择');
+      }
       const response = await queryAssetImageBatchPreflight(projectId, {
         assetType: activeType,
         assetIds: selectedAssetIds,
         mode,
         modelId,
-        aspectRatio: 'ASSET',
+        aspectRatio: preferredRatio,
+        gptOptions,
         imageCount: 1,
       });
       if (
@@ -1177,10 +1188,15 @@ const ProductionWorkbenchSettings = () => {
   };
 
   const openVariantGenerator = async (variant: VisualVariant) => {
+    if (!preferencesReady) {
+      message.warning('个人生图参数尚未加载，请稍后重试');
+      return;
+    }
     if (normalizationBlocked || !visualAsset || variant.generationStatus === 'GENERATING') return;
     setGenerationVariantId(variant.id);
     setGenerationPrompt(variant.prompt || '');
-    setGenerationAspectRatio('ASSET');
+    setGenerationAspectRatio(preferredRatio);
+    setGenerationModelId(preferredModel);
     setGenerationNegativePrompt(variant.generationSpec?.negativePrompt || undefined);
     setGenerationImageCount(1);
     try {
@@ -1189,10 +1205,15 @@ const ProductionWorkbenchSettings = () => {
         queryProjectAiConfig(projectId),
       ]);
       setImageModels(modelsResponse.data.imageModels || []);
-      setGenerationModelId(configResponse.data.imageModelId || undefined);
+      if (preferredModel && !modelsResponse.data.imageModels.some((item) => item.id === preferredModel)) {
+        setGenerationVariantId(undefined);
+        message.error('生图模型不可用，请在生图参数中重新选择');
+        return;
+      }
+      setGenerationModelId(preferredModel ?? (configResponse.data.imageModelId || undefined));
     } catch {
       setImageModels([]);
-      setGenerationModelId(undefined);
+      setGenerationModelId(preferredModel);
     }
   };
 
@@ -1331,6 +1352,7 @@ const ProductionWorkbenchSettings = () => {
         ...references,
         negativePrompt: generationNegativePrompt,
         aspectRatio: generationAspectRatio,
+        gptOptions,
         imageCount: generationImageCount,
       });
       setImageGenerationVersion((version) => version + 1);
@@ -1848,6 +1870,7 @@ const ProductionWorkbenchSettings = () => {
               </button>)}
             </fieldset>
             <div className={styles.viewTools}>
+              {project?.capabilities?.canEdit && gptControl}
               <span>{selectedAssetIds.length ? `已选择 ${selectedAssetIds.length} 项` : '未选择资产'}</span>
               <fieldset className={styles.viewSwitch} aria-label="卡片密度">
                 <button type="button" aria-label="标准卡片" title="标准卡片" aria-pressed={!compactCards} onClick={() => setCompactCards(false)}><AssetSettingsIcon name="grid" /></button>
@@ -2328,6 +2351,7 @@ const ProductionWorkbenchSettings = () => {
                       modelId: generationModelId,
                       negativePrompt: generationNegativePrompt,
                       aspectRatio: generationAspectRatio,
+                      gptOptions,
                       imageCount: generationImageCount,
                     }}
                     submitting={generationSubmitting}

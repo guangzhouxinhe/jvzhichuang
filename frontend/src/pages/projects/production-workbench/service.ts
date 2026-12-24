@@ -606,6 +606,7 @@ export type AiImageTask = {
 };
 
 export type CreateAiImageTaskValues = {
+  gptOptions?: import('./AssetGptSettings').GptOptions;
   taskType: string;
   targetType: string;
   targetId: number;
@@ -1233,6 +1234,7 @@ export const createAiImageTask = async (
   );
 
 export type AssetImageBatchValues = {
+  gptOptions?: import('./AssetGptSettings').GptOptions;
   assetType: Exclude<ScriptElementType, 'ALL'>;
   assetIds?: number[];
   mode: 'PRIMARY' | 'ALL';

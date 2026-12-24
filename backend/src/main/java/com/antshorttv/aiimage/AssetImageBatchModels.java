@@ -17,7 +17,8 @@ record AssetImageBatchRequest(
     @NotNull @Min(1) @Max(4) Integer imageCount,
     Long storyboardId,
     @Size(max = 500) List<@NotNull Long> referenceIds,
-    @Size(max = 500) List<@NotNull StoryboardImageBatchChoice> confirmedChoices
+    @Size(max = 500) List<@NotNull StoryboardImageBatchChoice> confirmedChoices,
+    GptImageOptions gptOptions
 ) {
 }
 
@@ -70,6 +71,7 @@ record AssetImageBatchResponse(
     Long modelId,
     String aspectRatio,
     Integer imageCount,
+    GptImageOptions gptOptions,
     List<AssetImageBatchItemResponse> items,
     LocalDateTime createdAt
 ) {

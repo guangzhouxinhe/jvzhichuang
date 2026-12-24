@@ -63,7 +63,12 @@ const mocks = vi.hoisted(() => ({
   renameVisualVariant: vi.fn(),
 }));
 
+const preferences = vi.hoisted(() => vi.fn());
 vi.mock('@umijs/max', () => ({
+  request: (url: string, options: unknown) => url === '/api/me/asset-image-settings'
+    ? preferences(url, options)
+    : Promise.resolve({ data: null }),
+  useModel: () => ({ initialState: { currentUser: { userid: '42' }, currentTenantId: 5 } }),
   useParams: () => ({ id: '1' }),
   useOutletContext: () => ({ project: { capabilities: { canEdit: mocks.canEdit } } }),
   useIntl: () => ({
@@ -111,7 +116,7 @@ vi.mock('./ai-config/service', () => ({
   queryProjectAiModels: vi.fn().mockResolvedValue({
     data: {
       textModels: [],
-      imageModels: [{ id: 8, name: 'GPT Image 2' }],
+      imageModels: [{ id: 8, name: 'GPT Image 2' }, { id: 41, name: 'Sunburst' }],
       videoModels: [],
       audioModels: [],
     },
@@ -127,6 +132,7 @@ vi.mock('@/components/AiExecutionStatus', () => ({
 }));
 
 vi.mock('@ant-design/icons', () => ({
+  ControlOutlined: () => null,
   DownOutlined: () => null,
   CompressOutlined: () => <span>compress</span>,
   AudioOutlined: () => <span>audio</span>,
@@ -383,6 +389,10 @@ describe('ProductionWorkbenchSettings', () => {
     vi.unstubAllGlobals();
   });
   beforeEach(() => {
+    preferences.mockImplementation(async (_url, options) => ({ data: options?.data ?? {
+      settings: { resolution: 'STANDARD', quality: 'auto', aspectRatio: 'ASSET' },
+      models: [{ id: 41, name: 'Sunburst' }],
+    } }));
     vi.stubGlobal('IntersectionObserver', class {
       constructor(private callback: IntersectionObserverCallback) {}
       observe() {
@@ -1239,6 +1249,16 @@ describe('ProductionWorkbenchSettings', () => {
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('checkbox', { name: '选择斌斌' }));
+    fireEvent.click(screen.getByTitle('信计 GPT 生图参数'));
+    fireEvent.change(await screen.findByLabelText('默认生图模型'), { target: { value: '41' } });
+    fireEvent.click(screen.getByRole('button', { name: '9:16' }));
+    fireEvent.click(await screen.findByRole('button', { name: '4K' }));
+    fireEvent.click(screen.getByRole('button', { name: '高' }));
+    fireEvent.click(screen.getByRole('button', { name: '应用' }));
+    expect(await screen.findByText('9:16 · 4K · 高画质')).toBeInTheDocument();
+    expect(preferences).toHaveBeenCalledWith('/api/me/asset-image-settings', {
+      method: 'PUT', data: { modelId: 41, aspectRatio: '9:16', resolution: '4K', quality: 'high' },
+    });
     fireEvent.click(screen.getByRole('button', { name: '生成所选角色主图' }));
 
     await waitFor(() => {
@@ -1248,8 +1268,8 @@ describe('ProductionWorkbenchSettings', () => {
           assetType: 'CHARACTER',
           assetIds: [1],
           mode: 'PRIMARY',
-          modelId: 8,
-          aspectRatio: 'ASSET',
+          modelId: 41,
+          aspectRatio: '9:16',
           imageCount: 1,
         }),
       );
@@ -1266,10 +1286,12 @@ describe('ProductionWorkbenchSettings', () => {
       expect(mocks.createAssetImageBatch).toHaveBeenCalledWith(
         1,
         expect.objectContaining({
+          gptOptions: { resolution: '4K', quality: 'high' },
+          modelId: 41,
           assetType: 'CHARACTER',
           assetIds: [1],
           mode: 'PRIMARY',
-          aspectRatio: 'ASSET',
+          aspectRatio: '9:16',
           imageCount: 1,
         }),
         expect.any(String),
@@ -1587,7 +1609,12 @@ describe('ProductionWorkbenchSettings', () => {
   });
 
   it('submits the existing prompt without an unnecessary visual variant update', async () => {
+    preferences.mockResolvedValueOnce({ data: {
+      settings: { modelId: 41, aspectRatio: '16:9', resolution: '2K', quality: 'medium' },
+      models: [{ id: 41, name: 'Sunburst' }],
+    } });
     render(<ProductionWorkbenchSettings />);
+    expect(await screen.findByText('16:9 · 2K · 中画质')).toBeInTheDocument();
 
     await screen.findByText('斌斌');
     fireEvent.mouseEnter(screen.getByTestId('asset-image-CHARACTER-1'));
@@ -1601,6 +1628,8 @@ describe('ProductionWorkbenchSettings', () => {
         1,
         expect.objectContaining({
           targetId: 11,
+          gptOptions: { resolution: '2K', quality: 'medium' },
+          modelId: 41, aspectRatio: '16:9',
           prompt: '6岁男孩，写实都市风格',
         }),
       );

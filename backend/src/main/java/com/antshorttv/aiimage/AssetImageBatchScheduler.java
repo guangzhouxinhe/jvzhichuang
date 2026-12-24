@@ -73,7 +73,7 @@ class AssetImageBatchScheduler {
     private int dispatchReadyItems(Long batchId, int limit) {
         String sql = """
             select item.id, item.tenant_id, item.project_id, item.variant_id,
-                   item.asset_type, batch.model_id, batch.aspect_ratio, batch.image_count,
+                   item.asset_type, batch.model_id, batch.aspect_ratio, batch.image_count, batch.gpt_resolution, batch.gpt_quality,
                    batch.created_by, batch.generation_mode
               from asset_image_batch_item item
               join asset_image_batch batch on batch.id = item.batch_id
@@ -102,7 +102,8 @@ class AssetImageBatchScheduler {
                         text(item.get("asset_type")), "VISUAL_VARIANT",
                         number(item.get("variant_id")), number(item.get("model_id")),
                         "批量资产图生成", null, List.of(), text(item.get("aspect_ratio")),
-                        ((Number) item.get("image_count")).intValue(), null, "STANDARD", null),
+                        ((Number) item.get("image_count")).intValue(), null, "STANDARD", null, null, null,
+                        GptImageOptions.fromBatch(item)),
                     "asset-image-batch-item:" + itemId,
                     "asset-image-batch-item:" + itemId,
                     "STORYBOARD".equals(text(item.get("generation_mode"))));

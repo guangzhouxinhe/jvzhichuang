@@ -291,6 +291,44 @@
   font-size: 11px;
   white-space: nowrap;
 }
+.gptTrigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 112px;
+  height: 31px;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--app-color-primary);
+  background: var(--app-color-primary-bg);
+  border: 1px solid var(--app-color-primary-border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.gptTrigger:hover, .gptTrigger[aria-expanded=true] { border-color: currentColor; }
+.gptTrigger[aria-expanded=true] > :last-child { transform: rotate(180deg); }
+.gptPanel { width: 288px; font-size: 13px; color: var(--app-color-text); }
+.gptPanel header, .gptPanel footer { display: flex; align-items: center; justify-content: space-between; }
+.gptPanel strong { font-size: 15px; }
+.gptPanel small { color: var(--app-color-text-secondary); font-size: 12px; }
+.gptPanel fieldset { margin: 16px 0; border: 0; padding: 0; }
+.gptPanel legend { color: var(--app-color-text-secondary); margin-bottom: 7px; font-size: 13px; }
+.gptPanel fieldset div { display: flex; padding: 3px; gap: 3px; background: var(--app-color-bg-layout); border-radius: 6px; }
+.gptPanel button { background: transparent; color: inherit; border: 1px solid transparent; border-radius: 5px; cursor: pointer; font: inherit; padding: 5px; }
+.gptPanel fieldset button { flex: 1; }
+.gptPanel fieldset .gptRatios { display: grid; grid-template-columns: repeat(3, 1fr); }
+.gptModel { display: block; margin-top: 14px; color: var(--app-color-text-secondary); }
+.gptModel select {
+  width: 100%; height: 34px; margin-top: 6px; padding: 0 8px; border-radius: 6px;
+  border: 1px solid var(--app-color-border); background: var(--app-color-bg-layout);
+  color: var(--app-color-text); font: inherit; cursor: pointer;
+}
+.gptPanel button:disabled { opacity: 0.5; cursor: not-allowed; }
+.gptPanel { max-height: calc(100vh - 40px); overflow-y: auto; }
+.gptPanel button:hover, .gptPanel button[aria-pressed=true] { background: var(--app-color-primary-bg); color: var(--app-color-primary); }
+.gptPanel button[aria-pressed=true] { border-color: var(--app-color-primary-border); }
+.gptPanel footer { border-top: 1px solid var(--app-color-border-secondary); padding-top: 12px; color: var(--app-color-primary); }
+.gptPanel footer button:last-child { padding: 5px 20px; background: var(--app-color-primary); color: var(--app-color-bg-container); font-weight: 600; }
 .viewSwitch {
   margin: 0;
   min-width: 0;

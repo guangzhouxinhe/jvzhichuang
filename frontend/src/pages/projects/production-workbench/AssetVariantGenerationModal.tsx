@@ -17,6 +17,7 @@ import {
 import styles from './AssetVariantGenerationModal.module.css';
 
 export type AssetVariantGenerationValues = {
+  gptOptions?: import('./AssetGptSettings').GptOptions;
   prompt: string;
   negativePrompt?: string;
   modelId?: number;

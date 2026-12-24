@@ -82,7 +82,7 @@ public class AssetImageBatchService {
             .map(AssetImageBatchItemResponse::assetId).distinct().toList();
         AssetImageBatchRequest request = new AssetImageBatchRequest(
             source.assetType(), assetIds, source.mode(), source.modelId(),
-            source.aspectRatio(), source.imageCount(), null, null, null);
+            source.aspectRatio(), source.imageCount(), null, null, null, source.gptOptions());
         return create(tenantId, projectId, request, requestedIdempotencyKey, Set.copyOf(variantIds));
     }
 
@@ -213,7 +213,7 @@ public class AssetImageBatchService {
             .map(AssetImageBatchItemResponse::assetId).distinct().toList();
         if (assets.isEmpty()) return List.of();
         return estimatePlan(tenantId, projectId, new AssetImageBatchRequest(source.assetType(), assets,
-            source.mode(), source.modelId(), source.aspectRatio(), source.imageCount(), null, null, null), variants);
+            source.mode(), source.modelId(), source.aspectRatio(), source.imageCount(), null, null, null, source.gptOptions()), variants);
     }
 
     private List<com.antshorttv.points.AiPointEstimatePlan> estimatePlan(
@@ -226,12 +226,12 @@ public class AssetImageBatchService {
             .map(item -> imageTaskService.pointEstimateBatch(tenantId, projectId, request.modelId(),
                 (generationSpecs == null ? new com.antshorttv.script.AssetGenerationSpecService.Spec(null,null,null) :
                     generationSpecs.read(tenantId, projectId, item.variantId() == null ? request.assetType() : "VISUAL_VARIANT",
-                        item.variantId() == null ? item.assetId() : item.variantId())).ratio(request.aspectRatio()), request.imageCount(), item.variantName())).toList();
+                        item.variantId() == null ? item.assetId() : item.variantId())).ratio(request.aspectRatio()), request.imageCount(), item.variantName(), request.gptOptions())).toList();
     }
 
     private BatchPlan plan(Long tenantId, Long projectId, AssetImageBatchRequest request, boolean lockReferences) {
         validate(request);
-        imageTaskService.validateBatchModel(tenantId, projectId, request.modelId());
+        imageTaskService.validateBatchModel(tenantId, projectId, request.modelId()).options(request.gptOptions());
         boolean storyboardScoped = request.storyboardId() != null;
         List<StoryboardTarget> targets = storyboardScoped ? storyboardTargets(tenantId, projectId, request, lockReferences) : List.of();
         List<Long> requestedIds = storyboardScoped
@@ -434,14 +434,18 @@ public class AssetImageBatchService {
         Long tenantId, Long projectId, AssetImageBatchRequest request,
         String idempotencyKey, String creationToken, Long userId, LocalDateTime now
     ) {
+        var model = imageTaskService.validateBatchModel(tenantId, projectId, request.modelId());
+        var options = model.options(request.gptOptions());
         jdbc.update("""
             insert into asset_image_batch
               (tenant_id, project_id, asset_type, generation_mode, model_id, aspect_ratio,
-               image_count, status, idempotency_key, creation_token, created_by, created_at, updated_at)
-            values (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?)
+               image_count, gpt_resolution, gpt_quality, status, idempotency_key, creation_token, created_by, created_at, updated_at)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?, ?)
             on duplicate key update id = id
-        """, tenantId, projectId, request.assetType(), request.storyboardId() == null ? request.mode() : "STORYBOARD", request.modelId(),
-            request.aspectRatio(), request.imageCount(), idempotencyKey, creationToken, userId, now, now);
+        """, tenantId, projectId, request.assetType(), request.storyboardId() == null ? request.mode() : "STORYBOARD",
+            options == null ? request.modelId() : model.modelId(), request.aspectRatio(), request.imageCount(),
+            options == null ? null : options.resolution(), options == null ? null : options.quality(),
+            idempotencyKey, creationToken, userId, now, now);
         Map<String, Object> row = jdbc.queryForMap("""
             select id, creation_token from asset_image_batch
              where tenant_id = ? and project_id = ? and idempotency_key = ?
@@ -509,7 +513,7 @@ public class AssetImageBatchService {
             batchId, projectId, text(batch.get("asset_type")), text(batch.get("generation_mode")),
             status, items.size(), pending, running, succeeded, failed, skipped,
             number(batch.get("model_id")), text(batch.get("aspect_ratio")),
-            ((Number) batch.get("image_count")).intValue(), items,
+            ((Number) batch.get("image_count")).intValue(), GptImageOptions.fromBatch(batch), items,
             localDateTime(batch.get("created_at")));
     }
 

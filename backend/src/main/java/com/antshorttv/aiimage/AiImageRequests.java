@@ -21,12 +21,13 @@ record CreateAiImageTaskRequest(
     String quality,
     String seed,
     Boolean usePrimaryReference,
-    List<Long> uploadedReferenceIds
+    List<Long> uploadedReferenceIds,
+    GptImageOptions gptOptions
 ) {
     CreateAiImageTaskRequest(String taskType, String targetType, Long targetId, Long modelId, String prompt,
         String negativePrompt, List<String> referenceImages, String aspectRatio, Integer imageCount,
         String style, String quality, String seed) {
         this(taskType, targetType, targetId, modelId, prompt, negativePrompt, referenceImages, aspectRatio,
-            imageCount, style, quality, seed, null, null);
+            imageCount, style, quality, seed, null, null, null);
     }
 }

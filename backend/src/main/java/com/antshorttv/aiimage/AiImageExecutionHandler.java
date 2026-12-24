@@ -316,8 +316,9 @@ public class AiImageExecutionHandler extends AiExecutionHandler {
             .idempotencyKey("execution:%d:v%d:%s".formatted(
                 execution.id, execution.executionVersion, context.claim().phase()))
             .imageRequest(new AiImageRequest(
-                prompt, task.getNegativePrompt(), null, task.getAspectRatio(),
-                task.getImageCount(), resolveReferenceImages(task)
+                prompt, task.getNegativePrompt(), GptImageOptions.size(task.getGptResolution(), task.getAspectRatio()),
+                task.getAspectRatio(), task.getImageCount(), resolveReferenceImages(task),
+                task.getGptResolution() == null ? null : task.getQuality(), null
             ))
             .requestSummary(prompt)
             .build();
@@ -677,10 +678,8 @@ public class AiImageExecutionHandler extends AiExecutionHandler {
     }
 
     private Map<String, String> imageDimensions(AiImageTaskEntity task) {
-        return AiAccountingJson.read(AiAccountingJson.write(Map.of(
-            "aspectRatio", task.getAspectRatio(),
-            "quality", task.getQuality()
-        )));
+        return AiAccountingJson.read(AiAccountingJson.write(
+            GptImageOptions.dimensions(task.getAspectRatio(), task.getQuality(), task.getGptResolution())));
     }
 
     private record ProviderCompletion(Long attemptId, Long aiCallLogId, Long modelId) {

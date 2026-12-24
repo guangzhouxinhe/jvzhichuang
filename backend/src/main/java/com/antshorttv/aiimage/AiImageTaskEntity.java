@@ -24,6 +24,7 @@ public class AiImageTaskEntity {
     private Integer imageCount;
     private String style;
     private String quality;
+    private String gptResolution;
     private String seed;
     private Long aiCallLogId;
     private Long executionId;
@@ -68,6 +69,8 @@ public class AiImageTaskEntity {
     public String getStyle() { return style; }
     public void setStyle(String style) { this.style = style; }
     public String getQuality() { return quality; }
+    public String getGptResolution() { return gptResolution; }
+    public void setGptResolution(String value) { gptResolution = value; }
     public void setQuality(String quality) { this.quality = quality; }
     public String getSeed() { return seed; }
     public void setSeed(String seed) { this.seed = seed; }

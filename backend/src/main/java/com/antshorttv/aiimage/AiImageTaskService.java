@@ -222,7 +222,7 @@ public class AiImageTaskService {
         request = new CreateAiImageTaskRequest(request.taskType(), request.targetType(), request.targetId(), request.modelId(),
             request.prompt(), request.negativePrompt() == null ? generationSpec.negativePrompt() : request.negativePrompt(),
             request.referenceImages(), generationSpec.ratio(request.aspectRatio()), request.imageCount(), request.style(), request.quality(), request.seed(),
-            request.usePrimaryReference(), request.uploadedReferenceIds());
+            request.usePrimaryReference(), request.uploadedReferenceIds(), request.gptOptions());
         validateRequest(request);
         AiImageTaskEntity existing = taskMapper.selectByIdempotency(tenantId, idempotencyKey);
         if (existing != null) {
@@ -238,6 +238,7 @@ public class AiImageTaskService {
             return null;
         }
         ResolvedImageModel resolved = resolveImageModel(tenantId, projectId, request.modelId());
+        var options = resolved.options(request.gptOptions());
         AssetVisualVariantService.GenerationInput variantInput = "VISUAL_VARIANT".equals(request.targetType())
             ? (servletRequest == null ? assetVisualVariantService.prepareGeneration(tenantId, projectId, request.targetId())
                 : previewVariantGeneration(tenantId, projectId, request)) : null;
@@ -261,7 +262,9 @@ public class AiImageTaskService {
         task.setAspectRatio(request.aspectRatio().trim());
         task.setImageCount(request.imageCount());
         task.setStyle(generationSpec.complete() ? blankToNull(request.style()) : resolveStyle(tenantId, projectId, request.style()));
-        task.setQuality(blankToNull(request.quality()) == null ? "STANDARD" : request.quality().trim());
+        task.setQuality(options != null ? options.quality() :
+            blankToNull(request.quality()) == null ? "STANDARD" : request.quality().trim());
+        if (options != null) task.setGptResolution(options.resolution());
         task.setSeed(blankToNull(request.seed()));
         task.setStatus(AiImageTaskStatus.PENDING.name());
         task.setClientIdempotencyKey(idempotencyKey);
@@ -335,6 +338,7 @@ public class AiImageTaskService {
             : generationSpecs.read(tenantId, projectId, source.getTargetType(), source.getTargetId());
         task.setStyle(sourceSpec.complete() ? source.getStyle() : resolveStyle(tenantId, projectId, source.getStyle()));
         task.setQuality(source.getQuality());
+        task.setGptResolution(source.getGptResolution());
         task.setSeed(source.getSeed());
         task.setStatus(AiImageTaskStatus.PENDING.name());
         task.setClientIdempotencyKey(idempotencyKey);
@@ -631,7 +635,7 @@ public class AiImageTaskService {
             ? projectAiConfigService.productionModel(tenantId, projectId, "IMAGE")
             : requestedModelId;
         AiModelRoute route = aiModelRouter.route(modelId, "IMAGE");
-        return new ResolvedImageModel(route.model().getId(), route.provider().getCode(), route.model().getName());
+        return new ResolvedImageModel(route.model().getId(), route.provider().getCode(), route.model().getName(), route.model().getModelCode());
     }
 
     private String resolveStyle(Long tenantId, Long projectId, String requestedStyle) {
@@ -641,11 +645,14 @@ public class AiImageTaskService {
         return project == null ? null : blankToNull(project.visualStyle);
     }
 
-    void validateBatchModel(Long tenantId, Long projectId, Long requestedModelId) {
-        resolveImageModel(tenantId, projectId, requestedModelId);
+    ResolvedImageModel validateBatchModel(Long tenantId, Long projectId, Long requestedModelId) {
+        return resolveImageModel(tenantId, projectId, requestedModelId);
     }
 
-    private record ResolvedImageModel(Long modelId, String providerCode, String modelName) {
+    record ResolvedImageModel(Long modelId, String providerCode, String modelName, String code) {
+        GptImageOptions options(GptImageOptions requested) {
+            return GptImageOptions.forModel(providerCode, code, requested);
+        }
     }
 
     public record ResultResource(AiImageResultEntity result, Resource resource) {
@@ -825,18 +832,20 @@ public class AiImageTaskService {
         request = new CreateAiImageTaskRequest(request.taskType(), request.targetType(), request.targetId(), request.modelId(),
             request.prompt(), request.negativePrompt() == null ? generationSpec.negativePrompt() : request.negativePrompt(),
             request.referenceImages(), generationSpec.ratio(request.aspectRatio()), request.imageCount(), request.style(), request.quality(), request.seed(),
-            request.usePrimaryReference(), request.uploadedReferenceIds());
+            request.usePrimaryReference(), request.uploadedReferenceIds(), request.gptOptions());
         validateRequest(request);
         return pointEstimate(tenantId, projectId, request);
     }
 
     public com.antshorttv.points.AiPointEstimatePlan pointEstimateBatch(Long tenantId, Long projectId,
-        Long modelId, String aspectRatio, int imageCount, String name) {
+        Long modelId, String aspectRatio, int imageCount, String name, GptImageOptions requested) {
         var model = resolveImageModel(tenantId, projectId, modelId);
+        var options = model.options(requested);
         return new com.antshorttv.points.AiPointEstimatePlan(name, model.modelId(), Map.of(
             AiUsageMetric.CALL, BigDecimal.ONE, AiUsageMetric.IMAGE, BigDecimal.valueOf(imageCount),
             AiUsageMetric.INPUT_IMAGE, BigDecimal.ZERO),
-            Map.of("aspectRatio", aspectRatio, "quality", "STANDARD"), false);
+            GptImageOptions.dimensions(aspectRatio, options == null ? "STANDARD" : options.quality(),
+                options == null ? null : options.resolution()), false);
     }
 
     public com.antshorttv.points.AiPointEstimatePlan pointEstimate(
@@ -844,6 +853,7 @@ public class AiImageTaskService {
     ) {
         requireProject(tenantId, projectId);
         ResolvedImageModel model = resolveImageModel(tenantId, projectId, request.modelId());
+        var options = model.options(request.gptOptions());
         var references = "VISUAL_VARIANT".equals(request.targetType())
             ? previewVariantGeneration(tenantId, projectId, request).referenceImages()
             : resolveReferenceImages(tenantId, projectId, request);
@@ -851,8 +861,9 @@ public class AiImageTaskService {
             AiUsageMetric.CALL, BigDecimal.ONE,
             AiUsageMetric.IMAGE, BigDecimal.valueOf(request.imageCount()),
             AiUsageMetric.INPUT_IMAGE, BigDecimal.valueOf(Math.max(0, references.size() - 1))),
-            Map.of("aspectRatio", request.aspectRatio().trim(), "quality",
-                blankToNull(request.quality()) == null ? "STANDARD" : request.quality().trim()), false);
+            GptImageOptions.dimensions(request.aspectRatio().trim(), options != null ? options.quality() :
+                blankToNull(request.quality()) == null ? "STANDARD" : request.quality().trim(),
+                options == null ? null : options.resolution()), false);
     }
 
     public com.antshorttv.points.AiPointEstimatePlan pointEstimateExisting(Long tenantId, Long projectId, Long taskId) {
@@ -867,10 +878,7 @@ public class AiImageTaskService {
     }
 
     private Map<String, String> imageDimensions(AiImageTaskEntity task) {
-        return Map.of(
-            "aspectRatio", task.getAspectRatio(),
-            "quality", task.getQuality()
-        );
+        return GptImageOptions.dimensions(task.getAspectRatio(), task.getQuality(), task.getGptResolution());
     }
 
     private String blankToNull(String value) {
