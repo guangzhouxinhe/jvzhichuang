@@ -29,7 +29,7 @@ describe('free creation drafts', () => {
     expect(rebind('@图片1与@图片2，@音频1',[first,next,audio],[next,audio])).toBe('与@图片1，@音频1');
     expect(draftError({...newDraft(image),prompt:'@图片1'},image)).toContain('无效');
     expect(draftError({...newDraft(image),prompt:'字'.repeat(5000)},image)).toBeUndefined();
-    expect(draftError({...newDraft(image),prompt:'字'.repeat(5001)},image)).toContain('5000');
+    expect(draftError({...newDraft(image),prompt:'字'.repeat(20001)},image)).toBeUndefined();
   });
   it('submits project image identities without converting them to upload tokens or URLs', () => {
     const draft = { ...newDraft(image), prompt: '项目资产参考', references: [{

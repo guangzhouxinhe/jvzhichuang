@@ -9,7 +9,7 @@ public record FreeCreationRequest(
     @Size(max=100) String requestId,
     @NotNull @Pattern(regexp="IMAGE|VIDEO") String mediaType,
     @NotNull @Positive Long modelId,
-    @NotBlank @Size(max=20000) String prompt,
+    @NotBlank String prompt,
     Map<String,Object> parameters,
     @Valid @Size(max=50) List<@NotNull Reference> references
 ) {

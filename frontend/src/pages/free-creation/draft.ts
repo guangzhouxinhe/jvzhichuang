@@ -18,7 +18,9 @@ export type CreationDraft = {
   references: ReferenceDraft[];
 };
 export function imageCountOptions(model: CreationModel): number[] {
-  return model.providerCode?.toLowerCase() === 'openai' ? [1] : [1, 2, 4];
+  return model.imageOptions || model.providerCode?.toLowerCase() === 'openai'
+    ? [1]
+    : [1, 2, 4];
 }
 export function newDraft(model?: CreationModel): CreationDraft {
   return {
@@ -30,7 +32,9 @@ export function newDraft(model?: CreationModel): CreationDraft {
       model?.serviceType === 'VIDEO'
         ? {
             ...(model.duration
-              ? { durationSeconds: model.duration.default ?? model.duration.min }
+              ? {
+                  durationSeconds: model.duration.default ?? model.duration.min,
+                }
               : {}),
             ...(model.resolutions[0]
               ? { resolution: model.resolutions[0] }
@@ -38,7 +42,21 @@ export function newDraft(model?: CreationModel): CreationDraft {
           }
         : {
             count: 1,
-            ...(model?.quality ? { quality: model.quality } : {}),
+            ...(model?.imageOptions
+              ? {
+                  resolution:
+                    model.providerCode === 'ANTV_IMAGE_4K' ? '4K' : 'STANDARD',
+                  quality:
+                    model.quality &&
+                    ['low', 'medium', 'high', 'xhigh', 'max'].includes(
+                      model.quality,
+                    )
+                      ? model.quality
+                      : 'auto',
+                }
+              : model?.quality
+                ? { quality: model.quality }
+                : {}),
             ...(model?.outputFormat
               ? { outputFormat: model.outputFormat }
               : {}),
@@ -52,7 +70,6 @@ export function draftError(
   if (!model) return '当前模型不可用，请重新选择模型';
   if (model.configStatus === 'invalid') return '模型配置有误，请联系管理员检查';
   if (!draft.prompt.trim()) return '请先输入创意描述';
-  if (draft.prompt.length > 5000) return '创意描述不能超过 5000 字';
   const tags = new Set(referenceTags(draft.references).values());
   if (draft.prompt.match(mentionPattern)?.some((tag) => !tags.has(tag)))
     return '描述中有无效的素材引用，请重新选择';
@@ -99,7 +116,9 @@ export function draftError(
   const p = draft.parameters;
   if (
     model.serviceType === 'IMAGE' &&
-    ((model.quality !== undefined && p.quality !== model.quality) ||
+    ((!model.imageOptions &&
+      model.quality !== undefined &&
+      p.quality !== model.quality) ||
       (model.outputFormat !== undefined &&
         p.outputFormat !== model.outputFormat))
   )

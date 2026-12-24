@@ -26,6 +26,7 @@ export type CreationModel = {
   isDefault: boolean;
   configStatus: 'configured' | 'absent' | 'invalid';
   quality?: string;
+  imageOptions?: boolean;
   outputFormat?: string;
   duration?: { min: number; max: number; default?: number; intelligent?: boolean };
   resolutions: string[];
@@ -37,6 +38,7 @@ export type CreationModel = {
 };
 
 type ModelResponse = {
+  imageOptions?: boolean;
   id: number;
   providerId: number;
   name: string;
@@ -62,6 +64,7 @@ function readConfiguration(
 ): CreationModel {
   const result: CreationModel = {
     id: model.id,
+    imageOptions: model.imageOptions,
     name: model.name,
     providerName: model.providerName,
     description: model.description,

@@ -84,7 +84,6 @@ export default function Composer({
     const before = draft.prompt.slice(0, start).replace(/@$/, '');
     const prefix = `${before}${tags.get(item.id)} `;
     const prompt = prefix + draft.prompt.slice(node.selectionEnd);
-    if (prompt.length > 5000) return;
     onChange({ ...draft, prompt });
     setMention(false);
     requestAnimationFrame(() => {
@@ -330,7 +329,6 @@ export default function Composer({
               id={`free-creation-prompt-${mode}`}
               aria-label="创意描述"
               value={draft.prompt}
-              maxLength={5000}
               onScroll={(e) => {
                 if (mirror.current)
                   mirror.current.style.transform = `translateY(${-e.currentTarget.scrollTop}px)`;
@@ -452,9 +450,7 @@ export default function Composer({
                 字幕显示反向约束
               </label>
             ) : null}
-            <span className={styles.promptCount}>
-              {draft.prompt.length} / 5000
-            </span>
+            <span className={styles.promptCount}>{draft.prompt.length} 字</span>
           </div>
         </div>
       </div>
@@ -497,49 +493,110 @@ export default function Composer({
           ) : null}
           {mode === 'IMAGE' ? (
             <>
-              {selected.providerCode?.toLowerCase() === 'openai' && (
-                <label className={styles.setting}>
-                  {draft.parameters.size || '分辨率'}
-                  <DownOutlined aria-hidden="true" />
-                  <select
-                    aria-label="图片分辨率"
-                    value={draft.parameters.size || ''}
-                    onChange={(e) =>
-                      setParameters({ size: e.target.value || undefined })
-                    }
-                  >
-                    <option value="">默认分辨率</option>
-                    {[1, 2].map((scale) => {
-                      const [w, h] = (
-                        {
-                          '16:9': [1280, 720],
-                          '9:16': [720, 1280],
-                          '3:4': [768, 1024],
-                          '4:3': [1024, 768],
-                          '2:3': [1024, 1536],
-                          '3:2': [1536, 1024],
-                        } as Record<string, number[]>
-                      )[draft.parameters.aspectRatio || ''] || [1024, 1024];
-                      const size = `${w * scale}x${h * scale}`;
-                      return (
-                        <option key={size} value={size}>
-                          {size}
+              {selected.imageOptions ? (
+                <>
+                  <label className={styles.setting}>
+                    分辨率{' '}
+                    {draft.parameters.resolution === 'STANDARD'
+                      ? '标准'
+                      : draft.parameters.resolution ||
+                        draft.parameters.size ||
+                        '标准'}
+                    <DownOutlined aria-hidden="true" />
+                    <select
+                      aria-label="图片分辨率"
+                      value={draft.parameters.resolution || 'STANDARD'}
+                      onChange={(e) =>
+                        setParameters({
+                          resolution: e.target.value,
+                          size: undefined,
+                        })
+                      }
+                    >
+                      {selected.providerCode !== 'ANTV_IMAGE_4K' && (
+                        <>
+                          <option value="STANDARD">标准</option>
+                          <option value="2K">2K</option>
+                        </>
+                      )}
+                      <option value="4K">4K</option>
+                    </select>
+                  </label>
+                  <label className={styles.setting}>
+                    画质{' '}
+                    {draft.parameters.quality === 'high'
+                      ? '高'
+                      : qualityLabels[draft.parameters.quality || 'auto'] ||
+                        '自动'}
+                    <DownOutlined aria-hidden="true" />
+                    <select
+                      aria-label="画质"
+                      value={draft.parameters.quality || 'auto'}
+                      onChange={(e) =>
+                        setParameters({ quality: e.target.value })
+                      }
+                    >
+                      <option value="auto">自动</option>
+                      <option value="low">低</option>
+                      <option value="medium">中</option>
+                      <option value="high">高</option>
+                      {['xhigh', 'max'].includes(
+                        draft.parameters.quality || '',
+                      ) && (
+                        <option value={draft.parameters.quality}>
+                          {qualityLabels[draft.parameters.quality || '']}
                         </option>
-                      );
-                    })}
-                  </select>
-                </label>
+                      )}
+                    </select>
+                  </label>
+                </>
+              ) : (
+                selected.providerCode?.toLowerCase() === 'openai' && (
+                  <label className={styles.setting}>
+                    {draft.parameters.size || '分辨率'}
+                    <DownOutlined aria-hidden="true" />
+                    <select
+                      aria-label="图片分辨率"
+                      value={draft.parameters.size || ''}
+                      onChange={(e) =>
+                        setParameters({ size: e.target.value || undefined })
+                      }
+                    >
+                      <option value="">默认分辨率</option>
+                      {[1, 2].map((scale) => {
+                        const [w, h] = (
+                          {
+                            '16:9': [1280, 720],
+                            '9:16': [720, 1280],
+                            '3:4': [768, 1024],
+                            '4:3': [1024, 768],
+                            '2:3': [1024, 1536],
+                            '3:2': [1536, 1024],
+                          } as Record<string, number[]>
+                        )[draft.parameters.aspectRatio || ''] || [1024, 1024];
+                        const size = `${w * scale}x${h * scale}`;
+                        return (
+                          <option key={size} value={size}>
+                            {size}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+                )
               )}
               <div className={styles.twoColumns}>
-                <div className={styles.field}>
-                  <div className={styles.fieldLabel}>图片质量</div>
-                  <div className={styles.setting} title="图片质量">
-                    <TagOutlined aria-hidden="true" />
-                    {selected.quality
-                      ? qualityLabels[selected.quality] || selected.quality
-                      : '模型默认'}
+                {!selected.imageOptions && (
+                  <div className={styles.field}>
+                    <div className={styles.fieldLabel}>图片质量</div>
+                    <div className={styles.setting} title="图片质量">
+                      <TagOutlined aria-hidden="true" />
+                      {selected.quality
+                        ? qualityLabels[selected.quality] || selected.quality
+                        : '模型默认'}
+                    </div>
                   </div>
-                </div>
+                )}
                 <div className={styles.field}>
                   <div className={styles.fieldLabel}>生成数量</div>
                   <label className={styles.setting}>

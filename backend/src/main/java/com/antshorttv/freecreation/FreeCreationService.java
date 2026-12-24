@@ -1,5 +1,7 @@
 package com.antshorttv.freecreation;
 
+import com.antshorttv.aiimage.GptImageOptions;
+
 import com.antshorttv.accounting.AiUsageMetric;
 import com.antshorttv.ai.*;
 import com.antshorttv.common.*;
@@ -60,7 +62,7 @@ public class FreeCreationService {
     }
 
     public record ModelOption(Long id,Long providerId,String providerName,String name,String description,
-        String serviceType,String status,Boolean isDefault,Integer sort,List<String> capabilities,String configJson) {}
+        String serviceType,String status,Boolean isDefault,Integer sort,List<String> capabilities,String configJson,boolean imageOptions) {}
     public record ProviderOption(Long id,String code,String status) {}
     public record ModelCatalog(List<ModelOption> models,List<ProviderOption> providers) {}
 
@@ -76,7 +78,8 @@ public class FreeCreationService {
             var model=route.model(); var provider=route.provider();
             models.add(new ModelOption(model.getId(),provider.getId(),provider.getName(),model.getName(),model.getDescription(),
                 model.getServiceType(),model.getStatus(),model.getIsDefault(),model.getSort(),
-                List.of(model.getServiceType()+"_GENERATION"),creationConfig(model.getConfigJson())));
+                List.of(model.getServiceType()+"_GENERATION"),creationConfig(model.getConfigJson()),
+                GptImageOptions.supported(provider.getCode(),model.getModelCode())));
             providers.put(provider.getId(),new ProviderOption(provider.getId(),provider.getCode(),provider.getStatus()));
         }
         return new ModelCatalog(models,List.copyOf(providers.values()));
@@ -253,15 +256,16 @@ public class FreeCreationService {
         Map<AiUsageMetric,BigDecimal> usage; Map<String,String> dimensions;
         List<ReferenceAudioPlan.Change> audioChanges = List.of();
         if("IMAGE".equals(request.mediaType())) {
-            allow(params,Set.of("count","aspectRatio","quality","outputFormat","size","negativePrompt"));
+            allow(params,Set.of("count","aspectRatio","quality","outputFormat","size","negativePrompt","resolution"));
             for(var ref:refs) if(!"IMAGE".equals(ref.kind)) throw invalid("图片生成仅支持图片参考素材。");
             defaultValue(params,"count",1); defaultValue(params,"aspectRatio","1:1");
             defaultValue(params,"quality",config.path("quality").asText("STANDARD"));
             defaultValue(params,"outputFormat",config.path("outputFormat").asText("png"));
             requireInteger(params,"count",1,4);
-            if("OpenAI".equalsIgnoreCase(route.provider().getCode()) && params.path("count").asInt()!=1)
+            boolean dedicated=AiModelRouter.ANTV_4K.equals(route.provider().getCode());
+            if((dedicated || "OpenAI".equalsIgnoreCase(route.provider().getCode())) && params.path("count").asInt()!=1)
                 throw invalid("所选图片模型每次支持生成1张图片，请分次提交。");
-            if("OpenAI".equalsIgnoreCase(route.provider().getCode()) && !"STANDARD".equalsIgnoreCase(params.path("quality").asText())
+            if((dedicated || "OpenAI".equalsIgnoreCase(route.provider().getCode())) && !"STANDARD".equalsIgnoreCase(params.path("quality").asText())
                 && !XiongXiongAiAdapter.supportedQualities(route.model().getModelCode()).contains(params.path("quality").asText())) throw invalid("所选模型不支持此图片质量。");
             if(!Set.of("1:1","2:3","3:2","3:4","4:3","9:16","16:9").contains(params.path("aspectRatio").asText())) throw invalid("不支持的图片比例。");
             if(!Set.of("STANDARD","standard","auto","low","medium","high","hd","xhigh","max").contains(params.path("quality").asText())) throw invalid("不支持的图片质量。");
@@ -271,7 +275,19 @@ public class FreeCreationService {
             if(refs.size()>14) throw invalid("参考图片不能超过14张。");
             usage=Map.of(AiUsageMetric.CALL,BigDecimal.ONE,AiUsageMetric.IMAGE,BigDecimal.valueOf(params.path("count").asInt()),
                 AiUsageMetric.INPUT_IMAGE,BigDecimal.valueOf(Math.max(0,refs.size()-1)));
-            dimensions=Map.of("aspectRatio",params.path("aspectRatio").asText(),"quality",params.path("quality").asText());
+            String resolution=params.path("resolution").asText(null);
+            if(dedicated) {
+                resolution="4K";
+                params.put("resolution",resolution);
+            }
+            if(resolution!=null) {
+                if(!GptImageOptions.supported(route.provider().getCode(),route.model().getModelCode())
+                    || !Set.of("STANDARD","2K","4K").contains(resolution)) throw invalid("当前模型不支持所选分辨率。");
+                String size=GptImageOptions.size(resolution,params.path("aspectRatio").asText());
+                if(size==null) params.remove("size");
+                else params.put("size",size);
+            }
+            dimensions=GptImageOptions.dimensions(params.path("aspectRatio").asText(),params.path("quality").asText(),resolution);
         } else {
             allow(params,Set.of("durationSeconds","resolution","intelligentDuration","aspectRatio","generateAudio","watermark"));
             defaultValue(params,"durationSeconds",5); defaultValue(params,"resolution",

@@ -21,8 +21,7 @@ export async function polishPrompt(
   if (
     !response?.success ||
     typeof polished !== 'string' ||
-    !polished.trim() ||
-    polished.length > 5000
+    !polished.trim()
   ) {
     throw new Error(response?.errorMessage || '润色结果无效，请重试');
   }

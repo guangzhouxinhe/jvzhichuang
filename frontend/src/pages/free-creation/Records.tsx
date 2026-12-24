@@ -41,7 +41,7 @@ const statusLabel = (record: CreationRecord) =>
 export function parameterLabels(p: CreationParameters) {
   return [
     p.aspectRatio,
-    p.resolution?.toUpperCase(),
+    p.resolution === 'STANDARD' ? '标准' : p.resolution?.toUpperCase(),
     p.intelligentDuration
       ? '智能时长'
       : p.durationSeconds
@@ -50,7 +50,7 @@ export function parameterLabels(p: CreationParameters) {
     p.count ? `${p.count} 张` : undefined,
     p.quality,
     p.outputFormat?.toUpperCase(),
-    p.size,
+    p.resolution ? undefined : p.size,
     p.generateAudio === undefined
       ? undefined
       : p.generateAudio

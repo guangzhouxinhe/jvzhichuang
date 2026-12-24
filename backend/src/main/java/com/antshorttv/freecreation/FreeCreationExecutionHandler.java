@@ -140,7 +140,8 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
         if(asyncImages!=null && asyncImages.handles(context.task().id,creation.modelId)) {
             beginProvider(context,creation);
             try {
-                var state=asyncImages.advance(context,request);
+                var state="4K".equals(params.path("resolution").asText())
+                    ? asyncImages.advance(context,request,true) : asyncImages.advance(context,request);
                 creation.providerResultJson=json.valueToTree(Map.of("images",asyncImages.urls(state))).toString();
             } finally {
                 // Copy durable correlation even when the coordinator yields to the scheduler.
@@ -244,7 +245,7 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
 
     private Map<String,String> dimensions(FreeCreationEntity creation) {
         JsonNode p=service.read(creation.parametersJson);
-        return "IMAGE".equals(creation.mediaType)?Map.of("aspectRatio",p.path("aspectRatio").asText(),"quality",p.path("quality").asText()):
+        return "IMAGE".equals(creation.mediaType)?com.antshorttv.aiimage.GptImageOptions.dimensions(p.path("aspectRatio").asText(),p.path("quality").asText(),p.path("resolution").asText(null)):
             videos.videoDimensions(service.videoTask(creation,false));
     }
 

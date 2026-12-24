@@ -6,7 +6,7 @@ import com.antshorttv.common.ErrorCode;
 import java.util.Map;
 import java.util.Set;
 
-record GptImageOptions(String resolution, String quality) {
+public record GptImageOptions(String resolution, String quality) {
     static GptImageOptions forModel(String provider, String code, GptImageOptions options) {
         if (AiModelRouter.ANTV_4K.equals(provider)) {
             if (options != null) options.validate();
@@ -17,7 +17,7 @@ record GptImageOptions(String resolution, String quality) {
         return options;
     }
 
-    static boolean supported(String provider, String code) {
+    public static boolean supported(String provider, String code) {
         if (AiModelRouter.ANTV_4K.equals(provider)) return code != null && !code.isBlank();
         return "OpenAI".equals(provider) && code != null &&
             Set.of("gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst").contains(code);
@@ -35,7 +35,7 @@ record GptImageOptions(String resolution, String quality) {
             new GptImageOptions((String) row.get("gpt_resolution"), (String) row.get("gpt_quality"));
     }
 
-    static String size(String resolution, String ratio) {
+    public static String size(String resolution, String ratio) {
         if (resolution == null || "STANDARD".equals(resolution)) return null;
         boolean large = "4K".equals(resolution);
         // Keep the original aspect ratio within the 8,294,400 pixel budget.
@@ -49,7 +49,7 @@ record GptImageOptions(String resolution, String quality) {
         };
     }
 
-    static Map<String,String> dimensions(String ratio, String quality, String resolution) {
+    public static Map<String,String> dimensions(String ratio, String quality, String resolution) {
         return resolution == null ? Map.of("aspectRatio", ratio, "quality", quality)
             : Map.of("aspectRatio", ratio, "quality", quality, "resolution", resolution);
     }

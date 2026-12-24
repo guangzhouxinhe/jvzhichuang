@@ -34,7 +34,6 @@ it('reports model errors without returning fabricated text', async () => {
 it.each([
   '',
   ' ',
-  '字'.repeat(5001),
   undefined,
 ])('rejects unusable model output', async (prompt) => {
   vi.mocked(request).mockResolvedValue({ success: true, data: { prompt } });
