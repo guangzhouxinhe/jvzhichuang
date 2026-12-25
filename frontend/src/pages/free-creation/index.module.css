@@ -937,8 +937,8 @@
 }
 .detail {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  gap: 24px;
+  grid-template-columns: minmax(0, 1.42fr) minmax(340px, 0.88fr);
+  gap: 28px;
 }
 .detailMedia {
   min-width: 0;
@@ -955,14 +955,50 @@
 }
 .detailInfo {
   min-width: 0;
+  max-height: min(72vh, 760px);
+  overflow-y: auto;
+  padding-right: 8px;
 }
 .detailInfo h3 {
   font-size: 13px;
   margin: 20px 0 8px;
 }
+.promptDisclosure {
+  margin-top: 20px;
+  border: 1px solid var(--app-color-border-secondary);
+  border-radius: 8px;
+  background: var(--app-color-bg-layout);
+}
+.promptDisclosure summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 13px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  list-style-position: inside;
+}
+.promptDisclosure summary::marker {
+  color: var(--app-color-primary);
+}
+.promptDisclosure[open] summary {
+  border-bottom: 1px solid var(--app-color-border-secondary);
+}
+.promptLength {
+  color: var(--app-color-text-secondary);
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+}
 .fullPrompt {
+  max-height: min(34vh, 360px);
+  margin: 0;
+  padding: 12px 13px 14px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  overflow-y: auto;
   line-height: 1.8;
   font-size: 13px;
 }
@@ -992,18 +1028,23 @@
   border-radius: 6px;
 }
 .detailMedia [class="video-preview-player"] {
+  --video-primary: var(--app-color-primary, #6352f5);
+  --video-border: var(--app-color-border-secondary, #e8eaf2);
+  --video-muted: var(--app-color-text-secondary, #858a9d);
+  --video-surface: #101522;
   background: #101522;
   color: #fff;
   border-radius: 8px;
   overflow: hidden;
 }
 .detailMedia [class="video-preview-stage"] {
-  min-height: 220px;
+  min-height: 300px;
   position: relative;
 }
 .detailMedia [class="video-preview-stage"] video {
   width: 100%;
-  max-height: 460px;
+  height: 100%;
+  max-height: 560px;
 }
 .detailMedia [class="video-preview-stage"]:fullscreen video {
   height: 100%;
@@ -1012,31 +1053,7 @@
 }
 .detailMedia [class="video-preview-label"],
 .detailMedia [class="video-preview-source"] {
-  position: absolute;
-  top: 10px;
-  background: #10152299;
-  padding: 4px;
-}
-.detailMedia [class="video-preview-source"] {
-  right: 10px;
-}
-.detailMedia [class="video-preview-controls"],
-.detailMedia [class="video-playback-controls"],
-.detailMedia [class="video-preview-tools"] {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px;
-  flex-wrap: wrap;
-}
-.detailMedia [class="video-preview-seek"] input {
-  width: 100%;
-}
-.detailMedia [class="video-preview-controls"] button {
-  background: transparent;
-  border: 0;
-  color: #fff;
-  cursor: pointer;
+  z-index: 1;
 }
 @media (max-width: 1250px) {
   .recordThumb {

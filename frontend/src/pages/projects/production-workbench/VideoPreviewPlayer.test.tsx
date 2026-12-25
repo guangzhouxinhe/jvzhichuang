@@ -32,6 +32,20 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 describe('video preview controls', () => {
+  it('toggles playback when the video image is clicked', async () => {
+    render(<VideoPreviewPlayer {...props} />);
+    const video = screen.getByLabelText('当前视频');
+
+    fireEvent.click(video);
+    await act(async () => {});
+    expect(play).toHaveBeenCalledTimes(1);
+
+    fireEvent.play(video);
+    fireEvent.click(video);
+    await act(async () => {});
+    expect(pause).toHaveBeenCalled();
+  });
+
   it('seeks by actual media duration and changes the real element volume', () => {
     render(<VideoPreviewPlayer {...props} previewDuration={6} />);
     const video = screen.getByLabelText('当前视频') as HTMLVideoElement;
