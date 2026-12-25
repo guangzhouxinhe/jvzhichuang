@@ -521,7 +521,7 @@ export default function Records({
         open={detailId !== undefined}
         onCancel={() => setDetailId(undefined)}
         footer={null}
-        width={1240}
+        width={1260}
         destroyOnHidden
       >
         {detailError ? (
@@ -592,13 +592,13 @@ export default function Records({
               </div>
               <p>{formatTime(detail.createdAt)}</p>
               <p>{teamName}</p>
-              <details className={styles.promptDisclosure}>
-                <summary>
+              <section className={styles.promptDisclosure}>
+                <div className={styles.promptHeading}>
                   <span>完整提示词</span>
                   <span className={styles.promptLength}>{detail.prompt.length} 字</span>
-                </summary>
+                </div>
                 <p className={styles.fullPrompt}>{detail.prompt}</p>
-              </details>
+              </section>
               <h3>模型与参数</h3>
               <div className={styles.parameterTags}>
                 <span>{detail.modelName}</span>
