@@ -1,18 +1,24 @@
-import { request } from '@umijs/max';
 import {
-  FullscreenOutlined,
-  PauseOutlined,
   CaretRightOutlined,
-  SoundOutlined,
-  MutedOutlined,
-  DownloadOutlined,
   CloseOutlined,
+  DownloadOutlined,
+  FullscreenOutlined,
+  MutedOutlined,
+  PauseOutlined,
+  SoundOutlined,
 } from '@ant-design/icons';
+import { request } from '@umijs/max';
 import { useEffect, useRef, useState } from 'react';
 import { type CreationRecord, getCreationDownload } from './api';
 import styles from './index.module.css';
 
-export function FreeCanvas({ storageKey }: { storageKey: string }) {
+export function FreeCanvas({
+  storageKey,
+  boardIndex,
+}: {
+  storageKey: string;
+  boardIndex?: number;
+}) {
   const target = useRef<HTMLDivElement>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
@@ -20,6 +26,9 @@ export function FreeCanvas({ storageKey }: { storageKey: string }) {
     if (!node) return;
     let active = true;
     let editor: { unmount: () => void } | undefined;
+    if (boardIndex !== undefined) {
+      localStorage.setItem(`${storageKey}-index`, String(boardIndex));
+    }
     const entry = '/toonflow-editors/editor.js?view=free1';
     void import(/* webpackIgnore: true */ entry)
       .then(async (module) => {
@@ -35,7 +44,7 @@ export function FreeCanvas({ storageKey }: { storageKey: string }) {
       active = false;
       editor?.unmount();
     };
-  }, [storageKey]);
+  }, [boardIndex, storageKey]);
   return (
     <div className={styles.freeCanvas} ref={target}>
       <link rel="stylesheet" href="/toonflow-editors/editor.css?view=free1" />

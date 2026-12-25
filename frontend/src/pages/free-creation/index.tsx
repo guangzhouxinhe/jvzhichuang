@@ -18,6 +18,7 @@ import {
   type CreationRequest,
   createCreation,
 } from './api';
+import CanvasProjects from './CanvasProjects';
 import Composer from './Composer';
 import {
   type CreationDraft,
@@ -51,6 +52,8 @@ function Workspace({
   userId: string;
 }) {
   const [canvas, setCanvas] = useState(false);
+  const [canvasBoard, setCanvasBoard] = useState<number>();
+  const canvasStorageKey = `free-canvas:${tenantId}:${userId}`;
   const [open, setOpen] = useState(() =>
     new URLSearchParams(location.search).has('creation'),
   );
@@ -198,14 +201,20 @@ function Workspace({
         <button
           type="button"
           aria-pressed={!canvas}
-          onClick={() => setCanvas(false)}
+          onClick={() => {
+            setCanvas(false);
+            setCanvasBoard(undefined);
+          }}
         >
           <ThunderboltOutlined aria-hidden="true" /> 生成
         </button>
         <button
           type="button"
           aria-pressed={canvas}
-          onClick={() => setCanvas(true)}
+          onClick={() => {
+            setCanvas(true);
+            setCanvasBoard(undefined);
+          }}
         >
           <AppstoreOutlined aria-hidden="true" /> 画布
         </button>
@@ -217,8 +226,15 @@ function Workspace({
       >
         <HistoryOutlined aria-hidden="true" /> 创作历史
       </button>
-      {canvas && (
-        <FreeCanvas storageKey={`free-canvas:${tenantId}:${userId}`} />
+      {canvas && canvasBoard === undefined && (
+        <CanvasProjects storageKey={canvasStorageKey} onOpen={setCanvasBoard} />
+      )}
+      {canvas && canvasBoard !== undefined && (
+        <FreeCanvas
+          key={`${canvasStorageKey}:${canvasBoard}`}
+          storageKey={canvasStorageKey}
+          boardIndex={canvasBoard}
+        />
       )}
       <div className={styles.workspace} hidden={canvas}>
         {!canvas && (
