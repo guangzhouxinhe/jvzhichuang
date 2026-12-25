@@ -78,6 +78,10 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
             JsonNode result=service.read(creation.providerResultJson);
             if("VIDEO".equals(creation.mediaType) && !"SUCCEEDED".equals(result.path("status").asText())) {
                 String error=result.path("errorMessage").asText("");
+                if (confirmedGptFailure(creation,result)) {
+                    settle(context,creation,AiSettlementOutcome.PROVIDER_REJECTION);
+                    throw new IllegalStateException(error.isBlank()?FreeCreationErrorMessages.UNAVAILABLE:error);
+                }
                 boolean rejected=VolcengineProviderCodes.isArk(creation.providerCode) && SeedanceRealPersonRejection.matches(error);
                 settle(context,creation,result.path("completionTokens").asLong()>0?AiSettlementOutcome.PROVIDER_BILLED_FAILURE:AiSettlementOutcome.TRANSPORT_UNKNOWN);
                 if(rejected)enqueueRecovery(context,creation,error);
@@ -271,9 +275,20 @@ public class FreeCreationExecutionHandler extends AiExecutionHandler {
     private void settle(AiExecutionContext context,FreeCreationEntity creation,AiSettlementOutcome outcome) {
         withClaim(context,()->settleInternal(context,creation,outcome));
     }
+    private boolean confirmedGptFailure(FreeCreationEntity creation,JsonNode result) {
+        return GptProtoVideoProviderAdapter.CODE.equals(creation.providerCode) && creation.externalTaskId!=null
+            && "VIDEO".equals(creation.mediaType) && "FAILED".equals(result.path("status").asText())
+            && !result.hasNonNull("videoUrl") && result.path("completionTokens").asLong()==0;
+    }
+
     private void settleInternal(AiExecutionContext context,FreeCreationEntity creation,AiSettlementOutcome outcome) {
         var reservation=reservations.selectByExecutionId(creation.executionId);
         if(reservation==null || !"RESERVED".equals(reservation.status)) return;
+        if (creation.providerResultJson!=null && confirmedGptFailure(creation,service.read(creation.providerResultJson))) {
+            executions.updateSettlementSummary(settlements.release(reservation.id,
+                "free-creation:"+creation.id+":v"+context.task().executionVersion+":gptproto-failed-release"));
+            return;
+        }
         Map<AiUsageMetric,BigDecimal> usage=actual(creation);
         if(outcome==AiSettlementOutcome.SUCCESS && usage.isEmpty()) outcome=AiSettlementOutcome.TRANSPORT_UNKNOWN;
         if(!usage.isEmpty()) recordUsageInternal(creation);

@@ -18,6 +18,20 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 
 class FreeCreationExecutionHandlerTest {
+    @Test void confirmedFailedPollReleasesWithoutRetry() throws Exception {
+        var context=context();var creation=creation();
+        creation.providerCode="GPTPROTO";
+        creation.providerResultJson="{\"status\":\"FAILED\",\"errorMessage\":\"视频编辑需要原片\"}";
+        when(service.read(creation.providerResultJson)).thenReturn(new ObjectMapper().readTree(creation.providerResultJson));
+        when(creations.selectById(2L)).thenReturn(creation);
+        when(executions.requireTaskForUpdate(1L)).thenReturn(context.task());
+        var reserved=new AiPointReservationEntity();reserved.id=8L;reserved.status="RESERVED";
+        when(reservations.selectByExecutionId(1L)).thenReturn(reserved);
+        when(settlements.release(eq(8L),anyString())).thenAnswer(call->{reserved.status="RELEASED";return reserved;});
+        assertThatThrownBy(()->handler.execute(context)).isInstanceOf(IllegalStateException.class).hasMessage("视频编辑需要原片");
+        verify(settlements).release(8L,"free-creation:2:v1:gptproto-failed-release");
+        verifyNoInteractions(invocation);
+    }
     @Test void acceptedAsyncImageDoesNotUseSynchronousProviderOrSettleWhileWaiting() {
         var context=context();var creation=creation();creation.mediaType="IMAGE";
         creation.externalTaskId=null;creation.providerStartedAt=null;

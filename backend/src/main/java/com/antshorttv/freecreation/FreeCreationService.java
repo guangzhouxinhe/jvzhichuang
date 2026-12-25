@@ -62,7 +62,7 @@ public class FreeCreationService {
     }
 
     public record ModelOption(Long id,Long providerId,String providerName,String name,String description,
-        String serviceType,String status,Boolean isDefault,Integer sort,List<String> capabilities,String configJson,boolean imageOptions) {}
+        String serviceType,String status,Boolean isDefault,Integer sort,List<String> capabilities,String configJson,boolean imageOptions,boolean videoEditing) {}
     public record ProviderOption(Long id,String code,String status) {}
     public record ModelCatalog(List<ModelOption> models,List<ProviderOption> providers) {}
 
@@ -79,7 +79,8 @@ public class FreeCreationService {
             models.add(new ModelOption(model.getId(),provider.getId(),provider.getName(),model.getName(),model.getDescription(),
                 model.getServiceType(),model.getStatus(),model.getIsDefault(),model.getSort(),
                 List.of(model.getServiceType()+"_GENERATION"),creationConfig(model.getConfigJson()),
-                GptImageOptions.supported(provider.getCode(),model.getModelCode())));
+                GptImageOptions.supported(provider.getCode(),model.getModelCode()),
+                route.adapter() instanceof GptProtoVideoProviderAdapter && GptProtoVideoProviderAdapter.SEEDANCE_25.equals(model.getModelCode())));
             providers.put(provider.getId(),new ProviderOption(provider.getId(),provider.getCode(),provider.getStatus()));
         }
         return new ModelCatalog(models,List.copyOf(providers.values()));
@@ -289,7 +290,20 @@ public class FreeCreationService {
             }
             dimensions=GptImageOptions.dimensions(params.path("aspectRatio").asText(),params.path("quality").asText(),resolution);
         } else {
-            allow(params,Set.of("durationSeconds","resolution","intelligentDuration","aspectRatio","generateAudio","watermark"));
+            allow(params,Set.of("durationSeconds","resolution","intelligentDuration","aspectRatio","generateAudio","watermark","videoEdit"));
+            if (params.has("videoEdit") && !params.path("videoEdit").isBoolean()) throw invalid("视频编辑参数格式不正确。");
+            var clips=refs.stream().filter(ref->"VIDEO".equals(ref.kind)).toList();
+            boolean editable=route.adapter() instanceof GptProtoVideoProviderAdapter
+                && GptProtoVideoProviderAdapter.SEEDANCE_25.equals(route.model().getModelCode()) && clips.size()==1;
+            if (params.path("videoEdit").asBoolean(editable)) {
+                if (!editable) throw invalid("视频编辑需要选择 Seedance 2.5 并提供一个原视频。");
+                var duration=clips.get(0).durationSeconds;
+                params.put("videoEdit",true).put("aspectRatio","adaptive").put("intelligentDuration",false)
+                    .put("durationSeconds",GptProtoVideoProviderAdapter.editSeconds(duration));
+            } else if (GptProtoVideoProviderAdapter.SEEDANCE_25.equals(route.model().getModelCode())
+                && "adaptive".equals(params.path("aspectRatio").asText())) {
+                throw invalid("请在视频编辑模式下使用自适应比例。");
+            }
             defaultValue(params,"durationSeconds",5); defaultValue(params,"resolution",
                 sandAi || GptProtoVideoProviderAdapter.HAPPY.equals(route.model().getModelCode())?"1080p":"720p"); defaultValue(params,"aspectRatio","9:16");
             defaultValue(params,"generateAudio",true); defaultValue(params,"watermark",false); defaultValue(params,"intelligentDuration",false);

@@ -63,6 +63,12 @@ export function newDraft(model?: CreationModel): CreationDraft {
           },
   };
 }
+export function editSource(draft: CreationDraft, model?: CreationModel) {
+  if (!model?.videoEditing) return undefined;
+  const videos = draft.references.filter((ref) => ref.kind === 'video');
+  return videos.length === 1 ? videos[0] : undefined;
+}
+
 export function draftError(
   draft: CreationDraft,
   model: CreationModel | undefined,
@@ -129,6 +135,14 @@ export function draftError(
   )
     return '请选择有效的图片数量';
   if (model.serviceType === 'VIDEO') {
+    const source = editSource(draft, model);
+    if (
+      source &&
+      p.videoEdit !== false &&
+      source.durationSeconds != null &&
+      (source.durationSeconds < 4 || source.durationSeconds > 30)
+    )
+      return '视频编辑需要 4 至 30 秒的原视频，请更换素材。';
     if (p.intelligentDuration && !model.duration?.intelligent)
       return '当前模型不支持智能时长';
     if (
@@ -198,10 +212,14 @@ export function reuseDraft(
       kind: ref.kind.toLowerCase() as ReferenceDraft['kind'],
       name: ref.fileName,
       url: ref.previewUrl,
+      durationSeconds: ref.durationSeconds,
       status: 'complete',
       percent: 100,
     })),
   };
+  if (model.videoEditing && draft.parameters.aspectRatio === 'adaptive') {
+    draft.parameters.aspectRatio = '9:16';
+  }
   if (model.serviceType === 'VIDEO' && draft.parameters.resolution) {
     const historicalResolution = draft.parameters.resolution.toLowerCase();
     draft.parameters.resolution =

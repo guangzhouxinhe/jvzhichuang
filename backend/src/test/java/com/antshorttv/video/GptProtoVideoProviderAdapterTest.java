@@ -17,6 +17,30 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class GptProtoVideoProviderAdapterTest {
+    @Test void editBoundsAndRejectedPoll() throws Exception {
+        assertThrows(AiGatewayException.class,()->GptProtoVideoProviderAdapter.editSeconds(new java.math.BigDecimal("3.4")));
+        assertThrows(AiGatewayException.class,()->GptProtoVideoProviderAdapter.editSeconds(new java.math.BigDecimal("30.01")));
+        for(int seconds:List.of(4,30))
+            assertEquals(seconds,GptProtoVideoProviderAdapter.editSeconds(java.math.BigDecimal.valueOf(seconds)));
+        var server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/",exchange->{
+            try(exchange) {
+                var body="""
+                    {"code":400,"data":{"id":"task1","status":"failed","outputs":[],"error":"video editing: video_url is 3.4 seconds"}}
+                    """.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200,body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        try {
+            var adapter=new GptProtoVideoProviderAdapter(new ObjectMapper(),URI.create("http://127.0.0.1:"+server.getAddress().getPort()+"/"),"test");
+            var failed=adapter.poll("task1").response();
+            assertEquals("FAILED",failed.status());
+            assertTrue(failed.errorMessage().contains("4 至 30"));
+            assertThrows(IOException.class,()->adapter.poll("different"));
+        } finally {server.stop(0);}
+    }
     @Test
     void requestsOssForAllVideoModelsAndPollsExistingIdUntilResult() throws Exception {
         ObjectMapper json = new ObjectMapper();
@@ -157,6 +181,18 @@ class GptProtoVideoProviderAdapterTest {
             }
             assertThrows(IOException.class, () -> adapter.poll("../unrelated"));
             assertEquals(16, requests.size());
+            task.requestSnapshotJson="""
+                {"references":[{"reference":{"mediaType":"VIDEO"},"providerUrl":"https://example.test/clip.mp4","durationSeconds":8}]}
+                """;
+            task.lastFrameUrl=null;
+            task.watermark=false;
+            task.aspectRatio="adaptive";
+            task.durationSeconds=8;
+            task.resolution="480p";
+            adapter.submit(model(GptProtoVideoProviderAdapter.SEEDANCE_25),task);
+            var edit=json.readTree(requests.get(16).body);
+            assertEquals(-1,edit.path("duration").asInt());
+            assertEquals("adaptive",edit.path("aspect_ratio").asText());
         } finally {
             server.stop(0);
         }

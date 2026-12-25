@@ -22,6 +22,17 @@ const image: CreationModel = {
   resolutions: [],
 };
 describe('free creation drafts', () => {
+  it('validates edit duration without blocking ordinary video references', () => {
+    const model: CreationModel = {...image,serviceType:'VIDEO',videoEditing:true,references:{video:{}}};
+    const clip = {id:'clip',kind:'video' as const,name:'clip.mp4',status:'complete' as const,percent:100,referenceId:1,durationSeconds:3.4};
+    const draft = {...newDraft(model),prompt:'编辑',references:[clip]};
+    expect(draftError(draft,model)).toContain('4 至 30');
+    for (const durationSeconds of [4,30]) {
+      expect(draftError({...draft,references:[{...clip,durationSeconds}]},model)).toBeUndefined();
+    }
+    draft.parameters.videoEdit=false;
+    expect(draftError(draft,model)).toBeUndefined();
+  });
   it('renumbers mentions by identity without changing other media',()=>{
     const first={id:'a',kind:'image' as const,name:'A',status:'complete' as const,percent:100};
     const next={...first,id:'b'};

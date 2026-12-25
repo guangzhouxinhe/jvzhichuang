@@ -4,6 +4,7 @@ import { request } from '@umijs/max';
 import { pointEstimatedRequest } from '@/services/point-estimate';
 import type { CreationMode } from './service';
 export type CreationParameters = {
+  videoEdit?: boolean;
   count?: number;
   aspectRatio?: string;
   quality?: string;
@@ -17,6 +18,7 @@ export type CreationParameters = {
   watermark?: boolean;
 };
 export type CreationReference = {
+  durationSeconds?: number;
   id: number;
   referenceId: number;
   kind: 'IMAGE' | 'VIDEO' | 'AUDIO';

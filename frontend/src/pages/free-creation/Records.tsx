@@ -40,7 +40,7 @@ const statusLabel = (record: CreationRecord) =>
 
 export function parameterLabels(p: CreationParameters) {
   return [
-    p.aspectRatio,
+    p.videoEdit ? '视频编辑 · 跟随原片' : p.aspectRatio,
     p.resolution === 'STANDARD' ? '标准' : p.resolution?.toUpperCase(),
     p.intelligentDuration
       ? '智能时长'

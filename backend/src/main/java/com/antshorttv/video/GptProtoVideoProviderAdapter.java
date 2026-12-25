@@ -67,6 +67,13 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
         throw new UnsupportedOperationException("GPTProto only supports video generation here.");
     }
 
+    public static int editSeconds(java.math.BigDecimal duration) {
+        if (duration==null || duration.compareTo(java.math.BigDecimal.valueOf(4))<0
+            || duration.compareTo(java.math.BigDecimal.valueOf(30))>0)
+            throw new AiGatewayException(ErrorCode.VALIDATION_ERROR,"视频编辑需要 4 至 30 秒的原视频，请更换素材。");
+        return duration.setScale(0,java.math.RoundingMode.CEILING).intValueExact();
+    }
+
     public void validate(String model, int seconds, String resolution, String ratio, boolean watermark) {
         boolean durationSupported = model != null && switch (model) {
             case STANDARD, FAST, MINI -> seconds >= 4 && seconds <= 15;
@@ -79,7 +86,7 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
                     || ((HAPPY.equals(model) || STANDARD.equals(model) || SEEDANCE_25.equals(model))
                         && "1080p".equalsIgnoreCase(resolution))
                     || (STANDARD.equals(model) && "4k".equalsIgnoreCase(resolution)))
-            || ratio == null || !RATIOS.contains(ratio) || (!HAPPY.equals(model) && "adaptive".equals(ratio))
+            || ratio == null || !RATIOS.contains(ratio) || (!HAPPY.equals(model) && !SEEDANCE_25.equals(model) && "adaptive".equals(ratio))
             || (watermark && !HAPPY.equals(model))) {
             throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "所选 GPTProto 模型不支持此时长、分辨率、比例或水印设置。");
         }
@@ -106,6 +113,12 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
             if (MINI.equals(code)) payload.put("camera_fixed", false);
         }
         String scene = addMedia(code, task, payload);
+        if (SEEDANCE_25.equals(code) && "adaptive".equals(task.aspectRatio)) {
+            if (payload.path("videos").size()!=1)
+                throw new AiGatewayException(ErrorCode.VALIDATION_ERROR,"视频编辑需要一个原视频。");
+            // Only the provider receives -1. Local estimates use the verified source duration.
+            payload.put("duration",-1);
+        }
         JsonNode data = send(request(vendor + "/" + code + "/" + scene)
             .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload))).build());
         String id = checkedId(data.path("id").asText(""));
@@ -161,11 +174,11 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
     }
 
     public AiProviderExecutionOutcome<AiVideoProviderAdapter.VideoResult> poll(String id) throws IOException, InterruptedException {
-        JsonNode data = send(request("predictions/" + checkedId(id) + "/result").GET().build());
+        JsonNode data = send(request("predictions/" + checkedId(id) + "/result").GET().build(),id);
         return switch (data.path("status").asText("").toLowerCase(Locale.ROOT)) {
             case "created", "pending", "queued", "running", "processing" -> pending(id);
             case "failed", "error", "canceled", "cancelled" -> AiProviderExecutionOutcome.completed(
-                new AiVideoProviderAdapter.VideoResult("FAILED", null, "GPTProto 未能生成视频。"), null);
+                new AiVideoProviderAdapter.VideoResult("FAILED", null, failureReason(data)), null);
             case "succeeded", "completed" -> {
                 String url = data.path("outputs").path(0).asText("");
                 if (!url.startsWith("https://")) throw new IOException("GPTProto 未返回可下载的视频。");
@@ -182,20 +195,49 @@ public class GptProtoVideoProviderAdapter extends AiProviderAdapter {
             .header("User-Agent", "AntShortTV/1.0");
     }
 
+    static String failureReason(JsonNode data) {
+        String error=data.path("error").asText("");
+        if (error.contains("video editing")) {
+            if (error.contains("video_url") && error.contains("seconds"))
+                return "原视频时长不符合要求，请使用 4 至 30 秒的视频。";
+            return "模型识别为视频编辑，请选择视频编辑，比例和时长跟随原视频。";
+        }
+        if (error.contains("content policy") || error.contains("SensitiveContent"))
+            return "视频未通过内容审核，请检查提示词和参考素材。";
+        if (error.contains("not valid") || error.contains("invalid parameter"))
+            return "视频参数不符合模型要求，请检查参考素材、比例和时长。";
+        return "GPTProto 未能生成视频。";
+    }
+
     private JsonNode send(HttpRequest request) throws IOException, InterruptedException {
+        return send(request,null);
+    }
+
+    private JsonNode send(HttpRequest request,String expectedId) throws IOException, InterruptedException {
         HttpResponse<String> reply = http.send(request, HttpResponse.BodyHandlers.ofString());
         int status = reply.statusCode();
         if (status == 401 || status == 403) throw new AiGatewayException(ErrorCode.AI_AUTH_FAILED, "GPTProto 鉴权失败（HTTP " + status + "）。");
         if (status == 429) throw new AiGatewayException(ErrorCode.AI_RATE_LIMIT, "GPTProto 请求频率受限。");
-        if (status == 400 || status == 422) throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "GPTProto 未接受此请求（HTTP " + status + "）。");
-        if (status < 200 || status >= 300) throw new IOException("GPTProto HTTP " + status);
+        if (expectedId==null && (status == 400 || status == 422)) throw new AiGatewayException(ErrorCode.VALIDATION_ERROR, "GPTProto 未接受此请求（HTTP " + status + "）。");
+        if (status < 200 || (status >= 300 && (expectedId==null || (status!=400 && status!=422)))) throw new IOException("GPTProto HTTP " + status);
         JsonNode body;
         try {
             body = json.readTree(reply.body());
         } catch (IOException ignored) {
             throw new IOException("GPTProto 返回了无效 JSON。");
         }
-        if (body == null || body.path("code").asInt() != 200 || !body.path("data").isObject()) {
+        if (expectedId!=null && body!=null && body.path("data").isObject()) {
+            var data=(ObjectNode)body.path("data");
+            if (data.has("id") && !expectedId.equals(data.path("id").asText())) throw new IOException("GPTProto 任务编号不匹配。");
+            if (Set.of("failed","error","canceled","cancelled").contains(data.path("status").asText("").toLowerCase(Locale.ROOT))) {
+                if (!expectedId.equals(data.path("id").asText()) || (data.hasNonNull("outputs")
+                    && (!data.path("outputs").isArray() || !data.path("outputs").isEmpty())))
+                    throw new IOException("GPTProto 失败回执不完整或存在冲突。");
+                if (data.path("error").asText("").isBlank()) data.put("error",body.path("message").asText(""));
+                return data;
+            }
+        }
+        if (status>=300 || body == null || body.path("code").asInt() != 200 || !body.path("data").isObject()) {
             throw new IOException("GPTProto 返回了无效的任务结果。");
         }
         return body.path("data");

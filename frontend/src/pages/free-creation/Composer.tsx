@@ -12,6 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CreationParameters } from './api';
 import {
   type CreationDraft,
+  editSource,
   imageCountOptions,
   newDraft,
   rebind,
@@ -127,6 +128,8 @@ export default function Composer({
     }
   };
   const selected = models.find((model) => model.id === draft.modelId);
+  const source = editSource(draft, selected);
+  const editing = source && draft.parameters.videoEdit !== false;
   const setParameters = (parameters: Partial<CreationParameters>) =>
     onChange({ ...draft, parameters: { ...draft.parameters, ...parameters } });
   const setReferences = (
@@ -143,6 +146,11 @@ export default function Composer({
       return {
         ...current,
         references,
+        parameters:
+          current.parameters.videoEdit !== undefined &&
+          references.filter((r) => r.kind === 'video').length !== 1
+            ? { ...current.parameters, videoEdit: undefined }
+            : current.parameters,
         prompt: rebind(current.prompt, current.references, references),
       };
     });
@@ -464,26 +472,46 @@ export default function Composer({
           模型扩展配置有误，请在管理后台检查。
         </p>
       ) : null}
-      <label className={styles.setting} title="画面比例">
-        <AimOutlined aria-hidden="true" />
-        {draft.parameters.aspectRatio || (mode === 'IMAGE' ? '1:1' : '9:16')}
-        <DownOutlined aria-hidden="true" />
-        <select
-          aria-label="画面比例"
-          value={draft.parameters.aspectRatio || ''}
-          onChange={(event) =>
-            setParameters({
-              aspectRatio: event.target.value || undefined,
-              size: undefined,
-            })
-          }
-        >
-          <option value="">默认</option>
-          {['1:1', '16:9', '9:16', '3:4', '4:3'].map((value) => (
-            <option key={value}>{value}</option>
-          ))}
-        </select>
-      </label>
+      {source && (
+        <label className={styles.setting}>
+          {editing ? '视频编辑' : '视频参考'}
+          <DownOutlined aria-hidden="true" />
+          <select
+            aria-label="视频用途"
+            value={editing ? 'edit' : 'reference'}
+            onChange={(event) =>
+              setParameters({ videoEdit: event.target.value === 'edit' })
+            }
+          >
+            <option value="edit">视频编辑</option>
+            <option value="reference">视频参考</option>
+          </select>
+        </label>
+      )}
+      {editing ? (
+        <span className={styles.setting}>比例和时长跟随原视频</span>
+      ) : (
+        <label className={styles.setting} title="画面比例">
+          <AimOutlined aria-hidden="true" />
+          {draft.parameters.aspectRatio || (mode === 'IMAGE' ? '1:1' : '9:16')}
+          <DownOutlined aria-hidden="true" />
+          <select
+            aria-label="画面比例"
+            value={draft.parameters.aspectRatio || ''}
+            onChange={(event) =>
+              setParameters({
+                aspectRatio: event.target.value || undefined,
+                size: undefined,
+              })
+            }
+          >
+            <option value="">默认</option>
+            {['1:1', '16:9', '9:16', '3:4', '4:3'].map((value) => (
+              <option key={value}>{value}</option>
+            ))}
+          </select>
+        </label>
+      )}
       {selected ? (
         <div className={styles.parameters} key={selected.id}>
           {mode === 'VIDEO' && !Object.keys(selected.references).length ? (
@@ -622,57 +650,59 @@ export default function Composer({
             </>
           ) : (
             <div className={styles.twoColumns}>
-              <div className={styles.field}>
-                <label
-                  className={styles.fieldLabel}
-                  htmlFor={`duration-${mode}`}
-                >
-                  视频时长
-                </label>
-                {selected.duration ? (
-                  <>
-                    <div className={styles.numberField}>
-                      <input
-                        id={`duration-${mode}`}
-                        type="number"
-                        aria-label="视频时长"
-                        min={selected.duration.min}
-                        max={selected.duration.max}
-                        step={1}
-                        disabled={draft.parameters.intelligentDuration}
-                        value={
-                          draft.parameters.durationSeconds ??
-                          selected.duration.min
-                        }
-                        onChange={(event) =>
-                          setParameters({
-                            durationSeconds: Number(event.target.value),
-                          })
-                        }
-                      />
-                      <span>秒</span>
-                    </div>
-                    {selected.duration.intelligent ? (
-                      <label className={styles.intelligent}>
+              {!editing && (
+                <div className={styles.field}>
+                  <label
+                    className={styles.fieldLabel}
+                    htmlFor={`duration-${mode}`}
+                  >
+                    视频时长
+                  </label>
+                  {selected.duration ? (
+                    <>
+                      <div className={styles.numberField}>
                         <input
-                          type="checkbox"
-                          checked={Boolean(
-                            draft.parameters.intelligentDuration,
-                          )}
+                          id={`duration-${mode}`}
+                          type="number"
+                          aria-label="视频时长"
+                          min={selected.duration.min}
+                          max={selected.duration.max}
+                          step={1}
+                          disabled={draft.parameters.intelligentDuration}
+                          value={
+                            draft.parameters.durationSeconds ??
+                            selected.duration.min
+                          }
                           onChange={(event) =>
                             setParameters({
-                              intelligentDuration: event.target.checked,
+                              durationSeconds: Number(event.target.value),
                             })
                           }
                         />
-                        智能时长
-                      </label>
-                    ) : null}
-                  </>
-                ) : (
-                  <div className={styles.readonly}>模型默认</div>
-                )}
-              </div>
+                        <span>秒</span>
+                      </div>
+                      {selected.duration.intelligent ? (
+                        <label className={styles.intelligent}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(
+                              draft.parameters.intelligentDuration,
+                            )}
+                            onChange={(event) =>
+                              setParameters({
+                                intelligentDuration: event.target.checked,
+                              })
+                            }
+                          />
+                          智能时长
+                        </label>
+                      ) : null}
+                    </>
+                  ) : (
+                    <div className={styles.readonly}>模型默认</div>
+                  )}
+                </div>
+              )}
               <div className={styles.field}>
                 <label
                   className={styles.fieldLabel}
