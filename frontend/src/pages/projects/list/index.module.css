@@ -107,6 +107,12 @@
   position: absolute;
   right: 10px;
   bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgb(255 252 244 / 86%);
   color: #666;
   font-size: 12px;
   font-weight: 600;
@@ -115,6 +121,10 @@
   pointer-events: none;
   transform: translateY(4px);
   transition: opacity .18s ease, transform .18s ease;
+}
+.pointBadge::before {
+  content: "\2726";
+  color: #5b52ff;
 }
 .card:hover .pointBadge,
 .cardEntry:focus-visible .pointBadge {
