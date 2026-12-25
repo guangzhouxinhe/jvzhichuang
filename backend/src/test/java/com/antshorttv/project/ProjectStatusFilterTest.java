@@ -47,6 +47,8 @@ class ProjectStatusFilterTest {
                 aspect_ratio varchar(20), file_format varchar(20), video_resolution varchar(20),
                 video_generate_audio boolean, video_watermark boolean, script_type varchar(20),
                 breakdown_strength varchar(20), visual_style varchar(20), created_by bigint,
+                storyboard_skill_version varchar(20), storyboard_team_skill varchar(100),
+                asset_extraction_skill_code varchar(100), visual_style_version varchar(20), visual_style_code varchar(100),
                 created_at timestamp, updated_at timestamp, deleted_at timestamp)
             """);
         jdbc.execute("create table project_member (project_id bigint, tenant_id bigint, user_id bigint, role_id bigint, status varchar(20))");
@@ -54,6 +56,10 @@ class ProjectStatusFilterTest {
         jdbc.execute("create table project_role_permission (role_id bigint, project_id bigint, tenant_id bigint, permission_id bigint)");
         jdbc.execute("create table permission (id bigint, code varchar(100))");
         jdbc.update("insert into permission values (1, 'MENU:PROJECTS')");
+        jdbc.execute("create table ai_execution_task (id bigint, tenant_id bigint, project_id bigint)");
+        jdbc.execute("create table ai_point_reservation (execution_id bigint, tenant_id bigint, settled_points decimal(24,8), reserved_points int)");
+        jdbc.update("insert into ai_execution_task values (10,11,2),(11,11,2),(12,11,4),(13,12,2)");
+        jdbc.update("insert into ai_point_reservation values (10,11,12.5,20),(11,11,3,8),(12,11,100,100),(13,12,100,100)");
         var statuses = List.of("NOT_STARTED", "IN_PROGRESS", "ARCHIVED", "IN_PROGRESS");
         for (int i = 1; i <= 4; i++) {
             jdbc.update("insert into project (id,tenant_id,name,code,status,created_at) values (?,11,?,?,?,current_timestamp)",
@@ -71,6 +77,9 @@ class ProjectStatusFilterTest {
         factory.setConfiguration(config);
         try (var session = factory.getObject().openSession(true)) {
             var mapper = session.getMapper(ProjectMapper.class);
+            var usage = mapper.selectConsumedPoints(11L, List.of(1L, 2L));
+            assertThat(usage).extracting(ProjectMapper.ProjectPointUsage::projectId).containsExactly(2L);
+            assertThat(usage.get(0).consumedPoints()).isEqualByComparingTo("15.5");
             var active = List.of("NOT_STARTED", "IN_PROGRESS");
             assertThat(mapper.countVisible(11L, 7L, false, null, active)).isEqualTo(2);
             assertThat(mapper.selectVisiblePage(11L, 7L, false, null, active, PageBounds.of(1, 1)))

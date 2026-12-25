@@ -48,7 +48,6 @@ vi.mock('@ant-design/icons', () => ({
   MoreOutlined: () => <span data-testid="more-icon" />,
   PlusOutlined: () => <span data-testid="plus-icon" />,
   TeamOutlined: () => <span data-testid="team-icon" />,
-  ThunderboltOutlined: () => <span data-testid="points-icon" />,
 }));
 
 vi.mock('antd', () => ({

@@ -3,7 +3,6 @@ import {
   MoreOutlined,
   PlusOutlined,
   TeamOutlined,
-  ThunderboltOutlined,
 } from '@ant-design/icons';
 import {
   PageContainer,
@@ -131,10 +130,10 @@ const ProjectCard = ({
           {project.consumedPoints != null && (
             <span
               className={styles.pointBadge}
-              title={`已消耗 ${formatPoints(project.consumedPoints)} 积分`}
+              role="status"
               aria-label={`已消耗 ${formatPoints(project.consumedPoints)} 积分`}
             >
-              <ThunderboltOutlined />
+              <span aria-hidden="true">&#10022;</span>
               {formatPoints(project.consumedPoints)}
             </span>
           )}
