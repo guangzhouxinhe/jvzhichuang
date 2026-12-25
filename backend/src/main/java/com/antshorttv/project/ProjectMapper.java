@@ -3,6 +3,7 @@ package com.antshorttv.project;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.antshorttv.common.PageBounds;
+import java.math.BigDecimal;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -11,6 +12,8 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface ProjectMapper extends BaseMapper<ProjectEntity> {
+    record ProjectPointUsage(Long projectId, BigDecimal consumedPoints) {}
+
     String VISIBLE = """
         p.tenant_id = #{tenantId} and p.deleted_at is null
         and (#{keyword} is null or p.name like concat('%', #{keyword}, '%')
@@ -66,6 +69,20 @@ public interface ProjectMapper extends BaseMapper<ProjectEntity> {
         """)
     List<ProjectBrowsePermission> selectBrowsePermissions(@Param("tenantId") Long tenantId,
         @Param("userId") Long userId, @Param("ids") List<Long> ids);
+
+    @Select("""
+        <script>
+        select e.project_id as project_id, coalesce(sum(r.settled_points), 0) as consumed_points
+          from ai_point_reservation r
+          join ai_execution_task e on e.id = r.execution_id and e.tenant_id = r.tenant_id
+         where r.tenant_id = #{tenantId}
+           and e.project_id in
+           <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+         group by e.project_id
+        </script>
+        """)
+    List<ProjectPointUsage> selectConsumedPoints(@Param("tenantId") Long tenantId,
+        @Param("ids") List<Long> ids);
     @Update("""
         update project set cover_version = #{version}, cover_status = 'PENDING', cover_error = null
          where id = #{project.id} and tenant_id = #{project.tenantId} and deleted_at is null

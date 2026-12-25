@@ -221,6 +221,7 @@ export type Project = {
   visualStyle?: string | null;
   initialScriptContent?: string | null;
   memberCount: number;
+  consumedPoints?: number | string | null;
   accessSource: 'TENANT_WIDE' | 'PROJECT_MEMBERSHIP';
   projectRoleCode?: string | null;
   projectRoleName?: string | null;

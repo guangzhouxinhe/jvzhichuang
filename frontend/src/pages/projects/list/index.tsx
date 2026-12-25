@@ -3,6 +3,7 @@ import {
   MoreOutlined,
   PlusOutlined,
   TeamOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons';
 import {
   PageContainer,
@@ -46,6 +47,9 @@ const formatCreatedAt = (createdAt?: string | null) => {
   if (!createdAt) return '创建时间未知';
   return `创建于 ${createdAt.slice(0, 10)}`;
 };
+
+const formatPoints = (points?: number | string | null) =>
+  Number(points ?? 0).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 
 const ProjectCard = ({
   project,
@@ -124,6 +128,16 @@ const ProjectCard = ({
           <Tag className={styles.statusTag} color={statusColor[project.status]}>
             {statusText[project.status]}
           </Tag>
+          {project.consumedPoints != null && (
+            <span
+              className={styles.pointBadge}
+              title={`已消耗 ${formatPoints(project.consumedPoints)} 积分`}
+              aria-label={`已消耗 ${formatPoints(project.consumedPoints)} 积分`}
+            >
+              <ThunderboltOutlined />
+              {formatPoints(project.consumedPoints)}
+            </span>
+          )}
         </div>
         <div className={styles.cardBody}>
           <div className={styles.cardHeading}>

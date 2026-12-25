@@ -48,6 +48,7 @@ vi.mock('@ant-design/icons', () => ({
   MoreOutlined: () => <span data-testid="more-icon" />,
   PlusOutlined: () => <span data-testid="plus-icon" />,
   TeamOutlined: () => <span data-testid="team-icon" />,
+  ThunderboltOutlined: () => <span data-testid="points-icon" />,
 }));
 
 vi.mock('antd', () => ({
@@ -179,6 +180,7 @@ describe('ProjectList', () => {
           ownerName: '张编剧',
           status: 'COMPLETED',
           memberCount: 4,
+          consumedPoints: 652844,
           createdAt: '2026-08-25T12:29:45Z',
           capabilities: {
             canView: true,
@@ -204,6 +206,7 @@ describe('ProjectList', () => {
     expect(screen.getByText('张编剧')).toBeInTheDocument();
     expect(screen.getByText(/2026-08-25/)).toBeInTheDocument();
     expect(screen.getByLabelText('4 位成员')).toBeInTheDocument();
+    expect(screen.getByLabelText('已消耗 652,844 积分')).toBeInTheDocument();
     expect(screen.queryByText('短剧项目')).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: '进入' }),

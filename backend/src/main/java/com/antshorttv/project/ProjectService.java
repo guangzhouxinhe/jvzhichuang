@@ -22,6 +22,7 @@ import com.antshorttv.security.TenantContextResolver;
 import com.antshorttv.user.UserEntity;
 import com.antshorttv.user.UserMapper;
 import jakarta.servlet.http.HttpServletRequest;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -122,13 +123,19 @@ public class ProjectService {
             tenantId,
             projects.stream().map(project -> project.id).toList()
         ).stream().collect(Collectors.groupingBy(member -> member.projectId, Collectors.counting()));
+        Map<Long, BigDecimal> consumedPoints = projectMapper.selectConsumedPoints(
+            tenantId,
+            projects.stream().map(project -> project.id).toList()
+        ).stream().collect(Collectors.toMap(ProjectMapper.ProjectPointUsage::projectId,
+            ProjectMapper.ProjectPointUsage::consumedPoints));
         List<ProjectResponse> data = accesses
             .stream()
             .map(access -> toProjectResponse(
                 access.project(),
                 access,
                 owners.get(access.project().ownerId),
-                memberCounts.getOrDefault(access.project().id, 0L)
+                memberCounts.getOrDefault(access.project().id, 0L),
+                consumedPoints.getOrDefault(access.project().id, BigDecimal.ZERO)
             ))
             .toList();
         return new MediaPage<>(data, page.current(), page.pageSize(), page.total());
@@ -687,6 +694,16 @@ public class ProjectService {
         UserEntity owner,
         long memberCount
     ) {
+        return toProjectResponse(project, access, owner, memberCount, BigDecimal.ZERO);
+    }
+
+    private ProjectResponse toProjectResponse(
+        ProjectEntity project,
+        ProjectAccessContext access,
+        UserEntity owner,
+        long memberCount,
+        BigDecimal consumedPoints
+    ) {
         return new ProjectResponse(
             project.id,
             project.tenantId,
@@ -720,6 +737,7 @@ public class ProjectService {
             access.projectRole() == null ? null : access.projectRole().name,
             access.effectivePermissions(),
             access.capabilities(),
+            consumedPoints,
             project.createdAt,
             project.updatedAt
         );

@@ -2,6 +2,7 @@ package com.antshorttv.project;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Set;
 
@@ -38,6 +39,7 @@ record ProjectResponse(
     String projectRoleName,
     Set<String> effectivePermissions,
     ProjectCapabilities capabilities,
+    BigDecimal consumedPoints,
     LocalDateTime createdAt,
     LocalDateTime updatedAt
 ) {

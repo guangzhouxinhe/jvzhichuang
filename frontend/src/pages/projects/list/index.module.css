@@ -103,6 +103,32 @@
   background: #05131ed9;
   border-color: #ffffff24;
 }
+.pointBadge {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  color: #5b52ff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  background: rgb(248 248 255 / 92%);
+  border: 1px solid rgb(91 82 255 / 18%);
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgb(13 17 38 / 18%);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition: opacity .18s ease, transform .18s ease;
+}
+.card:hover .pointBadge,
+.cardEntry:focus-visible .pointBadge {
+  opacity: 1;
+  transform: translateY(0);
+}
 .card .cardEntry .coverFrame .statusTag:global(.ant-tag-processing) {
   color: #80f5e1;
   background: #062629eb;
