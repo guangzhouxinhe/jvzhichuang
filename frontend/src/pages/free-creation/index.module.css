@@ -1040,7 +1040,7 @@
   height: 100%;
   max-height: 720px;
 }
-.detailMedia [class="video-preview-stage"]:fullscreen video {
+.detailMedia [class="video-preview-player"]:fullscreen video {
   height: 100%;
   max-height: none;
   object-fit: contain;
