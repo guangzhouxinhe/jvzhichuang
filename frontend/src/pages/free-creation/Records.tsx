@@ -16,6 +16,7 @@ import { isPointEstimateCancelled } from '@/services/point-estimate';
 import { controlTask } from '@/pages/tasks/service';
 import PointEstimateButton from '@/components/PointEstimateButton';
 import VideoPreviewPlayer from '@/pages/projects/production-workbench/VideoPreviewPlayer';
+import '@/pages/projects/production-workbench/video-workbench.css';
 import {
   type CreationParameters,
   type CreationQuery,
@@ -520,7 +521,7 @@ export default function Records({
         open={detailId !== undefined}
         onCancel={() => setDetailId(undefined)}
         footer={null}
-        width={960}
+        width={1240}
         destroyOnHidden
       >
         {detailError ? (
@@ -552,7 +553,6 @@ export default function Records({
                 detail.outputs.map((output) => (
                   <div key={output.id}>
                     <VideoPreviewPlayer
-                      doubleClickPlayback
                       src={output.previewUrl}
                       poster={output.thumbnailUrl}
                       active
@@ -592,8 +592,13 @@ export default function Records({
               </div>
               <p>{formatTime(detail.createdAt)}</p>
               <p>{teamName}</p>
-              <h3>完整提示词</h3>
-              <p className={styles.fullPrompt}>{detail.prompt}</p>
+              <details className={styles.promptDisclosure}>
+                <summary>
+                  <span>完整提示词</span>
+                  <span className={styles.promptLength}>{detail.prompt.length} 字</span>
+                </summary>
+                <p className={styles.fullPrompt}>{detail.prompt}</p>
+              </details>
               <h3>模型与参数</h3>
               <div className={styles.parameterTags}>
                 <span>{detail.modelName}</span>

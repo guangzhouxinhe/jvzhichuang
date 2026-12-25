@@ -11,7 +11,6 @@ type Props = {
   active?: boolean;
   src?: string;
   playbackKey?: string | number;
-  doubleClickPlayback?: boolean;
   previewDuration?: number;
   playing?: boolean;
   onPlayingChange?: (playing: boolean) => void;
@@ -142,6 +141,11 @@ export default function VideoPreviewPlayer(props: Props) {
 
   const togglePlay = () => {
     if (!canPlay || props.active === false) return;
+    if (playing) {
+      videoRef.current?.pause();
+      setPlaying(false);
+      return;
+    }
     if (!playing && duration && timeRef.current >= duration) {
       timeRef.current = 0;
       setTime(0);
@@ -161,7 +165,7 @@ export default function VideoPreviewPlayer(props: Props) {
           <video
             key={`${props.playbackKey}-${props.src}-${retry}`}
             ref={videoRef}
-            onDoubleClick={props.doubleClickPlayback ? togglePlay : undefined}
+            onClick={togglePlay}
             aria-label="当前视频"
             src={props.src}
             poster={props.poster}
