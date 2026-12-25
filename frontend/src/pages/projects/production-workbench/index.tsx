@@ -345,7 +345,7 @@ const ProductionWorkbench = () => {
         style={{
           margin: '0 auto',
           width: '100%',
-          maxWidth: 1880,
+          maxWidth: activeStep === 'storyboard' && !new URLSearchParams(location.search).has('episodeNo') ? 'none' : 1880,
           minWidth: boundedWorkspace ? 0 : 1100,
           boxSizing: 'border-box',
           padding: boundedWorkspace ? 0 : '0 0 72px',

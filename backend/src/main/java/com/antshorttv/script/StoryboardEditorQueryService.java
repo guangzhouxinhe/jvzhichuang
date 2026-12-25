@@ -50,6 +50,17 @@ class StoryboardEditorQueryService {
         Integer current, Integer pageSize, Long storyboardId) {
         permissions.require(tenantId, projectId, "PROJECT:VIEW");
         Long scriptId = currentScriptId(tenantId, projectId);
+        var episodes = episodes(tenantId, projectId, scriptId);
+        return selectedPage(tenantId, projectId, episodeNo, current, pageSize, storyboardId, scriptId, episodes);
+    }
+
+    EpisodeOverview.Result overview(Long tenantId, Long projectId) {
+        permissions.require(tenantId, projectId, "STORYBOARD:VIEW");
+        Long scriptId = currentScriptId(tenantId, projectId);
+        return new EpisodeOverview(jdbc, json).load(tenantId, projectId, scriptId, episodes(tenantId, projectId, scriptId));
+    }
+
+    private List<ScriptEpisodeSummaryResponse> episodes(Long tenantId, Long projectId, Long scriptId) {
         List<ScriptEpisodeSummaryResponse> episodes = scriptId == null ? List.of() : jdbc.query("""
             select id, episode_no, title, content_fingerprint, generated_by_run_id from script_episode
              where tenant_id=? and project_id=? and script_id=? and retired_at is null order by episode_no,id
@@ -62,6 +73,11 @@ class StoryboardEditorQueryService {
                 String.class, tenantId, projectId, scriptId);
             episodes = ScriptEpisodeParser.parse(content).stream().map(ScriptEpisodeSummaryResponse::from).toList();
         }
+        return episodes;
+    }
+
+    private StoryboardWorkspacePageResponse selectedPage(Long tenantId, Long projectId, Integer episodeNo,
+        Integer current, Integer pageSize, Long storyboardId, Long scriptId, List<ScriptEpisodeSummaryResponse> episodes) {
         int requestedEpisode = episodeNo == null || episodeNo < 1
             ? episodes.stream().findFirst().map(ScriptEpisodeSummaryResponse::episodeNo).orElse(1) : episodeNo;
         int selected = storyboardId == null ? requestedEpisode

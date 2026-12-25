@@ -45,7 +45,7 @@ import {
 import { buildTimeline, type TimelineSeekTarget } from './video-timeline-state';
 import './video-workbench.css';
 
-type Props = { projectId: number; canEdit?: boolean };
+type Props = { projectId: number; canEdit?: boolean; playEpisode?: number };
 type Selection = ReturnType<typeof readVideoWorkbenchSelection>;
 const runningStatuses = new Set([
   'PENDING_VALIDATION',
@@ -68,12 +68,13 @@ function restoreSelection(key: string): Selection | undefined {
   return readVideoWorkbenchSelection(sessionStorage.getItem(key));
 }
 
-export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
+export default function VideoWorkbench({ projectId, canEdit = false, playEpisode }: Props) {
   const { message } = App.useApp();
   const selectionKey = `video-workbench:${getCurrentTenantId()}:${projectId}`;
-  const [initialSelection] = useState(() => restoreSelection(selectionKey));
+  const pendingPlay = useRef(playEpisode);
+  const [initialSelection] = useState(() => playEpisode ? undefined : restoreSelection(selectionKey));
   const [episodeNo, setEpisodeNo] = useState<number | undefined>(
-    initialSelection?.episodeNo,
+    playEpisode ?? initialSelection?.episodeNo,
   );
   const [selectedId, setSelectedId] = useState<number | undefined>(
     initialSelection?.storyboardId,
@@ -258,6 +259,25 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
     });
   }, [initialSelection, loading, selectedId, selectedState?.mediaKey]);
   const version = versions.find((item) => item.id === versionId);
+  useEffect(() => {
+    if (!pendingPlay.current || loading || refreshing || currentWorkspace?.episodeNo !== pendingPlay.current) return;
+    if (version) {
+      setMode('episode');
+    } else {
+      const first = shots.find(shot => getShotState(shot, videoTasks, videoResults).src);
+      if (first && selectedId !== first.id) {
+        setSelectedId(first.id);
+        return;
+      }
+      if (!first) {
+        pendingPlay.current = undefined;
+        message.error('本集暂无可播放的视频');
+        return;
+      }
+    }
+    pendingPlay.current = undefined;
+    setPlaying(true);
+  }, [loading, refreshing, currentWorkspace, version, shots, selectedId, videoTasks, videoResults, message]);
   const playableCount = shots.filter(
     (shot) => !!getShotState(shot, videoTasks, videoResults).src,
   ).length;
@@ -297,6 +317,7 @@ export default function VideoWorkbench({ projectId, canEdit = false }: Props) {
   const selectEpisode = (next: number) => {
     if (next === activeEpisode) return;
     ++requestId.current;
+    pendingPlay.current = undefined;
     setEpisodeNo(next);
     setPlaying(false);
     setSelectedId(undefined);

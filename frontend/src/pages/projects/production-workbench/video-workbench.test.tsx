@@ -108,6 +108,28 @@ beforeEach(() => {
 });
 
 describe('video preview workbench', () => {
+  it('starts the current merged version ahead of individual videos', async () => {
+    mocks.queryEpisodeVideoVersions.mockResolvedValue({
+      data: { ...empty.data, data: [{ id: 9, current: true, videoUrl: '/merged.mp4', versionName: '成片' }] },
+    });
+    render(<VideoWorkbench projectId={44} playEpisode={1} />);
+    await waitFor(() => expect(screen.getByLabelText('当前视频')).toHaveAttribute('src', '/merged.mp4'));
+    await waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalled());
+  });
+  it('skips an empty first board on play from overview', async () => {
+    mocks.queryStoryboardWorkspace.mockResolvedValue(page(1, [
+      { ...shots[1], shotNo: 1 }, { ...shots[0], shotNo: 2 },
+    ]));
+    render(<VideoWorkbench projectId={44} playEpisode={1} />);
+    await waitFor(() => expect(screen.getByLabelText('当前视频')).toHaveAttribute('src', '/composed.mp4'));
+    await waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalled());
+  });
+  it('starts the requested episode instead of resuming the previous selection', async () => {
+    sessionStorage.setItem('video-workbench:10:44', JSON.stringify({ episodeNo: 1, storyboardId: 31 }));
+    render(<VideoWorkbench projectId={44} playEpisode={2} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '第2集 重逢' })).toHaveAttribute('aria-pressed', 'true'));
+    await waitFor(() => expect(HTMLMediaElement.prototype.play).toHaveBeenCalled());
+  });
   it('applies a cross-shot seek after the destination video loads', async () => {
     mocks.queryStoryboardWorkspace.mockResolvedValue(page(1, [
       shots[0],

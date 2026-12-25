@@ -336,7 +336,7 @@ export default [
       {
         path: '/projects/:id/production-workbench/storyboard',
         hideInMenu: true,
-        component: './projects/production-workbench/storyboard',
+        component: './projects/production-workbench/StoryboardEntry',
       },
       {
         path: '/projects/:id/production-workbench/video',

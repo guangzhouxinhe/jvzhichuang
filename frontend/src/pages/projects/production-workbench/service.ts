@@ -689,6 +689,28 @@ export const queryAssetVisualStatuses = async (
   { params: { variantIds: variantIds.join(',') }, signal, skipErrorHandler: true },
 );
 
+export type EpisodeCard = {
+  episodeId?: number;
+  episodeNo: number;
+  title: string;
+  total: number;
+  ready: number;
+  selected: boolean;
+  versionId?: number;
+  cover?: string;
+  parsePoints: number;
+  imagePoints: number;
+  videoPoints: number;
+};
+
+export type EpisodeSummary = {
+  episodes: EpisodeCard[];
+  history: { episodeNo: number; status: string; createdAt: string }[];
+};
+
+export const queryEpisodeOverview = (project: number) =>
+  request<ApiResponse<EpisodeSummary>>(`/api/projects/${project}/storyboard-episodes`);
+
 export const queryStoryboardWorkspace = async (
   projectId: number,
   params: { episodeNo?: number; current?: number; pageSize?: number } = {},

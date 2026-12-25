@@ -20,7 +20,7 @@ import useStoryboardMediaController from './useStoryboardMediaController';
 export { preserveReferenceClientKeys } from './storyboard-model';
 
 import { BarsOutlined, ReloadOutlined } from '@ant-design/icons';
-import { useLocation, useOutletContext, useParams } from '@umijs/max';
+import { history, useLocation, useOutletContext, useParams } from '@umijs/max';
 import {
   App,
   Button,
@@ -2918,6 +2918,7 @@ const ProductionWorkbenchStoryboard = () => {
           <section className="storyboard-episode-section">
             <Flex justify="space-between" align="center" gap={16} wrap>
               <Flex align="center" gap={10}>
+                <Button onClick={() => history.push(`/projects/${projectId}/production-workbench/storyboard`)}>返回分集</Button>
                 <span className="storyboard-episode-pill">
                   第 {String(activeEpisode).padStart(2, '0')} 集
                 </span>

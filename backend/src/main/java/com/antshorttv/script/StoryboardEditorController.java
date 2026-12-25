@@ -16,6 +16,12 @@ class StoryboardEditorController {
     private final StoryboardEditorQueryService editor;
     StoryboardEditorController(StoryboardEditorQueryService editor) { this.editor = editor; }
 
+    @GetMapping("/storyboard-episodes")
+    @RequireProjectPermission("STORYBOARD:VIEW")
+    public ApiResponse<EpisodeOverview.Result> overview(@PathVariable Long projectId, HttpServletRequest request) {
+        return ApiResponse.success(editor.overview(TenantRequestSupport.tenantId(request), projectId));
+    }
+
     @GetMapping("/storyboard-editor-page")
     @RequireProjectPermission("PROJECT:VIEW")
     public ApiResponse<StoryboardWorkspacePageResponse> page(@PathVariable Long projectId,

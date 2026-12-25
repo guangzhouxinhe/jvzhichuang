@@ -1,0 +1,178 @@
+.overview {
+  height: 100%;
+  overflow: auto;
+  padding: 0 3.2% 36px;
+  box-sizing: border-box;
+  color: var(--app-color-text);
+}
+.toolbar,
+.heading,
+.actions,
+.records > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.toolbar {
+  margin: 0 0 22px;
+  gap: 10px;
+}
+.toolbar h2 {
+  font-size: 19px;
+  font-weight: 600;
+  margin: 0 auto 0 0;
+}
+.overview button {
+  border: none;
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  cursor: pointer;
+  background: transparent;
+}
+.toolbar button,
+.actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 9px;
+  height: 45px;
+  min-width: 0;
+  background: var(--app-color-fill-secondary);
+  font-size: 15px;
+  white-space: nowrap;
+}
+.toolbar button {
+  width: 45px;
+  font-size: 17px;
+}
+.toolbar button:first-of-type {
+  width: 104px;
+  font-size: 15px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(252px, 1fr));
+  gap: 20px 17px;
+}
+.card {
+  min-width: 0;
+  background: var(--app-color-bg-container);
+  border: 1px solid var(--app-color-border-secondary);
+  border-radius: 24px;
+  padding: 4px 4px 20px;
+  position: relative;
+}
+.card:hover,
+.card:focus-within {
+  border-color: var(--app-color-primary-border);
+}
+.card .body {
+  width: 100%;
+  display: block;
+  text-align: left;
+}
+.body::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.cover {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--app-color-fill-tertiary);
+  color: var(--app-color-text-tertiary);
+  font-size: 24px;
+}
+.heading {
+  margin: 14px 14px 0;
+  height: 30px;
+  gap: 10px;
+}
+.number {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 3px;
+  border: 1px solid var(--app-color-border);
+  border-radius: 14px;
+  color: var(--app-color-text-secondary);
+  font-size: 13px;
+}
+.title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 17px;
+}
+.badge {
+  flex: none;
+  background: var(--app-color-primary-bg);
+  color: var(--app-color-primary);
+  border-radius: 6px;
+  font-size: 13px;
+  padding: 4px 8px;
+}
+.badge[data-state="已完成"] {
+  background: var(--app-color-success-bg);
+  color: var(--app-color-success);
+}
+.badge[data-state="解析失败"] {
+  background: var(--app-color-error-bg);
+  color: var(--app-color-error);
+}
+.detail {
+  display: block;
+  margin: 6px 14px 17px;
+  line-height: 23px;
+  color: var(--app-color-text-tertiary);
+  font-size: 14px;
+}
+.actions {
+  margin: 0 14px;
+  gap: 7px;
+}
+.actions button {
+  position: relative;
+  flex: 1;
+  font-size: 16px;
+}
+.actions button:first-child {
+  font-size: 15px;
+}
+.actions .edit {
+  flex: 1.86;
+  background: var(--app-color-primary);
+  color: var(--app-color-bg-layout);
+  font-weight: 600;
+}
+.actions button:enabled:hover,
+.toolbar button:enabled:hover {
+  background: var(--app-color-primary-bg);
+  color: var(--app-color-primary);
+}
+.actions .edit:hover:enabled {
+  color: var(--app-color-bg-layout);
+  background: var(--app-color-primary-hover);
+}
+.overview button:disabled {
+  opacity: 0.46;
+  cursor: not-allowed;
+}
+.records {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.records > div {
+  justify-content: space-between;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--app-color-border-secondary);
+}

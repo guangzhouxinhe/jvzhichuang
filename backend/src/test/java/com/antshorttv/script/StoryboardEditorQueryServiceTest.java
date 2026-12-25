@@ -47,6 +47,33 @@ class StoryboardEditorQueryServiceTest {
         service = new StoryboardEditorQueryService(jdbc, permissions, summaries, references, files, json);
     }
 
+    @Test
+    void overviewCountsBoardsOnceAndScopesSettledUsage() throws Exception {
+        jdbc.execute("alter table ai_video_result add cover_url varchar(200)");
+        jdbc.execute("alter table ai_video_task add storyboard_id bigint");
+        jdbc.execute("alter table ai_video_task add execution_id bigint");
+        jdbc.execute("create table ai_image_task(tenant_id bigint,project_id bigint,target_type varchar,target_id bigint,execution_id bigint)");
+        jdbc.execute("create table episode_video_version(id bigint,tenant_id bigint,project_id bigint,episode_no int,status varchar,is_current boolean,version_no int)");
+        jdbc.execute("create table script_ai_operation(tenant_id bigint,project_id bigint,script_id bigint,operation_type varchar,execution_id bigint,redacted_input_json varchar)");
+        jdbc.execute("create table ai_execution_task(id bigint,tenant_id bigint,project_id bigint,status varchar,created_at timestamp)");
+        jdbc.execute("create table ai_point_reservation(tenant_id bigint,execution_id bigint,settled_points decimal(12,2))");
+        shot(101,1,1);
+        shot(102,2,1);
+        jdbc.update("update storyboard set current_video_result_id=null,current_video_url=null where id=102");
+        jdbc.update("insert into ai_video_task values(1,10,33,null,101,400)");
+        jdbc.update("insert into ai_video_result values(123,1,101,10,33,'ACTIVE','a'),(124,1,101,10,33,'ACTIVE','b')");
+        jdbc.update("insert into ai_execution_task values(400,10,33,'SUCCEEDED',now()),(401,10,33,'RUNNING',now())");
+        jdbc.update("insert into script_ai_operation values(10,33,7,'STORYBOARD_BREAKDOWN',401,'{\"episodeId\":72}')");
+        jdbc.update("insert into ai_point_reservation values(10,400,12.25),(11,400,999),(10,401,0)");
+        var result = service.overview(10L,33L);
+        assertThat(result.episodes()).hasSize(2);
+        var first = result.episodes().get(0);
+        assertThat(first.total()).isEqualTo(2);
+        assertThat(first.ready()).isEqualTo(1);
+        assertThat(first.videoPoints()).isEqualByComparingTo("12.25");
+        assertThat(result.history().get(0).episodeNo()).isEqualTo(2);
+    }
+
     private void shot(long id, int no, int episodeNo) throws Exception {
         var plan = json.createObjectNode();
         plan.put("storyboardNo", no);
