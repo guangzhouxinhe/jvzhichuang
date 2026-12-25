@@ -133,7 +133,6 @@ const ProjectCard = ({
               role="status"
               aria-label={`已消耗 ${formatPoints(project.consumedPoints)} 积分`}
             >
-              <span aria-hidden="true">&#10022;</span>
               {formatPoints(project.consumedPoints)}
             </span>
           )}
