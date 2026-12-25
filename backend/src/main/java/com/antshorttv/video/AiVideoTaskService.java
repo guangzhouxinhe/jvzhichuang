@@ -2241,7 +2241,8 @@ public class AiVideoTaskService {
             usageAccountingService.recordIfAbsent(AiUsageCommand.requestDerived(
                 context, AiUsageMetric.CALL, "1", Map.of(), observedAt));
             usageAccountingService.recordIfAbsent(AiUsageCommand.resultMeasured(context, AiUsageMetric.VIDEO_SECOND,
-                result.durationSeconds() == null ? String.valueOf(task.durationSeconds) : result.durationSeconds().toPlainString(),
+                result.durationSeconds() == null ? String.valueOf(billedDurationSeconds(task))
+                    : result.durationSeconds().toPlainString(),
                 videoDimensions(task), observedAt));
         }
         AiExecutionCostSummary cost = usageAccountingService.priceExecution(task.executionId,
@@ -2378,43 +2379,11 @@ public class AiVideoTaskService {
             return Map.of(AiUsageMetric.CALL, BigDecimal.ONE,
                 AiUsageMetric.VIDEO_SECOND, BigDecimal.valueOf(maximumDuration));
         }
-        int shortEdge = switch (task.resolution.toLowerCase(java.util.Locale.ROOT)) {
-            case "480p" -> 480;
-            case "720p" -> 720;
-            case "1080p" -> 1080;
-            case "4k" -> 2160;
-            default -> throw new IllegalArgumentException("视频分辨率没有安全的积分预占上限。");
-        };
-        double ratio = 3; // Adaptive ratio is bounded by Seedance's supported aspect ratios.
-        if (task.aspectRatio != null && task.aspectRatio.matches("[1-9][0-9]*:[1-9][0-9]*")) {
-            String[] parts = task.aspectRatio.split(":");
-            double requested = Double.parseDouble(parts[0]) / Double.parseDouble(parts[1]);
-            ratio = Math.max(requested, 1 / requested);
-        }
-        if (maximumDuration <= 0 || maximumDuration > 60 || ratio > 3) {
+        if (maximumDuration <= 0 || maximumDuration > 60) {
             throw new IllegalArgumentException("视频生成请求没有安全的积分预占上限。");
         }
-        // A square at the longest edge, rounded up by one 64px block, conservatively bounds
-        // output pixels. References are added separately; actual billing always uses reported tokens.
-        long edge = ((long) Math.ceil(shortEdge * ratio) / 64 + 1) * 64;
-        BigDecimal pixelFrames = BigDecimal.valueOf(edge).pow(2)
-            .multiply(BigDecimal.valueOf(24L * maximumDuration));
-        for (JsonNode item : videoSnapshot(task).path("references")) {
-            if (!"VIDEO".equalsIgnoreCase(item.path("reference").path("mediaType").asText())) continue;
-            int width = item.path("width").asInt();
-            int height = item.path("height").asInt();
-            BigDecimal duration = item.path("durationSeconds").decimalValue();
-            BigDecimal fps = item.path("fps").decimalValue().max(BigDecimal.valueOf(24));
-            if (width <= 0 || height <= 0 || duration.signum() <= 0) {
-                throw new IllegalArgumentException("参考视频缺少计费预占所需的尺寸或时长。");
-            }
-            BigDecimal referencePixels = BigDecimal.valueOf((width / 64L + 1) * 64)
-                .multiply(BigDecimal.valueOf((height / 64L + 1) * 64))
-                .max(BigDecimal.valueOf(edge).pow(2)).max(BigDecimal.valueOf(1280L * 1280));
-            pixelFrames = pixelFrames.add(referencePixels.multiply(duration).multiply(fps));
-        }
-        return Map.of(AiUsageMetric.OUTPUT_TOKEN,
-            pixelFrames.divide(BigDecimal.valueOf(1024), 0, java.math.RoundingMode.CEILING));
+        return Map.of(AiUsageMetric.CALL, BigDecimal.ONE,
+            AiUsageMetric.VIDEO_SECOND, BigDecimal.valueOf(maximumDuration));
     }
 
     public Map<String, String> videoDimensions(AiVideoTaskEntity task) {
@@ -2442,7 +2411,7 @@ public class AiVideoTaskService {
     private Map<AiUsageMetric, BigDecimal> videoActualUsage(AiVideoTaskEntity task, AiSettlementOutcome outcome) {
         if (!usesVideoTokens(task)) {
             return outcome == AiSettlementOutcome.SUCCESS ? Map.of(AiUsageMetric.CALL, BigDecimal.ONE,
-                AiUsageMetric.VIDEO_SECOND, BigDecimal.valueOf(task.durationSeconds)) : Map.of();
+                AiUsageMetric.VIDEO_SECOND, BigDecimal.valueOf(billedDurationSeconds(task))) : Map.of();
         }
         JsonNode metadata = videoJson(task.providerResultMetadataJson);
         JsonNode tokens = metadata.path("completionTokens");
@@ -2450,6 +2419,11 @@ public class AiVideoTaskService {
         if (!tokens.isIntegralNumber() || !tokens.canConvertToLong() || tokens.longValue() <= 0
             || (!measuredResolution.isBlank() && !measuredResolution.equalsIgnoreCase(task.resolution))) return Map.of();
         return Map.of(AiUsageMetric.OUTPUT_TOKEN, BigDecimal.valueOf(tokens.longValue()));
+    }
+
+    private int billedDurationSeconds(AiVideoTaskEntity task) {
+        if (task.durationSeconds != null && task.durationSeconds > 0) return task.durationSeconds;
+        return videoSnapshot(task).path("billingDurationSeconds").asInt();
     }
 
     private void rememberProviderBilling(AiVideoTaskEntity task, Long attemptId,

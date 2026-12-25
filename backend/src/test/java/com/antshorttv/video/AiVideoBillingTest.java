@@ -51,15 +51,15 @@ class AiVideoBillingTest {
     }
 
     @Test
-    void reservationBudgetIncludesReferenceVideoDurationAndAutomaticOutputDuration() {
+    void reservationBudgetUsesRequestedVideoSeconds() {
         Fixture f = new Fixture("{}");
         f.task.providerCode = "VOLCENGINE_ARK";
         f.task.durationSeconds = -1;
         f.task.requestSnapshotJson = "{\"billingDurationSeconds\":15,\"references\":[{\"reference\":{\"mediaType\":\"VIDEO\"},\"durationSeconds\":10,\"width\":1280,\"height\":720,\"fps\":30}]}";
         Map<AiUsageMetric, BigDecimal> budget = ReflectionTestUtils.invokeMethod(f.service, "videoAuthorizedUsage", f.task, 15);
-        assertThat(budget).containsKey(AiUsageMetric.OUTPUT_TOKEN);
-        assertThat(budget.get(AiUsageMetric.OUTPUT_TOKEN)).isGreaterThanOrEqualTo(BigDecimal.valueOf(1280L * 720 * 24 * 25 / 1024));
-        assertThat(budget).doesNotContainKey(AiUsageMetric.VIDEO_SECOND);
+        assertThat(budget).containsEntry(AiUsageMetric.CALL, BigDecimal.ONE)
+            .containsEntry(AiUsageMetric.VIDEO_SECOND, BigDecimal.valueOf(15))
+            .doesNotContainKey(AiUsageMetric.OUTPUT_TOKEN);
     }
 
     @Test
