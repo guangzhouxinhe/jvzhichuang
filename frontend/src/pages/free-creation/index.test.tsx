@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   user: '1',
   allowed: true,
 }));
+vi.mock('@ant-design/pro-components', () => ({}));
 vi.mock('@umijs/max', () => ({
   request: mocks.estimate,
   history: { push: mocks.navigate },

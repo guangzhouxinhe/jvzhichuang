@@ -1,3 +1,110 @@
+.actions,
+.cloud {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.actions input,
+.actions select,
+.cloud,
+.drawer {
+  background: #20262c;
+  color: #eef4fa;
+  border: 1px solid #ffffff24;
+  border-radius: 8px;
+  font-size: 13px;
+  padding: 9px 12px;
+}
+.cloud,
+.drawer {
+  position: absolute;
+  z-index: 20;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #242424;
+  box-shadow: 0 4px 12px #0005;
+}
+.cloud button,
+.drawer button {
+  border: none;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+.cloud button:hover,
+.drawer button:hover {
+  color: #7deaf5;
+}
+.drawer {
+  top: 72px;
+  left: auto;
+  right: 16px;
+  transform: none;
+  width: 352px;
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  max-height: calc(100dvh - 160px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.tabs {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.tabs button[aria-pressed="true"] {
+  color: #7deaf5;
+}
+.drawer input {
+  padding: 8px 10px;
+  background: #171717;
+  color: white;
+  border: 1px solid #ffffff20;
+  border-radius: 6px;
+}
+.mediaGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.mediaGrid > div {
+  position: relative;
+}
+.mediaGrid button:first-child {
+  width: 100%;
+  padding: 0;
+}
+.mediaGrid button:first-child > :first-child {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 92px;
+  border-radius: 6px;
+  background: #181818;
+  object-fit: contain;
+}
+.mediaGrid button:first-child > span:last-child {
+  display: block;
+  margin-top: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mediaGrid button[aria-pressed] {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 5px;
+  border-radius: 6px;
+  background: #161616cc;
+}
+.mediaGrid button[aria-pressed="true"] {
+  color: #ffd471;
+}
 .page {
   min-height: calc(100dvh - 74px);
   padding: 46px clamp(28px, 5vw, 88px) 72px;
@@ -71,10 +178,12 @@
 }
 
 .card {
+  position: relative;
+  min-width: 0;
   padding: 0;
   overflow: hidden;
   border: 1px solid rgb(255 255 255 / 10%);
-  border-radius: 12px;
+  border-radius: 8px;
   color: inherit;
   background: rgb(18 27 38 / 86%);
   text-align: left;
@@ -86,10 +195,67 @@
     box-shadow 180ms ease;
 }
 
+.entry {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.more {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  color: white;
+  background: rgb(6 14 22 / 75%);
+  font-size: 19px;
+  cursor: pointer;
+}
+
+.more:hover,
+.more[aria-expanded="true"] {
+  color: #7deaf5;
+  background: #102e37;
+}
+
+.metadata,
+.dates {
+  display: flex;
+  gap: 20px;
+}
+
+.metadata {
+  justify-content: space-between;
+}
+
+.metadata span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.metadata span:last-child {
+  flex-shrink: 0;
+}
+
+.card:focus-within,
 .card:hover {
   border-color: rgb(125 234 245 / 70%);
   transform: translateY(-4px);
-  box-shadow: 0 22px 52px rgb(0 0 0 / 35%), 0 0 0 1px rgb(125 234 245 / 12%);
+  box-shadow:
+    0 22px 52px rgb(0 0 0 / 35%),
+    0 0 0 1px rgb(125 234 245 / 12%);
 }
 
 .cover {
@@ -99,11 +265,12 @@
   aspect-ratio: 16 / 9;
   overflow: hidden;
   background:
-    linear-gradient(135deg, rgb(55 202 220 / 28%), transparent 60%),
-    #172534;
+    linear-gradient(135deg, rgb(55 202 220 / 28%), transparent 60%), #172534;
 }
 
 .cover :global(img) {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -160,7 +327,9 @@
   color: #8ceef6;
   opacity: 0;
   transform: translateY(4px);
-  transition: opacity 180ms ease, transform 180ms ease;
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
 }
 
 .card:hover .enter,
@@ -171,6 +340,7 @@
 
 .cardBody {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 15px;
   padding: 15px 16px 17px;
 }

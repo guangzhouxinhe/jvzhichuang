@@ -64,6 +64,7 @@ export type CreationRecord = {
   avatarRecoverySourceCreationId?: number;
 };
 export type CreationRequest = {
+  canvas?: { id: number; nodeId: string };
   requestId: string;
   mediaType: CreationMode;
   modelId: number;
@@ -72,6 +73,7 @@ export type CreationRequest = {
   references: {
     kind: CreationReference['kind'];
     uploadSessionToken?: string;
+    canvasAssetId?: number;
     referenceId?: number;
     projectImage?: { projectId: number; resultId: number };
   }[];

@@ -99,9 +99,27 @@ public class FreeCreationService {
 
     @Transactional
     public Map<String,Object> create(Long tenantId,FreeCreationRequest request) {
-        return create(authorize(tenantId),request,null,null);
+        var context=authorize(tenantId);
+        var canvas=request.canvas();
+        if(canvas==null) return create(context,request,null,null,false);
+        var documents=jdbc.queryForList("""
+            select document from free_canvas_project where id=? and tenant_id=? and owner_id=? and deleted_at is null for update
+            """,String.class,canvas.id(),tenantId,context.userId());
+        if(documents.isEmpty()) throw invalid("画布不可用");
+        try {
+            boolean found=false;
+            for(var node:json.readTree(documents.get(0)).path("drafts"))
+                if(node.path("id").asText().equals(canvas.nodeId())) found=true;
+            if(!found) throw invalid("请先保存生成节点");
+        } catch(java.io.IOException e) { throw invalid("画布数据不可读"); }
+        var record=create(context,request,null,null,true);
+        jdbc.update("""
+            insert into free_canvas_generation(creation_id,canvas_id,node_id) values(?,?,?)
+            on duplicate key update creation_id=creation_id
+            """,record.get("id"),canvas.id(),canvas.nodeId());
+        return record;
     }
-    private Map<String,Object> create(TenantContext context,FreeCreationRequest request,Long recoverySource,JsonNode snapshot) {
+    private Map<String,Object> create(TenantContext context,FreeCreationRequest request,Long recoverySource,JsonNode snapshot,boolean privateCanvas) {
         Long tenantId=context.tenantId();validate(request);
         if(request.requestId()==null || !request.requestId().matches("[A-Za-z0-9_-]{16,100}")) throw invalid("请提供有效请求标识。");
         String hash=requestHash(request);
@@ -121,6 +139,7 @@ public class FreeCreationService {
         item.modelId=prepared.route().model().getId(); item.modelName=prepared.route().model().getName();
         item.providerCode=prepared.route().provider().getCode(); item.prompt=request.prompt().trim();
         item.avatarRecoverySourceCreationId=recoverySource;
+        item.canvasPrivate=privateCanvas;
         item.videoRequestSnapshotJson=snapshot==null?
             (prepared.audioChanges().isEmpty()?null:videoTask(prepared.route().model().getId(),item.providerCode,
                 prepared.route().model().getModelCode(),item.prompt,prepared.parameters(),prepared.references(),false,
@@ -145,7 +164,7 @@ public class FreeCreationService {
             throw invalid("原视频状态或模型已变化，无法自动恢复。");
         if(avatarRecovery==null)throw invalid("自动恢复服务不可用。");
         avatarRecovery.requireRecoveryBudget(source);
-        return ((Number)create(context,resubmission(source,requestId),sourceId,snapshot).get("id")).longValue();
+        return ((Number)create(context,resubmission(source,requestId),sourceId,snapshot,Boolean.TRUE.equals(source.canvasPrivate)).get("id")).longValue();
     }
 
     public AiPointEstimatePlan pointEstimate(Long tenantId,JsonNode data) {
@@ -235,7 +254,10 @@ public class FreeCreationService {
         if(existing!=null) return present(context,existing);
         requireAction(task,action);
         requireNewGenerationAllowed(source);
-        return create(tenantId,resubmission(source,requestId));
+        var retry=resubmission(source,requestId);
+        if(!Boolean.TRUE.equals(source.canvasPrivate)) return create(tenantId,retry);
+        validate(retry);
+        return create(context,retry,null,null,true);
     }
 
     private void validate(FreeCreationRequest request) {
@@ -384,6 +406,7 @@ public class FreeCreationService {
             +(status==null?"":RECOVERY_JOINS)+" where f.tenant_id=? and f.avatar_recovery_source_creation_id is null";
         List<Object> args=new ArrayList<>(List.of(tenantId));
         if("mine".equals(scope)) { base+=" and f.creator_id=?"; args.add(context.userId()); }
+        else { base+=" and (f.canvas_private=false or f.creator_id=?)"; args.add(context.userId()); }
         if(type!=null) {base+=" and f.media_type=?";args.add(type);}
         if(status!=null) {base+=" and "+STATUS_SQL+"=?";args.add(status);}
         if(keyword!=null && !keyword.isBlank()) { if(keyword.length()>200) throw invalid("搜索内容过长。"); base+=" and (lower(f.prompt) like ? or lower(u.nickname) like ?)"; String query="%"+keyword.toLowerCase(Locale.ROOT)+"%";args.add(query);args.add(query);}
@@ -404,7 +427,7 @@ public class FreeCreationService {
 
     public Map<String,Object> detail(Long tenantId,Long id) {
         var context=authorize(tenantId);var item=creations.selectForPresentation(id);
-        if(item==null || !context.tenantId().equals(item.tenantId))throw new BusinessException(ErrorCode.NOT_FOUND,"自由创作记录不存在。");
+        if(item==null || !context.tenantId().equals(item.tenantId) || !item.visibleTo(context.userId()))throw new BusinessException(ErrorCode.NOT_FOUND,"自由创作记录不存在。");
         return present(context,item);
     }
 
@@ -437,7 +460,7 @@ public class FreeCreationService {
         return new PresentationBatch(items,tasks,authors,references,outputs,avatarRecovery==null?Map.of():avatarRecovery.getAll(context.tenantId(),ids));
     }
     FreeCreationEntity require(TenantContext context,Long id) {
-        var item=creations.selectById(id); if(item==null || !context.tenantId().equals(item.tenantId)) throw new BusinessException(ErrorCode.NOT_FOUND,"自由创作记录不存在。");return item;
+        var item=creations.selectById(id); if(item==null || !context.tenantId().equals(item.tenantId) || !item.visibleTo(context.userId())) throw new BusinessException(ErrorCode.NOT_FOUND,"自由创作记录不存在。");return item;
     }
     public Map<String,Object> download(Long tenantId,Long id,Long outputId) {
         var context=authorize(tenantId); var output=downloadOutput(context,id,outputId);

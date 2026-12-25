@@ -84,6 +84,29 @@ public class FreeCreationMediaService {
     }
 
     private FreeCreationMediaEntity reference(TenantContext context, FreeCreationRequest.Reference request, boolean inspectMetadata) {
+        if(request.canvasAssetId()!=null) {
+            if(request.uploadSessionToken()!=null || request.referenceId()!=null || request.projectImage()!=null)
+                throw invalid("请指定唯一素材来源");
+            var asset=jdbc.queryForList("""
+                select a.upload_token,a.output_media_id,a.name,a.object_key,a.content_type,a.verified_size,a.etag
+                from free_canvas_asset a join free_canvas_project p on p.id=a.canvas_id
+                where a.id=? and a.kind=? and p.owner_id=? and p.tenant_id=?
+                """,request.canvasAssetId(),request.kind(),context.userId(),context.tenantId())
+                .stream().findFirst().orElseThrow(()->invalid("画布素材不可用"));
+            // The verified original outlives the short-lived browser upload authorization.
+            if(asset.get("verified_size") instanceof Number size) {
+                var file=new VerifiedMediaUpload((String)asset.get("upload_token"),(String)asset.get("object_key"),
+                    (String)asset.get("content_type"),size.longValue(),(String)asset.get("etag"));
+                var pinned=new FreeCreationMediaEntity();
+                pinned.tenantId=context.tenantId(); pinned.kind=request.kind(); pinned.fileName=(String)asset.get("name");
+                pinned.objectKey=file.objectKey(); pinned.mimeType=file.contentType(); pinned.fileSize=file.size();
+                pinned.format=format(pinned.mimeType); pinned.role="REFERENCE"; pinned.createdAt=LocalDateTime.now();
+                if(inspectMetadata) probeUpload(pinned,file);
+                return pinned;
+            }
+            return reference(context,new FreeCreationRequest.Reference(request.kind(),(String)asset.get("upload_token"),
+                (Long)asset.get("output_media_id")),inspectMetadata);
+        }
         boolean token=request.uploadSessionToken()!=null && !request.uploadSessionToken().isBlank();
         int sources=(token?1:0)+(request.referenceId()!=null?1:0)+(request.projectImage()!=null?1:0);
         if (sources!=1) throw invalid("参考素材必须指定上传会话、已授权素材或项目图片之一。");
@@ -107,7 +130,7 @@ public class FreeCreationMediaService {
         } else {
             result=media.selectById(request.referenceId());
             FreeCreationEntity owner=result==null?null:creations.selectById(result.creationId);
-            if (result==null || owner==null || !context.tenantId().equals(owner.tenantId)
+            if (result==null || owner==null || !context.tenantId().equals(owner.tenantId) || !owner.visibleTo(context.userId())
                 || !context.tenantId().equals(result.tenantId) || !request.kind().equals(result.kind))
                 throw new BusinessException(ErrorCode.NOT_FOUND,"参考素材不存在。");
             if ("OUTPUT".equals(result.role)) {

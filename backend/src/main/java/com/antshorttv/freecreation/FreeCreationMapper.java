@@ -8,7 +8,7 @@ public interface FreeCreationMapper extends BaseMapper<FreeCreationEntity> {
     // Provider results can contain multi-megabyte base64 images. Presentation never needs them.
     static QueryWrapper<FreeCreationEntity> presentationQuery() {
         return new QueryWrapper<FreeCreationEntity>().select("id","tenant_id","creator_id","execution_id",
-            "media_type","model_id","model_name","provider_code","prompt","parameters_json",
+            "canvas_private","media_type","model_id","model_name","provider_code","prompt","parameters_json",
             "avatar_recovery_source_creation_id","billing_call_log_id","provider_started_at","created_at");
     }
     default FreeCreationEntity selectForPresentation(Long id) {

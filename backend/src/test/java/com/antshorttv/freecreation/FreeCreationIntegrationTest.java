@@ -76,6 +76,52 @@ class FreeCreationIntegrationTest extends com.antshorttv.support.RegistrationTes
     }
     @AfterAll static void stop() {server.stop(0);}
 
+    @Test void canvasGenerationSurvivesClosedTabAndBillsOnce() throws Exception {
+        User author=register("138"+java.util.concurrent.ThreadLocalRandom.current().nextInt(10000000,100000000),"画布作者",false);
+        long tenant=team(author,"私有画布测试");
+        long model=imageModel();
+        jdbc.update("insert into team_point_account(tenant_id,balance,total_granted,total_consumed,created_at,updated_at) values (?,100,100,0,now(),now()) on duplicate key update balance=100,total_granted=100",tenant);
+        long board=postJson(author,tenant,"/api/free-canvases",Map.of("name","云端测试")).path("data").asLong();
+        String path="/api/free-canvases/"+board;
+        var draft=Map.of("id","draft-1","type","draft","data",Map.of("kind","generate-image","prompt","测试"));
+        mvc.perform(put(path+"/document").with(authenticated(author.token)).header("X-Tenant-Id",tenant)
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("revision",0,"data",Map.of("drafts",List.of(draft))))))
+            .andExpect(status().isOk());
+        var upload=data(completeMediaUpload(mvc,author.token,tenant,"参考.png","image/png",png)).path("sessionToken").asText();
+        long asset=postJson(author,tenant,path+"/assets",Map.of("token",upload,"name","参考.png","kind","IMAGE")).path("data").asLong();
+        assertThat(jdbc.update("update media_upload_session set expires_at='2001-01-01' where session_token=?",upload)).isOne();
+        var body=new HashMap<>(request(model,"测试",List.of(Map.of("kind","IMAGE","canvasAssetId",asset))));
+        body.put("canvas",Map.of("id",board,"nodeId","draft-1"));
+        var estimate=postJson(author,tenant,"/api/tenants/"+tenant+"/points/estimate",Map.of("operations",List.of(Map.of("url","/api/free-creations","data",body))));
+        assertThat(estimate.path("data").path("estimatedPoints").decimalValue()).isPositive();
+        JsonNode first=postJson(author,tenant,"/api/free-creations",body).path("data");
+        long id=first.path("id").asLong(), execution=first.path("executionId").asLong();
+        assertThat(postJson(author,tenant,"/api/free-creations",body).path("data").path("id").asLong()).isEqualTo(id);
+        assertThat(getJson(author,tenant,path).at("/data/runs/0/creationId").asLong()).isEqualTo(id);
+        assertThat(jdbc.queryForObject("select count(*) from ai_point_reservation where execution_id=?",Integer.class,execution)).isOne();
+        worker.run(execution);
+        var completed=getJson(author,tenant,"/api/free-creations/"+id).path("data");
+        assertThat(completed.path("status").asText()).as("phase %s",completed.path("phase")).isEqualTo("SUCCEEDED");
+        long output=completed.at("/outputs/0/id").asLong();
+        assertThat(output).isPositive();
+        long imported=postJson(author,tenant,path+"/outputs/"+output,Map.of()).path("data").asLong();
+        assertThat(imported).isPositive();
+        assertThat(postJson(author,tenant,path+"/outputs/"+output,Map.of()).path("data").asLong()).isEqualTo(imported);
+        var reuse=request(model,"复用",List.of(Map.of("kind","IMAGE","canvasAssetId",imported)));
+        postJson(author,tenant,"/api/tenants/"+tenant+"/points/estimate",Map.of("operations",List.of(Map.of("url","/api/free-creations","data",reuse))));
+        User peer=register("138"+java.util.concurrent.ThreadLocalRandom.current().nextInt(10000000,100000000),"画布同事",false);
+        join(tenant,peer);
+        String task="/api/tenants/"+tenant+"/production-tasks/FREE_CREATION:"+id;
+        mvc.perform(get(task+"/content").with(authenticated(peer.token))).andExpect(status().isForbidden());
+        assertThat(getJson(author,tenant,task).path("data").path("taskKey").asText()).isEqualTo("FREE_CREATION:"+id);
+        mvc.perform(get("/api/free-creations/"+id).with(authenticated(peer.token)).header("X-Tenant-Id",tenant)).andExpect(status().isNotFound());
+        assertThat(getJson(peer,tenant,"/api/free-creations?scope=team").at("/data/total").asInt(-1)).isZero();
+        long peerBoard=postJson(peer,tenant,"/api/free-canvases",Map.of("name","同事画布")).path("data").asLong();
+        mvc.perform(post("/api/free-canvases/"+peerBoard+"/outputs/"+output).with(authenticated(peer.token)).header("X-Tenant-Id",tenant)).andExpect(status().isNotFound());
+        assertThat(jdbc.queryForObject("select status from ai_point_reservation where execution_id=?",String.class,execution)).isEqualTo("SETTLED");
+        assertThat(jdbc.queryForObject("select balance from team_point_account where tenant_id=?",BigDecimal.class,tenant)).isEqualByComparingTo("99");
+    }
+
     @Test void generatesAndBillsOnceAndSupportsTeamReuseWithoutProjectOrPermissionLeaks() throws Exception {
         User author=register("13800781001","自由作者",false);User colleague=register("13800781002","团队作者",false);User member=register("13800781003","普通成员",false);
         long tenant=team(author,"自由创作测试团队");join(tenant,colleague);join(tenant,member);long other=team(author,"隔离团队");
@@ -266,6 +312,63 @@ class FreeCreationIntegrationTest extends com.antshorttv.support.RegistrationTes
             server.removeContext(submitPath);
             server.removeContext(pollPath);
         }
+    }
+
+    @Test void canvasVideoProviderFailureReleasesReservationAndDoesNotResubmit() throws Exception {
+        var counts = new AtomicInteger();
+        var oldBase = ReflectionTestUtils.getField(gptProto,"base");
+        var oldKey = ReflectionTestUtils.getField(gptProto,"key");
+        var endpoint = java.net.URI.create("http://127.0.0.1:"+server.getAddress().getPort()+"/api/fail/");
+        String submitPath="/api/fail/doubao/"+GptProtoVideoProviderAdapter.SEEDANCE_25+"/text-to-video";
+        String pollPath="/api/fail/predictions/canvas-failed/result";
+        server.createContext(submitPath, exchange -> {
+            counts.incrementAndGet();
+            exchange.getRequestBody().readAllBytes();
+            sendJson(exchange,"{\"code\":200,\"data\":{\"id\":\"canvas-failed\",\"status\":\"created\"}}");
+        });
+        server.createContext(pollPath, exchange -> sendJson(exchange,
+            "{\"code\":200,\"data\":{\"id\":\"canvas-failed\",\"status\":\"failed\",\"error\":\"invalid parameter: video editing\"}}"));
+        ReflectionTestUtils.setField(gptProto,"base",endpoint);
+        ReflectionTestUtils.setField(gptProto,"key","offline-canvas-failure-key");
+        try {
+            User user=register("138"+java.util.concurrent.ThreadLocalRandom.current().nextInt(10000000,100000000),"画布失败作者",true);
+            long tenant=team(user,"画布失败测试团队");
+            jdbc.update("insert into team_point_account(tenant_id,balance,total_granted,total_consumed,created_at,updated_at) values (?,100,100,0,now(),now())",tenant);
+            long model=jdbc.queryForObject("select id from ai_model where code='GPTPROTO_SEEDANCE_2_5'",Long.class);
+            jdbc.update("update ai_model set status='ENABLED' where id=?",model);
+            jdbc.update("update ai_model_capability set status='ENABLED' where model_id=? and capability='VIDEO_GENERATION'",model);
+            ModelBillingTestSupport.publish(jdbc,model,"VIDEO_SECOND",BigDecimal.ONE,BigDecimal.ONE);
+            ModelBillingTestSupport.publish(jdbc,model,"CALL",BigDecimal.ONE,BigDecimal.ZERO);
+            JsonNode item=postJson(user,tenant,"/api/free-creations",Map.of(
+                "requestId",UUID.randomUUID().toString(),"mediaType","VIDEO","modelId",model,
+                "prompt","画布视频失败测试","parameters",Map.of("durationSeconds",5,"resolution","720p","aspectRatio","16:9"),
+                "canvas",Map.of("id",createCanvas(user,tenant),"nodeId","draft-video"))).path("data");
+            long id=item.path("id").asLong(), execution=item.path("executionId").asLong();
+            dispatcher.dispatchOnce();
+            awaitState(execution,"PENDING","QUERY");
+            jdbc.update("update ai_execution_task set next_run_at=now() where id=?",execution);
+            dispatcher.dispatchOnce();
+            awaitState(execution,"FAILED","QUERY");
+            assertThat(counts.get()).isOne();
+            assertThat(getJson(user,tenant,"/api/free-creations/"+id).path("data").path("status").asText()).isEqualTo("FAILED");
+            assertThat(jdbc.queryForObject("select status from ai_point_reservation where execution_id=?",String.class,execution)).isEqualTo("RELEASED");
+            assertThat(jdbc.queryForObject("select balance from team_point_account where tenant_id=?",BigDecimal.class,tenant)).isEqualByComparingTo("100");
+            assertThat(jdbc.queryForObject("select count(*) from free_canvas_generation where creation_id=?",Integer.class,id)).isOne();
+        } finally {
+            ReflectionTestUtils.setField(gptProto,"base",oldBase);
+            ReflectionTestUtils.setField(gptProto,"key",oldKey);
+            server.removeContext(submitPath);
+            server.removeContext(pollPath);
+        }
+    }
+
+    private long createCanvas(User user,long tenant) throws Exception {
+        long board=postJson(user,tenant,"/api/free-canvases",Map.of("name","失败测试画布")).path("data").asLong();
+        var draft=Map.of("id","draft-video","type","draft","data",Map.of("kind","generate-video","prompt","测试"));
+        mvc.perform(put("/api/free-canvases/"+board+"/document").with(authenticated(user.token)).header("X-Tenant-Id",tenant)
+            .contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsBytes(Map.of("revision",0,"data",Map.of("drafts",List.of(draft))))))
+            .andExpect(status().isOk());
+        return board;
     }
 
     private static void sendJson(com.sun.net.httpserver.HttpExchange exchange,String response) throws java.io.IOException {

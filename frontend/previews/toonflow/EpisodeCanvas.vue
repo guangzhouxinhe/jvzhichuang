@@ -28,7 +28,7 @@ import { useCanvasHistory } from './vendor/canvas/useCanvasHistory.mjs';
 import { readClipboardNodes, writeClipboardNodes } from './vendor/canvas/nodeClipboard.mjs';
 import { createSceneDocument } from './vendor/truman/sceneDocument';
 
-const props = defineProps({ episode: { type: Object, required: true }, layout: Object, integrated: Boolean, projectId: Number, loadAssets: Function,
+const props = defineProps({ episode: { type: Object, required: true }, layout: Object, integrated: Boolean, projectId: Number, loadAssets: Function, cloudUrls: Object,
   chain: Boolean, bindVideo: Function, chooseNode: Function, editVoice: Function, origins: Object, voiceRevision: Number, onToggleView: Function, loadVoice: Function, loadVideoVersions: Function, loadVideoTask: Function, loadEpisodeVideo: Function,
   uploadAssets: Function, changeShotReference: Function, saveMaterial: Function, openVideoFrame: Function, openVideoAudio: Function, addedMedia: Object,
   loadCreationModels: Function, submitCreation: Function, loadCreation: Function, saveCreationImage: Function, downloadCreation: Function, downloadVideo: Function });
@@ -61,14 +61,16 @@ const detached = Array.isArray(saved.detached) ? saved.detached.filter(node => n
 const notes = Array.isArray(saved?.notes) ? saved.notes.filter((node) => node?.type === 'note'
   && typeof node.id === 'string' && node.id.startsWith('note-') && validPosition(node.position)
   && typeof node.data?.text === 'string') : [];
+const freeBoard = props.integrated && !props.projectId;
+const localAssets = !props.integrated;
+const validMedia = data => freeBoard ? data?.reference?.resourceType === 'FREE_CANVAS' && Number.isSafeInteger(data.reference.id)
+  : validAssetReference(data?.reference) || localMedia(data);
 const assets = Array.isArray(saved?.assets) ? saved.assets.filter((node) => node?.type === 'asset'
   && typeof node.id === 'string' && node.id.startsWith('asset-') && validPosition(node.position)
-  && typeof node.data?.name === 'string' && (validAssetReference(node.data.reference) || localMedia(node.data))) : [];
+  && typeof node.data?.name === 'string' && validMedia(node.data)) : [];
 const draftTitles = { 'generate-audio': '音频生成', 'generate-image': '图片生成', 'generate-video': '视频生成', scene: '白模预演TrumanMap' };
 const drafts = Array.isArray(saved?.drafts) ? saved.drafts.filter(node => node?.type === 'draft' &&
   typeof node.id === 'string' && validPosition(node.position) && Object.hasOwn(draftTitles, node.data?.kind)) : [];
-const freeBoard = props.integrated && !props.projectId;
-const localAssets = !props.integrated || freeBoard;
 function localMedia(data) {
   return Boolean(localAssets && typeof data?.url === 'string' && /^data:(image|video|audio)\/[\w.+-]+;base64,/.test(data.url) &&
     Object.hasOwn(mediaKinds, data.kind));
@@ -203,6 +205,7 @@ const picking = ref(null);
 const addButton = ref(null);
 const fileInput = ref(null);
 const uploading = ref(false);
+const failedFiles = shallowRef([]);
 const uploadStatus = ref('');
 const fileTypes = { IMAGE: 'image/jpeg,image/png,image/webp', VIDEO: 'video/mp4,video/quicktime,video/webm', AUDIO: 'audio/mpeg,audio/wav,.mp3,.wav' };
 const referenceBusy = ref(false);
@@ -221,9 +224,19 @@ let alive = true;
 const creationMode = data => data.kind === 'generate-image' ? 'IMAGE' : data.kind === 'generate-video' ? 'VIDEO' : null;
 const modelsFor = data => creationModels.value.filter(model => model.serviceType === creationMode(data) && model.configStatus !== 'invalid');
 const modelFor = data => modelsFor(data).find(model => model.id === Number(data.model)) ?? modelsFor(data).find(model => model.isDefault) ?? modelsFor(data)[0];
-const countOptions = model => model?.providerCode?.toLowerCase() === 'openai' ? [1] : [1, 2, 4];
+const countOptions = model => model?.imageOptions || model?.providerCode?.toLowerCase() === 'openai' ? [1] : [1, 2, 4];
+const imageQuality = { auto: '自动画质', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高' };
+const imageSizes = model => model.providerCode === 'ANTV_IMAGE_4K' ? ['4K'] : ['STANDARD', '2K', '4K'];
+function imageParams(model, data) {
+  if (!freeBoard || !model.imageOptions) return {};
+  const sizes = imageSizes(model);
+  return { resolution: sizes.includes(data.imageSize) ? data.imageSize : sizes[0],
+    quality: data.imageQuality ?? (Object.hasOwn(imageQuality, model.quality) ? model.quality : 'auto') };
+}
 function updateModel(data, id) {
   data.model = id;
+  delete data.imageQuality;
+  delete data.imageSize;
   const model = modelFor(data);
   data.quality = model?.resolutions[0] ?? '';
   data.seconds = model?.duration?.min;
@@ -295,7 +308,7 @@ function insertReference(id, data, item) {
 }
 function creationOutput(node) {
   if (node?.type !== 'draft' || !creationMode(node.data)) return null;
-  const wanted = selectedOutputs.value[node.id];
+  const wanted = freeBoard ? node.data.selectedOutputId : selectedOutputs.value[node.id];
   const results = (node.data.runs ?? []).flatMap(run => (creationRecords.value[run]?.outputs ?? [])
     .map(output => ({ run, output }))).filter(({ output }) => output.previewUrl || output.thumbnailUrl);
   const result = results.find(({ output }) => output.id === wanted) ?? results[0];
@@ -305,6 +318,11 @@ function creationOutput(node) {
     preview: output.previewUrl || output.thumbnailUrl, thumbnail: output.thumbnailUrl };
 }
 function shownOutput(id, data) { return creationOutput({ id, type: 'draft', data }); }
+function chooseOutput(id, data, outputId) {
+  if (!freeBoard) { selectedOutputs.value[id] = outputId; return; }
+  data.selectedOutputId = outputId;
+  changed();
+}
 async function downloadOutput(result) {
   if (!result || !props.downloadCreation || resultSaving.value) return;
   resultSaving.value = true;
@@ -317,6 +335,7 @@ function creationStatus(id) {
   return ({ QUEUED: '排队中', RUNNING: '生成中', SUCCEEDED: '已完成', FAILED: '失败', CANCELED: '已取消' })[creationRecords.value[id]?.status] || '读取中';
 }
 function canUseCreationReference(reference) {
+  if (freeBoard) return reference?.resourceType === 'FREE_CANVAS';
   return Boolean(props.projectId && reference?.kind === 'IMAGE' && reference.resourceType === 'AI_IMAGE_RESULT');
 }
 function rememberRun(id, record) {
@@ -345,22 +364,27 @@ async function generate(id, data) {
   operationError.value = '';
   pendingCreations.value[id] = true;
   try {
+    if (freeBoard) persist();
     const record = await props.submitCreation({
+      ...(freeBoard ? { canvas: { id: props.episode.canvasId, nodeId: id } } : {}),
       requestId: crypto.randomUUID(), mediaType, modelId: model.id, prompt: generationPrompt(id, data),
       parameters: {
         aspectRatio: data.ratio,
         ...(mediaType === 'VIDEO' ? {
           ...(model.resolutions.length ? { resolution: model.resolutions.includes(data.quality) ? data.quality : model.resolutions[0] } : {}),
           ...(model.duration ? { durationSeconds: data.seconds ?? model.duration.min } : {}),
-        } : { count: countOptions(model).includes(data.count) ? data.count : 1 }),
+        } : { count: countOptions(model).includes(data.count) ? data.count : 1, ...imageParams(model, data) }),
       },
-      references: inputs.map(item => canUseCreationReference(item.reference)
+      references: inputs.map(item => freeBoard
+        ? { kind: item.kind, ...(item.outputId ? { referenceId: item.outputId } : { canvasAssetId: item.reference?.id }) }
+        : canUseCreationReference(item.reference)
         ? { kind: 'IMAGE', projectImage: { projectId: props.projectId, resultId: item.reference.id } }
         : { kind: item.kind, file: item.file, name: item.name }),
     });
     if (!alive) return;
     rememberRun(record.id, record);
     delete selectedOutputs.value[id];
+    if (freeBoard) delete data.selectedOutputId;
     data.runs = [record.id, ...(data.runs ?? []).filter(run => run !== record.id)].slice(0, 20);
     persist();
   } catch (error) { operationError.value = error.message || '提交生成失败'; }
@@ -439,6 +463,7 @@ function snapshot() {
   const moved = props.chain ? grid.value.filter(({ id, position }) => positions[id]
     && (position.x !== positions[id].x || position.y !== positions[id].y)).map(node => node.id) : [];
   return { positions,
+    ...(freeBoard ? { viewport: { ...flow.viewport.value } } : {}),
     notes: storeNodes('note'), assets: storeNodes('asset'), drafts: storeNodes('draft'),
     edges: edges.value.map(({ id, source, target, sourceHandle, targetHandle }) => ({ id, source, target, sourceHandle, targetHandle })),
     ...(props.chain ? { gridLeft, captures: [...captures.value], pinned: moved, referenceLinks: { ...referenceLinks.value }, disconnected: [...disconnected.value],
@@ -549,7 +574,7 @@ function addNode(type, data, at = menuPosition) {
   return node;
 }
 function addMediaBeside({ reference, name, from }) {
-  if (!validAssetReference(reference) || typeof name !== 'string') return;
+  if (!(freeBoard ? validMedia({ reference }) : validAssetReference(reference)) || typeof name !== 'string') return;
   const nearby = from ? flow.findNode(from) : undefined;
   const offset = nodes.value.filter(node => node.data?.origin === from && from).length;
   return addNode('asset', { reference, name, ...(from ? { origin: from } : {}) },
@@ -582,7 +607,8 @@ async function saveMark(file) {
     changed();
   } finally { history.end(); }
 }
-watch(() => props.addedMedia, item => { if (props.chain && item?.frameId && item.from?.startsWith('video-')) {
+watch(() => props.addedMedia, item => { if (freeBoard && validMedia(item)) selectAsset(item);
+else if (props.chain && item?.frameId && item.from?.startsWith('video-')) {
   captures.value = [...new Set([...captures.value, item.frameId])];
   changed();
 } else if (item) addMediaBeside(item); });
@@ -645,7 +671,10 @@ function copyNodes(items) {
   const selectedIds = new Set(items.map(node => node.id));
   const data = items.filter(isManual).map(({ id, type, position, data }) => {
     const copy = { ...data };
-    if (type === 'draft') delete copy.runs;
+    if (type === 'draft') {
+      delete copy.runs;
+      delete copy.selectedOutputId;
+    }
     return { id, type, position, data: copy };
   });
   clipboard.value = JSON.parse(JSON.stringify({ nodes: data, edges: edges.value.filter(edge => selectedIds.has(edge.source) && selectedIds.has(edge.target)) }));
@@ -653,7 +682,7 @@ function copyNodes(items) {
 function validClipboardNode(node) {
   if (!isManual(node) || typeof node.id !== 'string' || !validPosition(node.position) || !node.data) return false;
   if (node.type === 'note') return typeof node.data.text === 'string';
-  if (node.type === 'asset') return validAssetReference(node.data.reference) || localMedia(node.data);
+  if (node.type === 'asset') return validMedia(node.data);
   return Object.hasOwn(draftTitles, node.data.kind) && typeof node.data.prompt === 'string' && !node.data.runs;
 }
 function pasteNodes(data, at) {
@@ -827,16 +856,32 @@ async function upload(event) {
   picking.value = null;
   await addFiles(files, event.target.dataset.kind);
 }
-async function addFiles(files, expectedKind) {
+function dragFiles(event) {
+  if (!freeBoard || !event.dataTransfer?.types.includes('Files')) return;
+  event.preventDefault();
+  if (event.type !== 'drop' || !event.dataTransfer.files.length) return;
+  const at = flow.screenToFlowCoordinate({ x: event.clientX, y: event.clientY });
+  void addFiles(Array.from(event.dataTransfer.files), undefined, at, null);
+}
+async function retryFiles() {
+  const pending = failedFiles.value;
+  failedFiles.value = [];
+  for (const item of pending) {
+    if (!alive) break;
+    await addFiles([item.file], item.expectedKind, item.at, item.replacing);
+  }
+}
+async function addFiles(files, expectedKind, at = menuPosition, replacing = replaceAssetId) {
   if (uploading.value) return;
-  const at = menuPosition;
-  const replacing = replaceAssetId;
+  let added = 0;
   uploading.value = true;
   operationError.value = '';
   arrangeError.value = '';
   history.begin();
   try {
     for (const [index, file] of files.entries()) {
+      const location = at && { x: at.x + (index % 3) * 340, y: at.y + Math.floor(index / 3) * 300 };
+      try {
       const kind = file.type.split('/')[0].toUpperCase();
       if (expectedKind && kind !== expectedKind) throw new Error(`请上传${mediaKinds[expectedKind].label}文件。`);
       if (!Object.hasOwn(mediaKinds, kind)) throw new Error('请选择图片、视频或音频文件。');
@@ -859,11 +904,18 @@ async function addFiles(files, expectedKind) {
       if (!alive) return;
       const existing = nodes.value.find(node => node.id === replacing);
       if (existing) existing.data = data;
-      else if (!replacing) addNode('asset', data, at && { x: at.x + (index % 3) * 340, y: at.y + Math.floor(index / 3) * 300 });
+      else if (!replacing) addNode('asset', data, location);
       else throw new Error('原节点已删除，素材已保存到项目中。');
       persist();
+      added++;
+      } catch (error) {
+        if (!alive) return;
+        if (!freeBoard || (replacing && !flow.findNode(replacing))) throw error;
+        failedFiles.value = [...failedFiles.value, { file, expectedKind, at: location ?? null, replacing: replacing ?? null,
+          reason: error?.message || '上传失败' }];
+      }
     }
-    showMessage(replacing ? '素材已替换' : `已添加 ${files.length} 个素材`);
+    if (added) showMessage(replacing ? '素材已替换' : `已添加 ${added} 个素材`);
   } catch (error) { operationError.value = error.message || '上传素材失败'; }
   finally { replaceAssetId = undefined; uploading.value = false; uploadStatus.value = ''; history.end(); }
 }
@@ -961,6 +1013,11 @@ async function command(action) {
 }
 function media(node) {
   if (node?.type !== 'asset') return null;
+  if (freeBoard) {
+    const ref = node.data.reference;
+    const preview = props.cloudUrls?.[ref?.id];
+    return preview ? { kind: ref.kind, preview, thumbnail: ref.kind === 'IMAGE' ? preview : '' } : null;
+  }
   if (localMedia(node.data)) return { kind: node.data.kind, preview: node.data.url };
   const urls = assetUrls(props.projectId, node.data.reference);
   return urls && { ...urls, kind: node.data.reference.kind };
@@ -997,13 +1054,14 @@ onBeforeUnmount(() => clearTimeout(messageTimer));
 </script>
 
 <template>
-  <div class="episode-canvas dark" @keydown="keydown">
+  <div class="episode-canvas dark" @keydown="keydown" @dragover="dragFiles" @drop="dragFiles">
     <VueFlow :id="viewId" v-model:nodes="nodes" :edges="displayedEdges" :class="{ 'hide-edges': !showEdges }"
       :min-zoom="chain ? 0.05 : 0.2" :max-zoom="8" :snap-to-grid="snap" :snap-grid="[16, 16]" :pan-on-drag="mouseMode === 'hand' ? [0, 1] : [1]"
       :selection-on-drag="mouseMode === 'box'" :nodes-draggable="mouseMode !== 'hand'" :elements-selectable="mouseMode !== 'hand'"
       :delete-key-code="null" :connection-mode="ConnectionMode.Strict" :default-edge-options="defaultEdgeOptions"
       :edges-updatable="false" :edges-focusable="false" :elevate-edges-on-select="false"
-      fit-view-on-init :fit-view-options="{ maxZoom: 1 }" @edge-click="showEdgeDisconnect"
+      :fit-view-on-init="!freeBoard" :default-viewport="freeBoard ? saved.viewport ?? {x: 0, y: 0, zoom: 1} : undefined"
+      @move-end="freeBoard && persist()" :fit-view-options="{ maxZoom: 1 }" @edge-click="showEdgeDisconnect"
       @connect="connect" @node-drag-start="dragStart" @node-drag-stop="dragStop"
       @selection-drag-start="dragStart" @selection-drag-stop="dragStop"
       @pane-context-menu="openMenu($event)" @node-context-menu="onNodeMenu"
@@ -1135,7 +1193,7 @@ onBeforeUnmount(() => clearTimeout(messageTimer));
               @sort="sortReferences(id, $event)"
               @preview="mediaPreview = $event" @reorder="(from, to) => reorderReference(id, from, to)" />
             <textarea :id="`toon-prompt-${id}`" v-model="data.prompt" aria-label="生成提示词"
-              maxlength="2000" placeholder="输入提示词…" @input="persist" @blur="changed" />
+              :maxlength="freeBoard ? undefined : 2000" placeholder="输入提示词…" @input="persist" @blur="changed" />
             <small v-if="data.kind === 'generate-audio'" class="toon-chain-warning">未接入独立音频生成</small>
             <small v-else-if="!submitCreation" class="toon-chain-warning">请在项目画布生成</small>
             <div v-else class="toon-draft-fields nodrag nopan">
@@ -1144,7 +1202,15 @@ onBeforeUnmount(() => clearTimeout(messageTimer));
                   <option v-for="model in modelsFor(data)" :key="model.id" :value="model.id">{{ model.name }}</option>
                 </select>
                 <select v-model="data.ratio" aria-label="画幅" @change="changed"><option>16:9</option><option>9:16</option><option>1:1</option></select>
-                <select v-if="modelFor(data).resolutions.length" v-model="data.quality" aria-label="分辨率" @change="changed">
+                <template v-if="freeBoard && data.kind === 'generate-image' && modelFor(data).imageOptions">
+                  <select :value="imageParams(modelFor(data),data).quality" aria-label="画质" @change="data.imageQuality = $event.target.value; changed()">
+                    <option v-for="(label, value) in imageQuality" :key="value" :value="value">{{ label }}</option>
+                  </select>
+                  <select :value="imageParams(modelFor(data),data).resolution" aria-label="分辨率" @change="data.imageSize = $event.target.value; changed()">
+                    <option v-for="size in imageSizes(modelFor(data))" :key="size" :value="size">{{ size === 'STANDARD' ? '标准' : size }}</option>
+                  </select>
+                </template>
+                <select v-else-if="modelFor(data).resolutions.length" v-model="data.quality" aria-label="分辨率" @change="changed">
                   <option disabled value="">默认分辨率</option>
                   <option v-for="resolution in modelFor(data).resolutions" :key="resolution">{{ resolution }}</option>
                 </select>
@@ -1163,7 +1229,7 @@ onBeforeUnmount(() => clearTimeout(messageTimer));
                 <small>任务 #{{ run }} · {{ creationStatus(run) }}</small>
                 <small v-if="creationRecords[run]?.errorMessage" class="toon-chain-warning">{{ creationRecords[run].errorMessage }}</small>
                 <button v-for="output in creationRecords[run]?.outputs" :key="output.id" type="button"
-                  :aria-pressed="shownOutput(id, data)?.outputId === output.id" @click="selectedOutputs[id] = output.id">
+                  :aria-pressed="shownOutput(id, data)?.outputId === output.id" @click="chooseOutput(id, data, output.id)">
                   <img v-if="output.thumbnailUrl" :src="output.thumbnailUrl" alt="" loading="lazy" /> 结果 #{{ output.id }}
                 </button>
               </section>
@@ -1197,13 +1263,18 @@ onBeforeUnmount(() => clearTimeout(messageTimer));
         <span>{{ episode.projectName ?? '破晓之后' }}</span>
         <template v-if="!freeBoard"><i /><span>第 {{ episode.number ?? episode.id }} 集</span></template>
       </Panel>
-      <Panel position="top-center" class="toon-pill toon-mode">
+      <Panel v-if="!freeBoard" position="top-center" class="toon-pill toon-mode">
         <span><IconSitemap :size="17" /> {{ chain ? '分镜链路' : '画布' }}</span>
         <button v-if="onToggleView" type="button" @click="async () => { if (!chooseNode || await chooseNode()) onToggleView() }">{{ chain ? '查看原画布' : '返回分镜链路' }}</button>
         <template v-if="chain && !freeBoard"><small v-if="compositionStatus" role="status">{{ compositionStatus }}</small><button type="button" @click="refreshComposition">刷新成片</button></template>
       </Panel>
       <Panel v-if="storageError" position="top-right" role="alert">浏览器存储不足，画布布局暂未保存</Panel>
       <Panel v-else-if="uploading" position="top-right" class="toon-pill" role="status">{{ uploadStatus }}</Panel>
+      <Panel v-else-if="failedFiles.length" position="top-right" class="toon-pill toon-upload-errors" role="alert">
+        <span :title="failedFiles.map(item => `${item.file.name}：${item.reason}`).join('\n')">{{ failedFiles.length }} 项失败 · {{ failedFiles[0].reason }}</span>
+        <button type="button" @click="retryFiles">重试失败项</button>
+        <button type="button" aria-label="忽略上传失败项" @click="failedFiles = []">×</button>
+      </Panel>
       <Panel v-else-if="arrangeError || operationError" position="top-right" class="toon-pill" role="alert">{{ arrangeError || operationError }}</Panel>
       <Panel v-else-if="canvasMessage" position="top-right" class="toon-pill" role="status">{{ canvasMessage }}</Panel>
       <Panel position="bottom-left" class="toon-pill toon-tools">

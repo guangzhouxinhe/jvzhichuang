@@ -25,6 +25,7 @@ export type ReferenceDraft = {
   percent: number;
   uploadSessionToken?: string;
   referenceId?: number;
+  canvasAssetId?: number;
   projectImage?: { projectId: number; resultId: number };
   error?: string;
   durationSeconds?: number;

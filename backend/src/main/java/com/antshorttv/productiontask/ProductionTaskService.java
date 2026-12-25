@@ -74,10 +74,19 @@ public class ProductionTaskService {
         return new Access(c,team,menus);
     }
 
+    private static final String CANVAS_VISIBILITY = """
+        and (t.type <> 'FREE_CREATION' or t.created_by=:user or not exists
+            (select 1 from free_creation fc where fc.id=t.id and fc.tenant_id=t.tenant_id and fc.canvas_private=true))
+        """;
+
     private Predicate predicate(Access a,ProductionTaskQuery q) {
         Map<String,Object> p=new HashMap<>(); p.put("tenant",a.context.tenantId());
         StringBuilder where=new StringBuilder(" t.tenant_id=:tenant");
-        if (q.effectiveScope().equals("team")) { if(!a.team) throw denied(); }
+        if (q.effectiveScope().equals("team")) {
+            if(!a.team) throw denied();
+            where.append(" ").append(CANVAS_VISIBILITY);
+            p.put("user",a.context.userId());
+        }
         else {
             if(q.creatorId()!=null && !q.creatorId().equals(a.context.userId())) throw denied();
             where.append(" and t.created_by=:user"); p.put("user",a.context.userId());
@@ -135,8 +144,8 @@ public class ProductionTaskService {
     Map<String,Object> requireRow(Access a,String key) {
         String[] parts=key.split(":",-1);
         if(parts.length!=2 || !ProductionTaskSources.TYPES.contains(parts[0]) || !parts[1].matches("[1-9][0-9]{0,17}")) throw invalid();
-        List<Map<String,Object>> rows=sql.queryForList("select t.* from ("+ProductionTaskSources.ALL+") t where t.tenant_id=:tenant and t.type=:type and t.id=:id",
-            Map.of("tenant",a.context.tenantId(),"type",parts[0],"id",Long.parseLong(parts[1])));
+        List<Map<String,Object>> rows=sql.queryForList("select t.* from ("+ProductionTaskSources.ALL+") t where t.tenant_id=:tenant and t.type=:type and t.id=:id "+CANVAS_VISIBILITY,
+            Map.of("tenant",a.context.tenantId(),"type",parts[0],"id",Long.parseLong(parts[1]),"user",a.context.userId()));
         if(rows.size()!=1) throw denied();
         Map<String,Object> row=rows.get(0);
         // Free creations are shared with all active team members in their business page too.

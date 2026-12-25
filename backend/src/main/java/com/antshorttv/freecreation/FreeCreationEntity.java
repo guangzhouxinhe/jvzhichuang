@@ -8,6 +8,11 @@ public class FreeCreationEntity {
     @TableId(type = IdType.AUTO) public Long id;
     public Long tenantId;
     public Long creatorId;
+    public Boolean canvasPrivate;
+
+    boolean visibleTo(Long userId) {
+        return !Boolean.TRUE.equals(canvasPrivate) || userId.equals(creatorId);
+    }
     public Long executionId;
     public String requestId;
     public String requestHash;

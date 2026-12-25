@@ -23,8 +23,8 @@ public final class ModelBillingTestSupport {
             jdbc.update("""
                 insert into ai_model_price_version
                   (model_id, version_no, status, effective_from, published_at, created_at)
-                values (?, 1, 'PUBLISHED', dateadd('hour', -1, now()), now(), now())
-                """, modelId);
+                values (?, 1, 'PUBLISHED', ?, now(), now())
+                """, modelId, java.time.LocalDateTime.now().minusHours(1));
             costVersionId = jdbc.queryForObject(
                 "select max(id) from ai_model_price_version where model_id = ?", Long.class, modelId
             );
@@ -47,8 +47,8 @@ public final class ModelBillingTestSupport {
             jdbc.update("""
                 insert into ai_model_point_price_version
                   (model_id, version_no, status, effective_from, published_at, created_at)
-                values (?, 1, 'PUBLISHED', dateadd('hour', -1, now()), now(), now())
-                """, modelId);
+                values (?, 1, 'PUBLISHED', ?, now(), now())
+                """, modelId, java.time.LocalDateTime.now().minusHours(1));
             pointVersionId = jdbc.queryForObject(
                 "select max(id) from ai_model_point_price_version where model_id = ?", Long.class, modelId
             );

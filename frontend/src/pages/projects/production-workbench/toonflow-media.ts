@@ -26,6 +26,7 @@ type CanvasCreationReference = CreationRequest['references'][number] & { file?: 
 export type CanvasCreation = Omit<CreationRequest, 'references'> & { references: CanvasCreationReference[] };
 
 export function canvasCreation(signal: AbortSignal, projectId?: number) {
+  const unconfirmed = new Map<string, string>();
   return {
     loadCreationModels: () => loadCreationModels(signal),
     submitCreation: async (data: CanvasCreation) => {
@@ -38,7 +39,16 @@ export function canvasCreation(signal: AbortSignal, projectId?: number) {
       }
       const error = draftError(draft, model);
       if (error) throw new Error(error);
-      return createCreation(requestFromDraft(draft, data.mediaType, data.requestId), signal);
+      const body = requestFromDraft(draft, data.mediaType, data.requestId);
+      if (projectId || !data.canvas) return createCreation(body, signal);
+      body.canvas = data.canvas;
+      // The server may have reserved points even if the response never reached this tab.
+      const key = JSON.stringify({ ...body, requestId: undefined });
+      body.requestId = unconfirmed.get(key) ?? body.requestId;
+      unconfirmed.set(key, body.requestId);
+      const record = await createCreation(body, signal);
+      unconfirmed.delete(key);
+      return record;
     },
     loadCreation: (id: number) => getCreation(id, signal),
     downloadCreation: (id: number, outputId: number) => getCreationDownload(id, outputId, signal),
@@ -49,12 +59,13 @@ export async function creationReference(projectId: number | undefined, ref: Canv
   const kind = ref.kind.toLowerCase() as ReferenceDraft['kind'];
   const name = ref.name || `参考素材 ${index + 1}`;
   const entry = { id: String(index), kind, name, status: 'complete' as const, percent: 100 };
+  if (!projectId && ref.canvasAssetId) return { ...entry, canvasAssetId: ref.canvasAssetId };
+  if (!projectId && ref.referenceId) return { ...entry, referenceId: ref.referenceId };
   if (projectId && ref.projectImage) return { ...entry, projectImage: ref.projectImage };
   const url = new URL(ref.file || '', location.origin);
   const projectPath = `/api/projects/${projectId}/`;
-  const localFile = !projectId && /^data:(image|video|audio)\/[\w.+-]+;base64,/.test(url.href);
-  if (!localFile && (url.origin !== location.origin || !(projectId && url.pathname.startsWith(projectPath)
-    || /^\/api\/free-creations\/\d+\/outputs\/\d+\/download-file$/.test(url.pathname)))) {
+  if (url.origin !== location.origin || !(projectId && url.pathname.startsWith(projectPath)
+    || /^\/api\/free-creations\/\d+\/outputs\/\d+\/download-file$/.test(url.pathname))) {
     throw new Error(`无法读取「${name}」原文件，请重新选择素材。`);
   }
   const match = url.pathname.slice(projectPath.length).match(/^ai-image-results\/(\d+)\/(?:display|download|thumbnail)$/);

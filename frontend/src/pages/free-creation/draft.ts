@@ -83,7 +83,7 @@ export function draftError(
     draft.references.some(
       (item) =>
         item.status !== 'complete' ||
-        (!item.uploadSessionToken && !item.referenceId && !item.projectImage),
+        (!item.uploadSessionToken && !item.referenceId && !item.projectImage && !item.canvasAssetId),
     )
   )
     return '请等待所有参考素材上传并完成校验，失败或暂停的素材请重试或移除';
@@ -177,7 +177,7 @@ export function requestFromDraft(
     parameters: { ...draft.parameters },
     references: draft.references.map((item) => ({
       kind: item.kind.toUpperCase() as 'IMAGE' | 'VIDEO' | 'AUDIO',
-      ...(item.referenceId
+      ...(item.canvasAssetId ? { canvasAssetId: item.canvasAssetId } : item.referenceId
         ? { referenceId: item.referenceId }
         : item.projectImage
           ? { projectImage: item.projectImage }
