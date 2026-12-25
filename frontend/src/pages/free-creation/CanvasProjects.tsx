@@ -3,13 +3,16 @@ import { Empty } from 'antd';
 import { useEffect, useState } from 'react';
 import styles from './canvas-projects.module.css';
 
+type View = { drafts?: unknown[]; notes?: unknown[]; assets?: unknown[]; edges?: unknown[] };
+export type BoardLayout = View & { chainLayout?: View };
 type CanvasBoard = {
   name: string;
-  nodes?: unknown[];
+  layout?: BoardLayout;
+  nodes?: { id: string; position: { x: number; y: number }; data: { video?: boolean; text?: string } }[];
   edges?: unknown[];
 };
 
-const readBoards = (storageKey: string): CanvasBoard[] => {
+export const readBoards = (storageKey: string): CanvasBoard[] => {
   try {
     const value = JSON.parse(localStorage.getItem(storageKey) || 'null');
     return Array.isArray(value) && value.length ? value : [];
@@ -17,6 +20,21 @@ const readBoards = (storageKey: string): CanvasBoard[] => {
     return [];
   }
 };
+
+export function boardLayout(board: CanvasBoard): BoardLayout {
+  if (board.layout) return board.layout;
+  const drafts = board.nodes?.map(({ id, position, data }) => ({
+    id, position, type: 'draft',
+    data: { kind: data.video ? 'generate-video' : 'generate-image', prompt: data.text || '', ratio: '16:9' },
+  }));
+  return { chainLayout: { drafts, edges: board.edges } };
+}
+
+function nodeCount(board: CanvasBoard) {
+  if (!board.layout) return board.nodes?.length || 0;
+  return [board.layout, board.layout.chainLayout].reduce((count, view) =>
+    count + (view?.drafts?.length || 0) + (view?.notes?.length || 0) + (view?.assets?.length || 0), 0);
+}
 
 export default function CanvasProjects({
   storageKey,
@@ -79,7 +97,7 @@ export default function CanvasProjects({
                   {index + 1}
                 </span>
                 <span className={styles.status}>
-                  {board.nodes?.length || 0} 个节点
+                  {nodeCount(board)} 个节点
                 </span>
                 <span className={styles.enter}>打开画布</span>
               </div>

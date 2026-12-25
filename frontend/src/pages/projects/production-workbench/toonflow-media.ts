@@ -3,7 +3,9 @@ import type { AudioReference } from '@/pages/asset-library/audio-service';
 import { startMediaUpload } from '@/services/mediaUpload';
 import { readReferenceMetadata } from '@/pages/free-creation/reference-metadata';
 import { shortAudioError } from '@/utils/reference-audio';
-import type { CreationRequest } from '@/pages/free-creation/api';
+import { createCreation, getCreation, getCreationDownload, type CreationRequest } from '@/pages/free-creation/api';
+import { loadCreationModels } from '@/pages/free-creation/service';
+import { draftError, newDraft, requestFromDraft } from '@/pages/free-creation/draft';
 import type { ReferenceDraft } from '@/pages/free-creation/ReferenceFiles';
 import {
   type ApiResponse,
@@ -23,19 +25,40 @@ export type CanvasBinding = { bindingId: number; binding?: StoryboardAssetRefere
 type CanvasCreationReference = CreationRequest['references'][number] & { file?: string; name?: string };
 export type CanvasCreation = Omit<CreationRequest, 'references'> & { references: CanvasCreationReference[] };
 
-export async function creationReference(projectId: number, ref: CanvasCreationReference, index: number, signal: AbortSignal): Promise<ReferenceDraft> {
+export function canvasCreation(signal: AbortSignal, projectId?: number) {
+  return {
+    loadCreationModels: () => loadCreationModels(signal),
+    submitCreation: async (data: CanvasCreation) => {
+      const model = (await loadCreationModels(signal)).find(candidate => candidate.id === data.modelId && candidate.serviceType === data.mediaType);
+      const draft = newDraft(model);
+      draft.prompt = data.prompt;
+      Object.assign(draft.parameters, data.parameters);
+      for (const [index, ref] of data.references.entries()) {
+        draft.references.push(await creationReference(projectId, ref, index, signal));
+      }
+      const error = draftError(draft, model);
+      if (error) throw new Error(error);
+      return createCreation(requestFromDraft(draft, data.mediaType, data.requestId), signal);
+    },
+    loadCreation: (id: number) => getCreation(id, signal),
+    downloadCreation: (id: number, outputId: number) => getCreationDownload(id, outputId, signal),
+  };
+}
+
+export async function creationReference(projectId: number | undefined, ref: CanvasCreationReference, index: number, signal: AbortSignal): Promise<ReferenceDraft> {
   const kind = ref.kind.toLowerCase() as ReferenceDraft['kind'];
   const name = ref.name || `参考素材 ${index + 1}`;
   const entry = { id: String(index), kind, name, status: 'complete' as const, percent: 100 };
-  if (ref.projectImage) return { ...entry, projectImage: ref.projectImage };
+  if (projectId && ref.projectImage) return { ...entry, projectImage: ref.projectImage };
   const url = new URL(ref.file || '', location.origin);
   const projectPath = `/api/projects/${projectId}/`;
-  if (url.origin !== location.origin || !(url.pathname.startsWith(projectPath)
-    || /^\/api\/free-creations\/\d+\/outputs\/\d+\/download-file$/.test(url.pathname))) {
-    throw new Error(`无法读取「${name}」原文件，请从项目素材库选择。`);
+  const localFile = !projectId && /^data:(image|video|audio)\/[\w.+-]+;base64,/.test(url.href);
+  if (!localFile && (url.origin !== location.origin || !(projectId && url.pathname.startsWith(projectPath)
+    || /^\/api\/free-creations\/\d+\/outputs\/\d+\/download-file$/.test(url.pathname)))) {
+    throw new Error(`无法读取「${name}」原文件，请重新选择素材。`);
   }
   const match = url.pathname.slice(projectPath.length).match(/^ai-image-results\/(\d+)\/(?:display|download|thumbnail)$/);
-  if (kind === 'image' && match) return { ...entry, projectImage: { projectId, resultId: Number(match[1]) } };
+  if (projectId && kind === 'image' && match) return { ...entry, projectImage: { projectId, resultId: Number(match[1]) } };
   const response = await fetch(url, { signal });
   if (!response.ok) throw new Error(`读取「${name}」原文件失败。`);
   const blob = await response.blob();

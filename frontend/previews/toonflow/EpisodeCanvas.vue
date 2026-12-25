@@ -67,8 +67,10 @@ const assets = Array.isArray(saved?.assets) ? saved.assets.filter((node) => node
 const draftTitles = { 'generate-audio': '音频生成', 'generate-image': '图片生成', 'generate-video': '视频生成', scene: '白模预演TrumanMap' };
 const drafts = Array.isArray(saved?.drafts) ? saved.drafts.filter(node => node?.type === 'draft' &&
   typeof node.id === 'string' && validPosition(node.position) && Object.hasOwn(draftTitles, node.data?.kind)) : [];
+const freeBoard = props.integrated && !props.projectId;
+const localAssets = !props.integrated || freeBoard;
 function localMedia(data) {
-  return Boolean(!props.integrated && typeof data?.url === 'string' && /^data:(image|video|audio)\/[\w.+-]+;base64,/.test(data.url) &&
+  return Boolean(localAssets && typeof data?.url === 'string' && /^data:(image|video|audio)\/[\w.+-]+;base64,/.test(data.url) &&
     Object.hasOwn(mediaKinds, data.kind));
 }
 const isManual = node => ['note', 'asset', 'draft'].includes(node?.type);
@@ -250,7 +252,7 @@ function generationReferences(id) {
     const urls = assetUrls(props.projectId, reference) ?? media(node);
     const preview = urls?.preview || (input && (inputPlayback(input) || inputImage(input)));
     const kind = reference?.kind ?? (node && canvasHandles(node).find(port => port.type === 'source')?.dataType);
-    const file = input?.original || (kind !== 'IMAGE' ? preview : undefined);
+    const file = input?.original || (kind !== 'IMAGE' || localMedia(node?.data) ? preview : undefined);
     return { ...item, kind, reference, preview, thumbnail: urls?.thumbnail || (kind === 'IMAGE' ? preview : ''), file };
   });
 }
@@ -369,7 +371,7 @@ const showHelp = ref(false);
 const mediaPreview = shallowRef(null);
 const mediaSizes = ref({});
 const marking = shallowRef(null);
-const canMark = computed(() => Boolean(props.uploadAssets || !props.integrated));
+const canMark = computed(() => Boolean(props.uploadAssets || localAssets));
 const clipboardReadable = Boolean(navigator.clipboard?.readText);
 const SceneStudio = defineAsyncComponent(() => import('./vendor/truman/sceneStudio.vue'));
 const sceneNodeId = ref(null);
@@ -558,7 +560,7 @@ function openMark(from, source) {
 }
 async function saveMark(file) {
   const { from } = marking.value;
-  if (!props.integrated && file.size > 2 * 1024 * 1024) throw new Error('标记图片超过独立预览的 2 MB 限制。');
+  if (localAssets && file.size > 2 * 1024 * 1024) throw new Error('标记图片超过本地画布的 2 MB 限制。');
   const name = file.name.replace(/\.png$/, '');
   const saved = props.uploadAssets ? await props.uploadAssets(file, 'IMAGE')
     : { kind: 'IMAGE', url: await new Promise((resolve, reject) => {
@@ -844,8 +846,8 @@ async function addFiles(files, expectedKind) {
       if (props.uploadAssets) data = await props.uploadAssets(file, kind, percent => {
         uploadStatus.value = `${step}${percent >= 100 ? '正在校验并保存…' : `正在上传 ${percent}%`}`;
       });
-      else if (!props.integrated) {
-        if (file.size > 2 * 1024 * 1024) throw new Error('独立本地预览只保存不超过 2 MB 的媒体，请在项目工作台上传正式素材。');
+      else if (localAssets) {
+        if (file.size > 2 * 1024 * 1024) throw new Error('本地画布只保存不超过 2 MB 的媒体。');
         const url = await new Promise((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(reader.result);
@@ -1190,11 +1192,15 @@ onBeforeUnmount(() => clearTimeout(messageTimer));
           <template #handles><Handle type="target" :position="Position.Left" /><Handle type="source" :position="Position.Right" /></template>
         </MediaNodeShell>
       </template>
-      <Panel position="top-left" class="toon-pill toon-heading"><button type="button" title="返回分镜" aria-label="返回分镜" @click="emit('back')"><IconArrowLeft :size="19" /></button><span>{{ episode.projectName ?? '破晓之后' }}</span><i /><span>第 {{ episode.number ?? episode.id }} 集</span></Panel>
+      <Panel position="top-left" class="toon-pill toon-heading">
+        <button type="button" :title="freeBoard ? '返回画布项目' : '返回分镜'" :aria-label="freeBoard ? '返回画布项目' : '返回分镜'" @click="emit('back')"><IconArrowLeft :size="19" /></button>
+        <span>{{ episode.projectName ?? '破晓之后' }}</span>
+        <template v-if="!freeBoard"><i /><span>第 {{ episode.number ?? episode.id }} 集</span></template>
+      </Panel>
       <Panel position="top-center" class="toon-pill toon-mode">
         <span><IconSitemap :size="17" /> {{ chain ? '分镜链路' : '画布' }}</span>
         <button v-if="onToggleView" type="button" @click="async () => { if (!chooseNode || await chooseNode()) onToggleView() }">{{ chain ? '查看原画布' : '返回分镜链路' }}</button>
-        <template v-if="chain"><small v-if="compositionStatus" role="status">{{ compositionStatus }}</small><button type="button" @click="refreshComposition">刷新成片</button></template>
+        <template v-if="chain && !freeBoard"><small v-if="compositionStatus" role="status">{{ compositionStatus }}</small><button type="button" @click="refreshComposition">刷新成片</button></template>
       </Panel>
       <Panel v-if="storageError" position="top-right" role="alert">浏览器存储不足，画布布局暂未保存</Panel>
       <Panel v-else-if="uploading" position="top-right" class="toon-pill" role="status">{{ uploadStatus }}</Panel>
@@ -1234,7 +1240,7 @@ onBeforeUnmount(() => clearTimeout(messageTimer));
       title="断开连线" aria-label="断开连线" :disabled="referenceBusy"
       :style="{ left: `${edgeDisconnect.x}px`, top: `${edgeDisconnect.y}px` }"
       @click.stop="disconnectEdge(edgeDisconnect.id)" @mouseleave="edgeDisconnect = undefined"><IconUnlink :size="16" /></button>
-    <NodeMenu ref="nodeMenu" :can-upload="Boolean(uploadAssets || !integrated)" :can-undo="canUndo" :can-redo="canRedo"
+    <NodeMenu ref="nodeMenu" :can-upload="Boolean(uploadAssets || localAssets)" :can-undo="canUndo" :can-redo="canRedo"
       :can-paste="Boolean(clipboard?.nodes.length || clipboardReadable)" :busy="uploading || referenceBusy" @command="command" />
     <NodeSearch ref="search" :describe="describe" />
     <input ref="fileInput" type="file" hidden accept="image/*,video/*,audio/*" multiple @change="upload" />

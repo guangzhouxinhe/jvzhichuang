@@ -7,9 +7,7 @@ import { getCurrentTenantId } from '@/services/account-team/auth';
 import type { AssetLibraryResponse } from '@/pages/asset-library/service';
 import type { AudioReference, EffectiveStoryboardVoice } from '@/pages/asset-library/audio-service';
 import type { MediaPage } from '@/services/media/paging';
-import { createCreation, getCreation, getCreationDownload } from '@/pages/free-creation/api';
-import { loadCreationModels } from '@/pages/free-creation/service';
-import { draftError, newDraft, requestFromDraft } from '@/pages/free-creation/draft';
+import { getCreation } from '@/pages/free-creation/api';
 import type { VideoGenerationSettings } from './useStoryboardVideoSettings';
 import CanvasNodePanel from './CanvasNodePanel';
 import CanvasVideoComposer, { type CanvasVideoControls } from './CanvasVideoComposer';
@@ -25,7 +23,7 @@ import { promptText } from './storyboard-references';
 import type { StoryboardEditorController } from './useStoryboardEditorController';
 import VideoFrameCaptureModal from './VideoFrameCaptureModal';
 import VideoAudioExtractionModal from './VideoAudioExtractionModal';
-import { canvasPromptMention, creationReference, saveCanvasMaterial, uploadCanvasMedia, type CanvasBinding, type CanvasCreation, type CanvasInput, type CanvasReference } from './toonflow-media';
+import { canvasPromptMention, canvasCreation, saveCanvasMaterial, uploadCanvasMedia, type CanvasBinding, type CanvasInput, type CanvasReference } from './toonflow-media';
 import './toonflow-workbench.css';
 
 export type ToonflowTarget = { kind: 'canvas'; id: number; legacy?: boolean } | { kind: 'scene'; id: number; shot: StoryboardShot };
@@ -369,21 +367,7 @@ export default function StoryboardToonflow(props: Props) {
           chain, chooseNode, origins: origins.current,
           editVoice: (characterId: number, characterName: string, shotId?: number, variantId?: number) => setVoice({ characterId, characterName, shotId, variantId }),
           bindVideo: (resultId: number, shotId: number) => latest.current.bindVideo(resultId, shotId),
-          loadCreationModels: () => loadCreationModels(abort.signal),
-          submitCreation: async (data: CanvasCreation) => {
-            const model = (await loadCreationModels(abort.signal)).find(candidate => candidate.id === data.modelId && candidate.serviceType === data.mediaType);
-            const draft = newDraft(model);
-            draft.prompt = data.prompt;
-            Object.assign(draft.parameters, data.parameters);
-            for (const [index, ref] of data.references.entries()) {
-              draft.references.push(await creationReference(projectId, ref, index, abort.signal));
-            }
-            const error = draftError(draft, model);
-            if (error) throw new Error(error);
-            return createCreation(requestFromDraft(draft, data.mediaType, data.requestId), abort.signal);
-          },
-          loadCreation: (id: number) => getCreation(id, abort.signal),
-          downloadCreation: (id: number, outputId: number) => getCreationDownload(id, outputId, abort.signal),
+          ...canvasCreation(abort.signal, projectId),
           downloadVideo: (id: number) => downloadAiVideoResult(projectId, id),
           saveCreationImage: async (id: number, outputId: number, name: string) => {
             const attempt = await getCreation(id, abort.signal);

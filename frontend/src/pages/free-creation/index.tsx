@@ -234,6 +234,7 @@ function Workspace({
           key={`${canvasStorageKey}:${canvasBoard}`}
           storageKey={canvasStorageKey}
           boardIndex={canvasBoard}
+          onBack={setCanvasBoard}
         />
       )}
       <div className={styles.workspace} hidden={canvas}>

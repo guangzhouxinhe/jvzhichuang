@@ -9,47 +9,71 @@ import {
 } from '@ant-design/icons';
 import { request } from '@umijs/max';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { canvasCreation } from '../projects/production-workbench/toonflow-media';
+import '../projects/production-workbench/toonflow-workbench.css';
+import { boardLayout, readBoards, type BoardLayout } from './CanvasProjects';
 import { type CreationRecord, getCreationDownload } from './api';
 import styles from './index.module.css';
 
 export function FreeCanvas({
   storageKey,
   boardIndex,
+  onBack,
 }: {
   storageKey: string;
-  boardIndex?: number;
+  boardIndex: number;
+  onBack: (index: undefined) => void;
 }) {
   const target = useRef<HTMLDivElement>(null);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     const node = target.current;
     if (!node) return;
-    let active = true;
+    const abort = new AbortController();
     let editor: { unmount: () => void } | undefined;
-    if (boardIndex !== undefined) {
-      localStorage.setItem(`${storageKey}-index`, String(boardIndex));
-    }
-    const entry = '/toonflow-editors/editor.js?view=free1';
+    const entry = '/toonflow-editors/editor.js?view=free-canvas-1225';
     void import(/* webpackIgnore: true */ entry)
       .then(async (module) => {
-        if (!active) return;
-        const mount = await module.mountEditor(node, 'free', { storageKey });
-        if (active) editor = mount;
-        else mount.unmount();
+        if (abort.signal.aborted) return;
+        const board = readBoards(storageKey)[boardIndex];
+        const mount = await module.mountEditor(node, 'canvas', {
+          episode: { id: `${storageKey}:${boardIndex}`, projectName: board.name, shots: [] },
+          chain: true,
+          layout: boardLayout(board),
+          ...canvasCreation(abort.signal),
+          onBack: () => onBack(undefined),
+          onLayout: (layout: BoardLayout) => {
+            if (abort.signal.aborted) return;
+            const boards = readBoards(storageKey);
+            if (!boards[boardIndex]) throw new Error('画布不存在');
+            boards[boardIndex].layout = layout;
+            localStorage.setItem(storageKey, JSON.stringify(boards));
+          },
+        });
+        if (abort.signal.aborted) mount.unmount();
+        else {
+          editor = mount;
+          setLoading(false);
+        }
       })
       .catch(() => {
-        if (active) setError(true);
+        if (!abort.signal.aborted) setError('画布加载失败，请重新打开');
       });
     return () => {
-      active = false;
+      abort.abort();
       editor?.unmount();
     };
-  }, [boardIndex, storageKey]);
-  return (
-    <div className={styles.freeCanvas} ref={target}>
-      <link rel="stylesheet" href="/toonflow-editors/editor.css?view=free1" />
-      {error && <p role="alert">画布加载失败，请重新打开</p>}
-    </div>
+  }, [boardIndex, storageKey, onBack]);
+  return createPortal(
+    <div className="toonflow-workbench dark" role="dialog" aria-modal="true" aria-label="自由画布">
+      <link rel="stylesheet" href="/toonflow-editors/editor.css?view=free-canvas-1225" />
+      <div className="toonflow-workbench-mount" ref={target} />
+      {loading && <div className="toonflow-workbench-status" role={error ? 'alert' : 'status'}>
+        {error || '正在加载…'} <button type="button" onClick={() => onBack(undefined)}>返回</button>
+      </div>}
+    </div>, document.body,
   );
 }
 
