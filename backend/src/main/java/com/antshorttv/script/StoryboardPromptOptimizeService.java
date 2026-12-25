@@ -144,7 +144,7 @@ public class StoryboardPromptOptimizeService {
             .projectId(task.projectId).taskId(operation.id).modelId(task.requestedModelId).businessSceneCode("prompt_generate")
             .traceId(task.traceId).executionId(task.id).attemptId(context.claim().attemptId()).executionVersion(task.executionVersion)
             .phase(context.claim().phase()).idempotencyKey("prompt-optimize:"+task.id+":"+context.claim().attemptId())
-            .textRequest(new AiTextRequest(system,content,0.4,8192,null,false,null,120,0)).build());
+            .textRequest(new AiTextRequest(system,content,0.4,32768,null,false,null,120,0)).build());
         } catch (AiGatewayException failure) { throw new InvalidResult(failure.getMessage(),failure.getAiCallLogId(),List.of(),
             failure.getErrorCode()==ErrorCode.AI_PROVIDER_TIMEOUT); }
         if(call.response()==null || call.response().truncated() || call.content()==null || call.content().isBlank()
@@ -176,7 +176,7 @@ public class StoryboardPromptOptimizeService {
                     .projectId(task.projectId).taskId(operation.id).modelId(task.requestedModelId).businessSceneCode("prompt_generate")
                     .traceId(task.traceId).executionId(task.id).attemptId(context.claim().attemptId()).executionVersion(task.executionVersion)
                     .phase(context.claim().phase()).idempotencyKey("prompt-optimize:"+task.id+":"+context.claim().attemptId()+":"+pass)
-                    .textRequest(new AiTextRequest(system,request+correction,0.4,8192,null,false,null,120,0)).build());
+                    .textRequest(new AiTextRequest(system,request+correction,0.4,32768,null,false,null,120,0)).build());
             } catch(AiGatewayException failure) {
                 throw new InvalidResult(failure.getMessage(),failure.getAiCallLogId(),calls,
                     failure.getErrorCode()==ErrorCode.AI_PROVIDER_TIMEOUT);
