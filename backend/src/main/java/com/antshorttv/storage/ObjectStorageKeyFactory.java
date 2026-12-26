@@ -36,6 +36,17 @@ public class ObjectStorageKeyFactory {
         );
     }
 
+    public String productViewOriginal(Long tenantId, Long productId, Long skuId, String viewType, String versionId, String extension) {
+        return "products/%d/%d/%d/%s/%s/original.%s".formatted(
+            requirePositive(tenantId, "tenantId"),
+            requirePositive(productId, "productId"),
+            requirePositive(skuId, "skuId"),
+            segment(viewType, "viewType"),
+            segment(versionId, "versionId"),
+            extension(extension)
+        );
+    }
+
     public String projectUpload(Long tenantId, Long projectId, String sessionId, String fileName) {
         return "uploads/%d/%d/%s/%s".formatted(
             requirePositive(tenantId, "tenantId"),
