@@ -13,6 +13,7 @@ export type PointEstimateButtonProps = ButtonProps & {
   showEstimate?: boolean;
   compact?: boolean;
   displayMode?: 'label' | 'points';
+  disabledReason?: string;
 };
 
 export default function PointEstimateButton({
@@ -22,6 +23,7 @@ export default function PointEstimateButton({
   showEstimate = true,
   compact = false,
   displayMode = 'label',
+  disabledReason,
   children,
   disabled,
   loading,
@@ -42,6 +44,7 @@ export default function PointEstimateButton({
       showEstimate={showEstimate}
       compact={compact}
       displayMode={displayMode}
+      disabledReason={disabledReason}
       free={operations?.length === 0}
     >
       {children}
@@ -57,6 +60,7 @@ export function PointEstimateButtonView({
   showEstimate = true,
   compact = false,
   displayMode = 'label',
+  disabledReason,
   free = false,
   onClick,
   ...props
@@ -66,6 +70,7 @@ export function PointEstimateButtonView({
   compact?: boolean;
   displayMode?: 'label' | 'points';
   free?: boolean;
+  disabledReason?: string;
 }) {
   const descriptionId = useId();
   const pointsOnly = displayMode === 'points';
@@ -84,6 +89,7 @@ export function PointEstimateButtonView({
   return (
     <Tooltip
       title={
+        disabledReason ||
         quote.reason ||
         (pointsOnly
           ? `${typeof children === 'string' ? children : '开始创作'} · ${quote.loading ? '积分计算中' : quote.error ? '积分获取失败' : `${amount} 积分`}`

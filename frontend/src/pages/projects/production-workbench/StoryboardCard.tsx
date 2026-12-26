@@ -682,6 +682,15 @@ const StoryboardCardView = ({
     .filter((task) => task.storyboardId === item.id)
     .sort((a, b) => b.id - a.id)[0];
   const videoGenerating = isVideoGenerationActive(videoTask);
+  const videoGenerationDisabledReason = videoGenerating
+    ? '当前分镜正在生成视频，请等待完成。'
+    : audioPlan.problem
+      ? audioPlan.problem
+      : !canCaptureVideo
+        ? '当前分镜不可编辑，无法生成视频。'
+        : !promptDocument
+          ? '视频提示词尚未准备好，请稍候或刷新分镜。'
+          : undefined;
   const { initialState } = useModel('@@initialState');
   const { dismissed: videoErrorDismissed, dismiss: dismissVideoError } =
     useDismissedVideoFailure(initialState?.currentUser?.userid,
@@ -1274,7 +1283,8 @@ const StoryboardCardView = ({
                     generateVideo();
                   }}
                   aria-label={`生成分镜${index + 1}视频`}
-                  disabled={videoGenerating || !!audioPlan.problem}
+                  disabled={Boolean(videoGenerationDisabledReason)}
+                  disabledReason={videoGenerationDisabledReason}
                 >
                   <ThunderboltOutlined /> 生成视频
                 </PointEstimateButton>

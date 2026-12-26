@@ -56,10 +56,15 @@ it('does not show video constraints in image mode', () => {
     screen.queryByRole('checkbox', { name: '字幕显示反向约束' }),
   ).not.toBeInTheDocument();
 });
-it('polishes the original prompt and fills the editor with the result', async () => {
+it('keeps the original prompt until the polished candidate is applied', async () => {
   mocks.polish.mockResolvedValue('镜头缓慢推进雨夜街景');
   render(<Editor />);
   fireEvent.click(screen.getByRole('button', { name: 'AI润色' }));
+  expect(screen.getByRole('textbox', { name: '创意描述' })).toHaveValue(
+    '雨夜街景',
+  );
+  await screen.findByText('已生成优化结果');
+  fireEvent.click(screen.getByRole('button', { name: '应用' }));
   await waitFor(() =>
     expect(screen.getByRole('textbox', { name: '创意描述' })).toHaveValue(
       '镜头缓慢推进雨夜街景',

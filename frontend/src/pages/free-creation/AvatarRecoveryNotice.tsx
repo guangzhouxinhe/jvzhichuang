@@ -1,3 +1,4 @@
+import { explainAiError } from '@/utils/ai-error-message';
 import { type AvatarRecovery, avatarRecoveryPending } from './avatar-recovery';
 import styles from './index.module.css';
 
@@ -24,9 +25,11 @@ export default function AvatarRecoveryNotice({
       data-pending={avatarRecoveryPending(recovery)}
     >
       <span>
-        {recovery.attempt && recovery.maxAttempts ? `自动恢复第 ${recovery.attempt} / ${recovery.maxAttempts} 轮 · ` : ''}
+        {recovery.attempt && recovery.maxAttempts
+          ? `自动恢复第 ${recovery.attempt} / ${recovery.maxAttempts} 轮 · `
+          : ''}
         {recovery.status === 'FAILED'
-          ? `虚拟人像自动处理未完成：${recovery.errorMessage || recovery.phase}`
+          ? `虚拟人像自动处理未完成：${explainAiError(recovery.errorMessage || recovery.phase)}`
           : `${recovery.phase}${recovery.retryStatus ? ` · ${labels[recovery.retryStatus]}` : ''}`}
       </span>
       {retryId ? (

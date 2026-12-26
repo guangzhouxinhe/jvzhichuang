@@ -86,6 +86,11 @@ export default function StoryboardVideoGenerationStatus({
         </span>
       </div>
       <p className={styles.description}>{description}</p>
+      {virtualizing ? (
+        <p className={styles.description}>
+          处理链路：参考图片 → 虚拟人像素材 → 自动重新生成视频
+        </p>
+      ) : null}
       <div className={styles.progressRow}>
         <Progress
           className={styles.progress}

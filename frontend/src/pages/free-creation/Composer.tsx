@@ -9,6 +9,7 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { explainAiError } from '@/utils/ai-error-message';
 import type { CreationParameters } from './api';
 import {
   type CreationDraft,
@@ -94,6 +95,8 @@ export default function Composer({
   }
   const [polishing, setPolishing] = useState(false);
   const [polishError, setPolishError] = useState('');
+  const [polishedPrompt, setPolishedPrompt] = useState<string>();
+  const [polishUndoPrompt, setPolishUndoPrompt] = useState<string>();
   const polishRequest = useRef<AbortController | null>(null);
   useEffect(() => {
     setPolishing(false);
@@ -112,12 +115,15 @@ export default function Composer({
     try {
       const prompt = await polishPrompt(draft.prompt, mode, controller.signal);
       if (!controller.signal.aborted) {
-        onChange((current) => ({ ...current, prompt }));
+        setPolishedPrompt(prompt);
       }
     } catch (failure) {
       if (!controller.signal.aborted) {
         setPolishError(
-          failure instanceof Error ? failure.message : '润色失败，请重试',
+          explainAiError(
+            failure instanceof Error ? failure.message : '',
+            '润色失败，请重试。',
+          ),
         );
       }
     } finally {
@@ -310,6 +316,41 @@ export default function Composer({
               )}
               {polishing ? '润色中…' : 'AI润色'}
             </button>
+            {polishedPrompt ? (
+              <span role="status">
+                已生成优化结果
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPolishUndoPrompt(draft.prompt);
+                    onChange((current) => ({
+                      ...current,
+                      prompt: polishedPrompt,
+                    }));
+                    setPolishedPrompt(undefined);
+                  }}
+                >
+                  应用
+                </button>
+                <button type="button" onClick={() => setPolishedPrompt(undefined)}>
+                  放弃
+                </button>
+              </span>
+            ) : null}
+            {polishUndoPrompt ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onChange((current) => ({
+                    ...current,
+                    prompt: polishUndoPrompt,
+                  }));
+                  setPolishUndoPrompt(undefined);
+                }}
+              >
+                撤销润色
+              </button>
+            ) : null}
           </div>
           <div className={styles.textArea}>
             <div ref={mirror} aria-hidden="true" className={styles.mirror}>

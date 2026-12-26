@@ -3,6 +3,7 @@ import { Button, Modal } from 'antd';
 import { type ReactNode, useState } from 'react';
 import PointEstimateButton from '@/components/PointEstimateButton';
 import type { PointEstimateOperation } from '@/services/point-estimate';
+import { explainAiError } from '@/utils/ai-error-message';
 import styles from './StoryboardVideoFailure.module.css';
 import type { AiVideoTask } from './service';
 
@@ -14,10 +15,9 @@ export const videoGenerationError = (task?: AiVideoTask) => {
     !['FAILED', 'TIMED_OUT'].includes(task.execution?.status || '')
   )
     return undefined;
-  return (
-    task.errorMessage?.trim() ||
-    task.execution?.errorMessage?.trim() ||
-    '本次视频生成未完成，请稍后重试。'
+  return explainAiError(
+    task.errorMessage?.trim() || task.execution?.errorMessage?.trim(),
+    '本次视频生成未完成，请稍后重试。',
   );
 };
 

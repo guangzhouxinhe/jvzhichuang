@@ -13,10 +13,10 @@ import { Button, Image, Modal, Spin } from 'antd';
 import { history } from '@umijs/max';
 import { useEffect, useRef, useState } from 'react';
 import { isPointEstimateCancelled } from '@/services/point-estimate';
+import { explainAiError } from '@/utils/ai-error-message';
 import { controlTask } from '@/pages/tasks/service';
 import PointEstimateButton from '@/components/PointEstimateButton';
 import VideoPreviewPlayer from '@/pages/projects/production-workbench/VideoPreviewPlayer';
-import '@/pages/projects/production-workbench/video-workbench.css';
 import {
   type CreationParameters,
   type CreationQuery,
@@ -41,8 +41,8 @@ const statusLabel = (record: CreationRecord) =>
 
 export function parameterLabels(p: CreationParameters) {
   return [
-    p.videoEdit ? '视频编辑 · 跟随原片' : p.aspectRatio,
-    p.resolution === 'STANDARD' ? '标准' : p.resolution?.toUpperCase(),
+    p.aspectRatio,
+    p.resolution?.toUpperCase(),
     p.intelligentDuration
       ? '智能时长'
       : p.durationSeconds
@@ -51,7 +51,7 @@ export function parameterLabels(p: CreationParameters) {
     p.count ? `${p.count} 张` : undefined,
     p.quality,
     p.outputFormat?.toUpperCase(),
-    p.resolution ? undefined : p.size,
+    p.size,
     p.generateAudio === undefined
       ? undefined
       : p.generateAudio
@@ -207,7 +207,7 @@ export default function Records({
       } catch (failure) {
         if (!abort.signal.aborted)
           setDetailError(
-            failure instanceof Error ? failure.message : '详情加载失败',
+            explainAiError(failure instanceof Error ? failure.message : '', '详情加载失败。'),
           );
       }
     };
@@ -228,7 +228,7 @@ export default function Records({
       if (isPointEstimateCancelled(failure)) return;
       if (!signal.aborted)
         setError(
-          failure instanceof Error ? failure.message : '操作失败，请重试',
+          explainAiError(failure instanceof Error ? failure.message : '', '操作失败，请重试。'),
         );
     } finally {
       if (!signal.aborted) setBusy(false);
@@ -459,7 +459,7 @@ export default function Records({
                     )}
                   </div>
                   {record.errorMessage ? (
-                    <p className={styles.error}>{record.errorMessage}</p>
+                    <p className={styles.error}>{explainAiError(record.errorMessage)}</p>
                   ) : null}
                   <div className={styles.recordActions}>
                     <span>{teamName}</span>
@@ -521,7 +521,7 @@ export default function Records({
         open={detailId !== undefined}
         onCancel={() => setDetailId(undefined)}
         footer={null}
-        width={1260}
+        width={960}
         destroyOnHidden
       >
         {detailError ? (
@@ -553,6 +553,7 @@ export default function Records({
                 detail.outputs.map((output) => (
                   <div key={output.id}>
                     <VideoPreviewPlayer
+                      doubleClickPlayback
                       src={output.previewUrl}
                       poster={output.thumbnailUrl}
                       active
@@ -579,7 +580,7 @@ export default function Records({
                 <p>
                   {statusLabel(detail)}
                   {detail.errorMessage
-                    ? `：${detail.errorMessage}`
+                    ? `：${explainAiError(detail.errorMessage)}`
                     : virtualizing(detail) ? ' · 正在准备虚拟人像素材，完成后自动继续生成' : ' · 结果生成后将自动展示'}
                 </p>
               ) : null}
@@ -592,13 +593,8 @@ export default function Records({
               </div>
               <p>{formatTime(detail.createdAt)}</p>
               <p>{teamName}</p>
-              <section className={styles.promptDisclosure}>
-                <div className={styles.promptHeading}>
-                  <span>完整提示词</span>
-                  <span className={styles.promptLength}>{detail.prompt.length} 字</span>
-                </div>
-                <p className={styles.fullPrompt}>{detail.prompt}</p>
-              </section>
+              <h3>完整提示词</h3>
+              <p className={styles.fullPrompt}>{detail.prompt}</p>
               <h3>模型与参数</h3>
               <div className={styles.parameterTags}>
                 <span>{detail.modelName}</span>
