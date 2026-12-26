@@ -102,7 +102,7 @@ final class VideoTailClipProcessor {
         }
     }
 
-    private byte[] run(List<String> command) throws IOException, InterruptedException {
+    byte[] run(List<String> command) throws IOException, InterruptedException {
         Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
         ByteArrayOutputStream captured = new ByteArrayOutputStream();
         Thread reader = new Thread(() -> {

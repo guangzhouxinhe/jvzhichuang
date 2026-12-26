@@ -155,9 +155,10 @@ export const layout: RunTimeLayoutConfig = ({
           '/short-drama-creation',
           '/free-creation',
           '/video-script-decomposition',
+          '/viral-recreation',
           '/script-review-library',
         ]),
-        group('mine', '我的', ['/projects/list', '/asset-library', '/system-audio', '/tasks']),
+        group('mine', '我的', ['/projects/list', '/asset-library', '/product-library', '/system-audio', '/tasks']),
         group('management', hasNoTeams ? '工作空间' : '管理', [
           '/drama-library',
           '/team/my',
@@ -202,6 +203,7 @@ export const layout: RunTimeLayoutConfig = ({
       }
       if (hasNoTeams && [
         '/projects', '/asset-library', '/tasks', '/short-drama-creation', '/video-script-decomposition',
+        '/viral-recreation', '/product-library',
         '/script-review-library', '/free-creation', '/recharge', '/team/settings', '/team/select',
       ].some((path) => location.pathname === path || location.pathname.startsWith(`${path}/`))) {
         history.replace('/team/my');

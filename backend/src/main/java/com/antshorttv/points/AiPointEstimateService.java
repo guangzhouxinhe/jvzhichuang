@@ -228,6 +228,26 @@ public class AiPointEstimateService {
     private List<AiPointEstimatePlan> projectPlans(Long tenant, Long project, String path, JsonNode data,
                                                  Long frozenModel, AiPointReservationEntity reservation) {
         permissions.require(tenant, project, "AI_SERVICE:USE");
+        if ("recreations".equals(path) || path.matches("recreations/\\d+/retry")) {
+            Long model = "recreations".equals(path) ? nullableLong(data,"analysisModelId") : number(row("""
+                select b.model_id from video_decomposition_episode e join video_decomposition_batch b
+                  on b.id=e.batch_id and b.tenant_id=e.tenant_id
+                where e.tenant_id=? and e.project_id=? and e.recreation=true and e.id=?
+                """,tenant,project,pathId(path,1)),"model_id");
+            if(model==null) throw invalid("请选择拆镜模型。");
+            router.route(model,"VIDEO_UNDERSTANDING");
+            return List.of(tokenPlan("复刻拆镜",model,1_000_000,8192,1));
+        }
+        if(path.matches("recreations/\\d+/shots/\\d+/generate")) {
+            permissions.require(tenant,project,"AI_VIDEO_TASK:CREATE");
+            var shot=row("""
+                select storyboard_id,prompt from viral_recreation_shot
+                where tenant_id=? and project_id=? and task_id=? and shot_no=? and storyboard_id is not null
+                """,tenant,project,pathId(path,1),pathId(path,3));
+            return List.of(videos.pointEstimateRequest(tenant,project,json.createObjectNode()
+                .put("storyboardId",number(shot,"storyboard_id")).put("prompt",text(shot,"prompt"))
+                .put("modelId",nullableLong(data,"modelId")).put("durationSeconds",data.path("seconds").asInt())));
+        }
         if ("ai-image-tasks".equals(path)) return List.of(images.pointEstimateRequest(tenant, project, data));
         if (path.matches("ai-image-tasks/\\d+/regenerate")) return List.of(images.pointEstimateExisting(tenant, project, pathId(path, 1)));
         if ("ai-video-tasks".equals(path)) return List.of(videos.pointEstimateRequest(tenant, project, data));

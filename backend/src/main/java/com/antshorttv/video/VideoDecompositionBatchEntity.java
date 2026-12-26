@@ -9,6 +9,9 @@ import java.time.LocalDateTime;
 public class VideoDecompositionBatchEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private Boolean recreation;
+    public Boolean getRecreation() { return recreation; }
+    public void setRecreation(Boolean value) { recreation = value; }
     private Long tenantId;
     private Long projectId;
     private String name;

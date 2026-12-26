@@ -10,6 +10,9 @@ import java.time.LocalDateTime;
 public class VideoDecompositionEpisodeEntity {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private Boolean recreation;
+    public Boolean getRecreation() { return recreation; }
+    public void setRecreation(Boolean value) { recreation = value; }
     private Long batchId;
     private Long tenantId;
     private Long projectId;

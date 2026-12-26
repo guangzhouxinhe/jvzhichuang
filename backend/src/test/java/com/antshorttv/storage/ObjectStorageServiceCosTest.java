@@ -28,6 +28,26 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 class ObjectStorageServiceCosTest {
+    @Test void productViewsUseImmutableSeparatePrefixAndVerifiedTeamUploadsOnly() {
+        COS cos=mock(COS.class);
+        var props=new ObjectStorageProperties();
+        props.setStorageClass("STANDARD");
+        var service=new ObjectStorageService(props,cos,new ObjectStorageKeyFactory(),metrics());
+        var meta=new ObjectMetadata();
+        meta.setContentType("image/png");
+        meta.setContentLength(20);
+        meta.setETag("match");
+        when(cos.getObjectMetadata(eq(props.getBucket()),org.mockito.ArgumentMatchers.anyString())).thenReturn(meta);
+        String key="materials/1/uploads/202612/test/v1/original.png";
+        var upload=new VerifiedMediaUpload("test",key,"image/png",20,"match");
+        assertThatThrownBy(()->service.copyProductView(2L,3L,4L,"SIDE",upload)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(()->service.copyProductView(1L,3L,4L,"SIDE",
+            new VerifiedMediaUpload("test",key,"image/png",20,"different"))).isInstanceOf(IllegalArgumentException.class);
+        var result=service.copyProductView(1L,3L,4L,"SIDE",upload);
+        assertThat(result.key()).startsWith("products/1/3/4/SIDE/").endsWith("/original.png");
+        assertThat(ObjectStorageService.isImmutableOriginalKey(result.key())).isTrue();
+        verify(cos).copyObject(any(CopyObjectRequest.class));
+    }
     @Test
     void tailUploadDeadlineAbortsWithoutPublishingMetadata() throws Exception {
         COS cos = mock(COS.class);
@@ -426,8 +446,7 @@ class ObjectStorageServiceCosTest {
         StoredObject source = new StoredObject(sourceKey, bytes.length, "image/png", "source-etag", "INTELLIGENT_TIERING");
         org.mockito.Mockito.doReturn(new org.springframework.core.io.ByteArrayResource(bytes)).when(objects).resource(sourceKey);
         org.mockito.Mockito.doReturn(source).when(objects).metadata(sourceKey);
-        org.mockito.Mockito.doReturn(new StoredObject(targetKey, bytes.length, "image/png", "target-etag", "INTELLIGENT_TIERING"))
-            .when(objects).metadata(targetKey);
+        mockCopiedMetadata(cos,targetKey,bytes.length,"image/png");
         ImageDisplayRenditionService renditions = mock(ImageDisplayRenditionService.class);
         when(renditions.registerOriginalAndSubmit(any(), any(), org.mockito.ArgumentMatchers.eq(12), org.mockito.ArgumentMatchers.eq(8), any()))
             .thenReturn(new RegisteredImageDisplay(targetKey, targetKey.replace("/original.png", "/derived/display.png"), "SUBMITTED"));
@@ -453,8 +472,7 @@ class ObjectStorageServiceCosTest {
         String targetKey = new ObjectStorageKeyFactory().tenantOriginal(0L, "inspiration_creation", 44L, "video-44", java.time.LocalDate.now(), "mp4");
         StoredObject source = new StoredObject(sourceKey, 123L, "video/mp4", "source-etag", "INTELLIGENT_TIERING");
         org.mockito.Mockito.doReturn(source).when(objects).metadata(sourceKey);
-        org.mockito.Mockito.doReturn(new StoredObject(targetKey, 123L, "video/mp4", "target-etag", "INTELLIGENT_TIERING"))
-            .when(objects).metadata(targetKey);
+        mockCopiedMetadata(cos,targetKey,123L,"video/mp4");
         com.antshorttv.inspiration.InspirationCreationMediaStorage storage = new com.antshorttv.inspiration.InspirationCreationMediaStorage(
             objects, new ObjectStorageKeyFactory(), mock(ImageDisplayRenditionService.class));
 
@@ -468,6 +486,15 @@ class ObjectStorageServiceCosTest {
         assertThat(copy.getValue().getDestinationKey()).isEqualTo(targetKey);
         assertThat(copy.getValue().getMatchingETagConstraints()).containsExactly("source-etag");
         verify(objects, org.mockito.Mockito.never()).delete(sourceKey);
+    }
+
+    private void mockCopiedMetadata(COS cos,String target,long size,String mime) {
+        var meta=new ObjectMetadata();
+        meta.setContentLength(size);
+        meta.setContentType(mime);
+        meta.setETag("target-etag");
+        meta.setHeader("x-cos-storage-class","INTELLIGENT_TIERING");
+        when(cos.getObjectMetadata("antv-1418200553",target)).thenReturn(meta);
     }
 
     private CosStorageMetrics metrics() {

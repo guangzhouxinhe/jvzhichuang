@@ -35,16 +35,18 @@ public class VideoDecompositionCompletionService {
         VideoDecompositionAnalysisEntity evidence = new VideoDecompositionAnalysisEntity();
         evidence.setEpisodeId(episode.getId());
         evidence.setExecutionId(episode.getExecutionId());
-        evidence.setSchemaVersion("v1");
+        boolean recreation = Boolean.TRUE.equals(episode.getRecreation());
+        evidence.setSchemaVersion(recreation ? "shots-v1" : "v1");
         evidence.setStatus("SUCCEEDED");
-        evidence.setRawResponse(rawResponse);
+        evidence.setRawResponse(recreation ? analysis.normalizedJson() : rawResponse);
         evidence.setNormalizedJson(analysis.normalizedJson());
         evidence.setProviderRequestId(callResult.providerRequestId());
         evidence.setAiCallLogId(callResult.aiCallLogId());
         evidence.setCreatedAt(LocalDateTime.now());
         analysisMapper.insert(evidence);
 
-        VideoDecompositionScriptResult result = resultRepository.insert(
+        if (recreation) RecreationAnalysis.persist(jdbcTemplate, episode, analysis.normalizedJson());
+        VideoDecompositionScriptResult result = recreation ? null : resultRepository.insert(
             new VideoDecompositionScriptResultCreate(
                 episode.getTenantId(), episode.getBatchId(), episode.getId(), evidence.getId(),
                 callResult.aiCallLogId(), analysis.script(), MarkdownScreenplayValidator.FORMAT_VERSION

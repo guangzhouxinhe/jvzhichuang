@@ -126,6 +126,7 @@ public class VideoDecompositionService {
             requireProjectAccess(context, projectId, "PROJECT:VIEW");
         }
         LambdaQueryWrapper<VideoDecompositionBatchEntity> wrapper = new LambdaQueryWrapper<VideoDecompositionBatchEntity>()
+            .eq(VideoDecompositionBatchEntity::getRecreation, false)
             .eq(VideoDecompositionBatchEntity::getTenantId, tenantId)
             .isNull(VideoDecompositionBatchEntity::getDeletedAt)
             .orderByDesc(VideoDecompositionBatchEntity::getCreatedAt);
@@ -164,11 +165,19 @@ public class VideoDecompositionService {
     @Transactional
     public VideoDecompositionBatchResponse create(Long tenantId, CreateVideoDecompositionBatchRequest request, HttpServletRequest servletRequest) {
         TenantContext context = tenantContextResolver.requireActiveMember(tenantId);
-        validateVideos(context, request.videos());
+        return detail(tenantId, enqueue(context, request, null).getBatchId());
+    }
+
+    VideoDecompositionEpisodeEntity enqueue(TenantContext context, CreateVideoDecompositionBatchRequest request, Long recreationProject) {
+        Long tenantId = context.tenantId();
+        validateVideos(context, request.videos(), recreationProject);
+        VideoDecompositionEpisodeEntity first = null;
 
         LocalDateTime now = LocalDateTime.now();
         VideoDecompositionBatchEntity batch = new VideoDecompositionBatchEntity();
         batch.setTenantId(tenantId);
+        batch.setProjectId(recreationProject);
+        batch.setRecreation(recreationProject != null);
         batch.setName(request.name().trim());
         batch.setModelId(request.modelId());
         batch.setStatus("PENDING_ANALYSIS");
@@ -185,6 +194,9 @@ public class VideoDecompositionService {
             VideoDecompositionEpisodeEntity episode = new VideoDecompositionEpisodeEntity();
             episode.setBatchId(batch.getId());
             episode.setTenantId(tenantId);
+            episode.setProjectId(recreationProject);
+            episode.setRecreation(recreationProject != null);
+            if (index == 0) first = episode;
             episode.setEpisodeNo(index + 1);
             episode.setSourceFileName(video.fileName().trim());
             episode.setStoragePath(video.storagePath().trim());
@@ -202,7 +214,7 @@ public class VideoDecompositionService {
             createAttempt(episode.getId(), 1, "VIDEO_ANALYSIS", "PENDING", now);
         }
 
-        return detail(tenantId, batch.getId());
+        return first;
     }
 
     @Transactional
@@ -211,6 +223,12 @@ public class VideoDecompositionService {
         VideoDecompositionEpisodeEntity episode = requireEpisode(tenantId, episodeId);
         requireProjectAccessIfBound(context, episode.getProjectId(), "AI_SERVICE:USE");
         String phase = normalizePhase(request == null ? null : request.phase());
+        return retryAnalysis(episode, phase);
+    }
+
+    VideoDecompositionEpisodeResponse retryAnalysis(VideoDecompositionEpisodeEntity episode, String phase) {
+        Long tenantId = episode.getTenantId();
+        Long episodeId = episode.getId();
         if (!VideoDecompositionRetryPolicy.allows(
             episode.getStatus(), episode.getRetryable(), episode.getExecutionToken(),
             resultRepository.findByEpisode(tenantId, episodeId).isPresent()
@@ -374,13 +392,14 @@ public class VideoDecompositionService {
         return VideoDecompositionEpisodeResponse.from(episode);
     }
 
-    private void validateVideos(TenantContext context, List<VideoUploadMetadataRequest> videos) {
+    private void validateVideos(TenantContext context, List<VideoUploadMetadataRequest> videos, Long project) {
         for (VideoUploadMetadataRequest video : videos) {
             String storagePath = video.storagePath().trim();
             VerifiedMediaUpload verified;
             try {
-                verified = uploadSessionService.requireCompleted(
-                    context.userId(), context.tenantId(), video.uploadSessionToken());
+                verified = project == null ? uploadSessionService.requireCompleted(
+                    context.userId(), context.tenantId(), video.uploadSessionToken())
+                    : uploadSessionService.requireCompleted(context.userId(), context.tenantId(), project, video.uploadSessionToken());
             } catch (IllegalArgumentException exception) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, exception.getMessage());
             }
@@ -432,7 +451,9 @@ public class VideoDecompositionService {
         List<VideoDecompositionEpisodeEntity> episodes = episodeMapper.selectByBatch(tenantId, batchId);
         VideoDecompositionBatchProgress progress = VideoDecompositionBatchProgress.fromEpisodes(
             episodes, this::persistedExecutionProgress);
-        VideoDecompositionBatchEntity batch = requireBatch(tenantId, batchId);
+        VideoDecompositionBatchEntity batch = batchMapper.selectById(batchId);
+        if (batch == null || !tenantId.equals(batch.getTenantId()) || batch.getDeletedAt()!=null)
+            throw new BusinessException(ErrorCode.NOT_FOUND, "批次不存在。");
         batch.setFailedEpisodes(progress.failed());
         batch.setCompletedEpisodes(progress.succeeded());
         batch.setStatus(progress.status());
@@ -518,7 +539,7 @@ public class VideoDecompositionService {
             .eq(VideoDecompositionBatchEntity::getTenantId, tenantId)
             .eq(VideoDecompositionBatchEntity::getId, batchId)
             .isNull(VideoDecompositionBatchEntity::getDeletedAt));
-        if (batch == null) {
+        if (batch == null || Boolean.TRUE.equals(batch.getRecreation())) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "拆剧批次不存在。");
         }
         return batch;
@@ -528,7 +549,7 @@ public class VideoDecompositionService {
         VideoDecompositionEpisodeEntity episode = episodeMapper.selectOne(new LambdaQueryWrapper<VideoDecompositionEpisodeEntity>()
             .eq(VideoDecompositionEpisodeEntity::getTenantId, tenantId)
             .eq(VideoDecompositionEpisodeEntity::getId, episodeId));
-        if (episode == null) {
+        if (episode == null || Boolean.TRUE.equals(episode.getRecreation())) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "拆剧单集不存在。");
         }
         return episode;

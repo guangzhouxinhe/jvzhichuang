@@ -11,7 +11,7 @@ import com.antshorttv.common.PageBounds;
 @Mapper
 interface VideoDecompositionBatchMapper extends BaseMapper<VideoDecompositionBatchEntity> {
     String VISIBLE = """
-        b.tenant_id = #{tenantId} and b.deleted_at is null
+        b.tenant_id = #{tenantId} and b.deleted_at is null and b.recreation=false
         and (#{projectId} is null or b.project_id = #{projectId})
         and (b.project_id is null or exists (select 1 from project p
           where p.id = b.project_id and p.tenant_id = b.tenant_id and p.deleted_at is null

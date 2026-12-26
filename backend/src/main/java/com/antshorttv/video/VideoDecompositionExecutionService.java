@@ -186,7 +186,8 @@ public class VideoDecompositionExecutionService {
                 .videoRequest(new VideoUnderstandingRequest(videoUrl, structuredPrompt(episode)))
                 .build());
             rawResponse = callResult.content();
-            VideoAnalysis analysis = normalizer.normalize(rawResponse, episode.getEpisodeNo());
+            VideoAnalysis analysis = Boolean.TRUE.equals(episode.getRecreation())
+                ? RecreationAnalysis.normalize(rawResponse, episode) : normalizer.normalize(rawResponse, episode.getEpisodeNo());
             markAttempt(attempt, "SUCCEEDED", callResult.response().providerRequestId(), callResult.aiCallLogId(), null, null);
             finishSharedAttempt(sharedAttempt, callResult, "SUCCEEDED", false, null, null);
             completeStage(episode, sharedAttempt, callResult, AiSettlementOutcome.SUCCESS);
@@ -197,7 +198,7 @@ public class VideoDecompositionExecutionService {
             if (callResult != null) {
                 aiInvocationService.markBusinessFailure(callResult.aiCallLogId(), ErrorCode.AI_RESPONSE_INVALID, exception.getMessage());
             }
-            insertAnalysis(episode, "FAILED", rawResponse, null, callResult);
+            insertAnalysis(episode, "FAILED", Boolean.TRUE.equals(episode.getRecreation()) ? null : rawResponse, null, callResult);
             failEpisode(episode, attempt, "AI_RESPONSE_INVALID", exception.getMessage(), callResult);
         } catch (AiGatewayException exception) {
             failEpisode(episode, attempt, exception.getErrorCode().name(), exception.getMessage(), callResult, exception.getAiCallLogId());
@@ -475,6 +476,8 @@ public class VideoDecompositionExecutionService {
     }
 
     private String structuredPrompt(VideoDecompositionEpisodeEntity episode) {
+        if (Boolean.TRUE.equals(episode.getRecreation()))
+            return RecreationAnalysis.PROMPT + "片长（毫秒）：" + episode.getDurationSeconds().movePointRight(3).longValue();
         AiExecutionTaskEntity execution = executionService.requireTask(episode.getExecutionId());
         if (execution.redactedInputJson != null && !execution.redactedInputJson.isBlank()) {
             try {

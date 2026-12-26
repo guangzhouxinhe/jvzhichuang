@@ -262,6 +262,13 @@ export default [
     component: './video-script-decomposition',
   },
   {
+    path: '/viral-recreation',
+    name: 'viral-recreation',
+    icon: 'thunderbolt',
+    access: 'canUseVideoScriptDecomposition',
+    component: './viral-recreation',
+  },
+  {
     path: '/style-library',
     name: 'style-library',
     hideInMenu: true,

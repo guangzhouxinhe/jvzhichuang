@@ -9,7 +9,7 @@ import { refreshPoints } from '@/utils/point-refresh';
 import './prompt-assistant.css';
 
 type Target = {
-  id: number; shotNo: number; videoModelId?: number; selection?: PromptRange; canEdit?: boolean;
+  id: number; shotNo: number; videoModelId?: number; textModelId?: number; selection?: PromptRange; canEdit?: boolean;
   editVersion?: () => string | undefined;
   bindings?: () => StoryboardAssetReference[] | undefined;
   read: () => StoryboardPromptDocument;
@@ -75,7 +75,7 @@ export function PromptAssistantProvider({ projectId, children }: { projectId: nu
       if (!current) return;
       setOptions(response.data);
       setSessions(previous => ({ ...previous, [id]: { ...(previous[id] || initial()),
-        modelId: previous[id]?.modelId ?? response.data.defaultModelId } }));
+        modelId: previous[id]?.modelId ?? target.textModelId ?? response.data.defaultModelId } }));
     }).catch(() => { if (current) patch(id, { error: '文本模型加载失败，请关闭后重试。' }); });
     input.current?.focus();
     return () => { current = false; };

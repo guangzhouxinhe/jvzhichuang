@@ -402,13 +402,21 @@ public class AiVideoTaskService {
         CreateAiVideoTaskRequest request,
         HttpServletRequest servletRequest
     ) {
+        return createWithReferences(tenantId, projectId, request, servletRequest, List.of());
+    }
+
+    AiVideoTaskResponse createWithReferences(Long tenantId, Long projectId, CreateAiVideoTaskRequest request,
+        HttpServletRequest servletRequest, List<VideoTaskReferenceResolver.ResolvedReference> productViews) {
         TenantContext context = tenantContextResolver.requireActiveMember(tenantId);
         ProjectEntity project = requireProjectAccess(context, projectId);
         if(propProduction!=null) propProduction.lockProject(tenantId,projectId);
         StoryboardEntity storyboard = requireStoryboard(tenantId, projectId, request.storyboardId());
         AiModelRoute route = resolveVideoModel(tenantId, projectId, request.modelId());
-        PreparedVideoRequest prepared = supportsContinuation(route) || route.adapter() instanceof SandAiVideoProviderAdapter
-            ? prepareSeedanceRequest(project, storyboard, route, request)
+        boolean supportsReferences = supportsContinuation(route) || route.adapter() instanceof SandAiVideoProviderAdapter;
+        if (!supportsReferences && !productViews.isEmpty())
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "此模型不支持商品三视图，请更换视频模型。");
+        PreparedVideoRequest prepared = supportsReferences
+            ? prepareSeedanceRequest(project, storyboard, route, request, productViews.isEmpty(), productViews)
             : prepareLegacyRequest(storyboard, route, request);
         return persistPreparedTask(context, projectId, storyboard, route, request, prepared, servletRequest, true, true);
     }
@@ -1171,6 +1179,12 @@ public class AiVideoTaskService {
 
     private PreparedVideoRequest prepareSeedanceRequest(ProjectEntity project, StoryboardEntity storyboard,
         AiModelRoute route, CreateAiVideoTaskRequest request, boolean includeCurrentContinuation) {
+        return prepareSeedanceRequest(project, storyboard, route, request, includeCurrentContinuation, List.of());
+    }
+
+    private PreparedVideoRequest prepareSeedanceRequest(ProjectEntity project, StoryboardEntity storyboard,
+        AiModelRoute route, CreateAiVideoTaskRequest request, boolean includeCurrentContinuation,
+        List<VideoTaskReferenceResolver.ResolvedReference> productViews) {
         boolean textOnly = Boolean.TRUE.equals(request.textOnly());
         boolean skipUnavailableImages = Boolean.TRUE.equals(request.skipUnavailableImages());
         Map<Long, Long> variantRemap = new java.util.HashMap<>();
@@ -1296,6 +1310,11 @@ public class AiVideoTaskService {
         }
         List<VideoTaskReferenceResolver.ResolvedReference> resolvedReferences = referenceResolver.resolve(
             storyboard.tenantId, storyboard.projectId, inputs);
+        if (!productViews.isEmpty()) {
+            if (!resolvedReferences.isEmpty() || productViews.size()!=3)
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "商品镜头引用已变化，请检查分镜。");
+            resolvedReferences = productViews;
+        }
         boolean sandAi = route.adapter() instanceof SandAiVideoProviderAdapter;
         if (sandAi && includeCurrentContinuation) {
             continuationReferences.requireLegacyCompatible(storyboard.tenantId, storyboard.projectId, storyboard.id);
@@ -1354,6 +1373,8 @@ public class AiVideoTaskService {
             resolvedReferences, constraints);
         List<VideoTaskReferenceResolver.ResolvedReference> references = continuation.selectedReferences(
             characterVoices.selectedReferences(selection.kept()));
+        if (!productViews.isEmpty() && references.stream().filter(r -> "PRODUCT_VIEW".equals(r.reference().sourceType())).count()!=3)
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "模型无法完整使用三视图。");
         String compiledPrompt = continuation.prompt(characterVoices.prompt(compiled.text(), references), references);
         if(propProduction!=null) {
             for(var row:formalRows) if("SCENE".equals(row.assetType) && row.assetId!=null)

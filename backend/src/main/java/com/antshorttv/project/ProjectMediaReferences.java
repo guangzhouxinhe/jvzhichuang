@@ -31,6 +31,10 @@ final class ProjectMediaReferences {
             "e.storage_path", "e.poster_url");
         scan.paths("project", "deleted_at is null and id<>" + project, "cover_url");
         scan.paths("free_creation_media", "1=1", "object_key", "thumbnail_key");
+        scan.paths("product_catalog_view", "1=1", "object_key");
+        scan.paths("video_decomposition_episode", "recreation=true", "storage_path");
+        scan.paths("ai_video_result r join viral_recreation_shot s on s.storyboard_id=r.storyboard_id and s.tenant_id=r.tenant_id and s.project_id=r.project_id",
+            "r.status='ACTIVE'", "r.storage_path");
         scan.paths("episode_video_version", "status='ACTIVE'", "storage_path", "video_url", "cover_url");
         scan.paths("shot_compose_result", "status='ACTIVE'", "storage_path", "video_url", "cover_url");
         scan.paths("episode_compose_item", "status='READY'", "video_url");

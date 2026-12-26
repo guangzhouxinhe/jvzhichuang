@@ -553,7 +553,6 @@ export default function Records({
                 detail.outputs.map((output) => (
                   <div key={output.id}>
                     <VideoPreviewPlayer
-                      doubleClickPlayback
                       src={output.previewUrl}
                       poster={output.thumbnailUrl}
                       active

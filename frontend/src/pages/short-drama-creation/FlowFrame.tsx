@@ -35,6 +35,7 @@ function useNavigation(pathname: string, noTeams: boolean) {
           '/video-script-decomposition',
           'video',
         ],
+        [a.canUseVideoScriptDecomposition, '爆款复刻', '/viral-recreation', 'spark'],
         [a.canViewScriptReview, '剧本审核', '/script-review-library', 'review'],
       ],
     },
@@ -43,6 +44,7 @@ function useNavigation(pathname: string, noTeams: boolean) {
       links: [
         [a.canViewProjects, '项目列表', '/projects/list', 'projects'],
         [a.canViewAssetLibrary, '资产库', '/asset-library', 'assets'],
+        [a.canViewAssetLibrary, '产品库', '/product-library', 'ratio'],
         [a.canViewProductionTasks, '任务中心', '/tasks', 'tasks'],
       ],
     },

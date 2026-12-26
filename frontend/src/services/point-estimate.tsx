@@ -82,6 +82,7 @@ export function requiresPointEstimate(url: string, options: Options = {}) {
   }
   return (
     url === '/api/free-creations' ||
+    /^\/api\/projects\/\d+\/recreations(?:\/\d+\/(?:retry|shots\/\d+\/generate))?$/.test(url) ||
     url === '/api/script-review/submissions' ||
     /^\/api\/projects\/\d+\/character-prompt-similarity$/.test(url) ||
     /^\/api\/projects\/\d+\/prop-simplification$/.test(url) ||

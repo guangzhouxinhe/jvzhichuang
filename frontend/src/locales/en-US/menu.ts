@@ -1,5 +1,6 @@
 export default {
   'menu.product-library': 'Product Library',
+  'menu.viral-recreation': 'Video Recreation',
   'menu.operations': 'Operations',
   'menu.downloads': 'Downloads',
   'menu.system-audio': 'System audio library',

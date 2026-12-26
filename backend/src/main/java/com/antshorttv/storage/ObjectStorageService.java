@@ -530,6 +530,29 @@ public class ObjectStorageService {
         return copyVerifiedObject(source, targetKey, "promote_upload");
     }
 
+    public StoredObject copyProductView(Long tenant, Long product, Long sku, String view, VerifiedMediaUpload upload) {
+        String sourceKey = keys.objectKey(upload.objectKey());
+        if (!sourceKey.startsWith("materials/" + tenant + "/uploads/")
+            || !sourceKey.matches("materials/[0-9]+/uploads/[0-9]{6}/[^/]+/v1/original\\.[^/]+")
+            || !java.util.Set.of("FRONT", "SIDE", "BACK").contains(view)) {
+            throw new IllegalArgumentException("产品图片上传范围不正确。");
+        }
+        StoredObject source = metadata(sourceKey);
+        if (source.size() != upload.size() || source.size() <= 0 || source.eTag() == null
+            || !source.eTag().equals(upload.eTag()) || source.contentType() == null || !source.contentType().equals(upload.contentType())) {
+            throw new IllegalArgumentException("上传图片已变更，请重新上传。");
+        }
+        String extension = switch (source.contentType()) {
+            case "image/jpeg" -> "jpg";
+            case "image/png" -> "png";
+            case "image/webp" -> "webp";
+            default -> throw new IllegalArgumentException("产品图片仅支持 JPG、PNG 和 WebP。");
+        };
+        String key = keys.productViewOriginal(tenant, product, sku, view,
+            java.util.UUID.randomUUID().toString().replace("-", ""), extension);
+        return copyVerifiedObject(source, key, "copy_product_view");
+    }
+
     public StoredObject copyCompletedUploadOriginal(StoredObject source, String targetPath) {
         if (source == null || source.key() == null || source.eTag() == null
             || source.eTag().isBlank()) {
@@ -657,7 +680,7 @@ public class ObjectStorageService {
     }
 
     static boolean isImmutableOriginalKey(String key) {
-        return key != null && key.startsWith("materials/") && !key.contains("/derived/")
+        return key != null && (key.startsWith("materials/") || key.startsWith("products/")) && !key.contains("/derived/")
             && key.matches(".*/original\\.[^/]+");
     }
 
