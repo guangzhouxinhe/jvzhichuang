@@ -1,4 +1,5 @@
 export default {
+  'menu.product-library': '产品库',
   'menu.operations': '运维中心',
   'menu.downloads': '下载中心',
   'menu.system-audio': '系统音频库',

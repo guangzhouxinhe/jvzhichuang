@@ -49,6 +49,12 @@ export default [
     component: './short-drama-creation',
   },
   {
+    path: '/product-library',
+    name: 'product-library',
+    icon: 'appstore',
+    component: './product-library',
+  },
+  {
     path: '/',
     redirect: '/team/my',
   },

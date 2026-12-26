@@ -20,6 +20,7 @@ export default [
   },
   { path: '/system-audio', name: 'system-audio', hideInMenu: true, icon: 'audio', access: 'canViewSystemAudio', component: './system-audio' },
   { path: '/asset-library', name: 'asset-library', icon: 'folderOpen', access: 'canViewAssetLibrary', component: './asset-library' },
+  { path: '/product-library', name: 'product-library', icon: 'appstore', access: 'canViewAssetLibrary', component: './product-library' },
   { path: '/asset-library/projects/:projectId', hideInMenu: true, access: 'canViewAssetLibrary', component: './asset-library' },
   { path: '/downloads', name: 'downloads', hideInMenu: true, component: './downloads' },
   { path: '/messages', name: 'messages', hideInMenu: true, component: './messages' },

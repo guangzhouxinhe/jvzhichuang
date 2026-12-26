@@ -1,4 +1,5 @@
 export default {
+  'menu.product-library': 'Product Library',
   'menu.operations': 'Operations',
   'menu.downloads': 'Downloads',
   'menu.system-audio': 'System audio library',
